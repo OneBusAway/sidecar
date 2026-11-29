@@ -4,6 +4,9 @@
 # checked only if a region exists yet (it 404s on a fresh database).
 set -eu
 base="${1:-http://localhost:8080}"
+while [ "${base%/}" != "$base" ]; do
+  base="${base%/}"
+done
 
 # status prints the HTTP status for a path. curl writes '000' via -w when
 # the connection fails and exits non-zero; || true keeps set -e from aborting.
