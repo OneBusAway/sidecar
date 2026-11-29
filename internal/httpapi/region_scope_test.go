@@ -448,6 +448,13 @@ type tenancySpec struct {
 	// There is nothing foreign to name in such a URL, so the walk puts region
 	// B in the path instead and the fence under test is canAccessRegion.
 	ownRegion bool
+	// wantEmptyItems is wantEmptyList for a collection that answers an
+	// object carrying an "items" array (the Live Activity snapshot): 200,
+	// no items, and a summary that counted none of region B's rows.
+	wantEmptyItems bool
+	// query is appended to the walked URL, for a collection that requires a
+	// parameter before it lists anything.
+	query string
 	// bodyFor builds the request body, given the region-B fixture ids. Nil
 	// means no body.
 	bodyFor func(fx tenancyFixtureIDs) string
@@ -517,6 +524,7 @@ var tenancyFixtures = map[string]tenancySpec{
 	"GET /api/admin/v1/regions/{regionId}/alerts/{id}/pushes":             {},
 	"DELETE /api/admin/v1/regions/{regionId}/alerts/{id}/pushes/{pushId}": {},
 	"GET /api/admin/v1/regions/{regionId}/alerts/{id}/push_audience":      {},
+	"GET /api/admin/v1/regions/{regionId}/pushes":                         {wantEmptyList: true},
 
 	// The key-management family: see skipTenancyWalk.
 	"POST /api/admin/v1/regions/{regionId}/api_keys":           {skipTenancyWalk: true},
@@ -576,6 +584,12 @@ var tenancyFixtures = map[string]tenancySpec{
 	// is walked with region B in the path and canAccessRegion is the fence
 	// under test.
 	"GET /api/admin/v1/regions/{regionId}/push_registrations/count": {ownRegion: true},
+	// Region B holds a test device (seedTenancyFixtures), so an empty list
+	// here is the fence, not an empty table.
+	"GET /api/admin/v1/regions/{regionId}/push_registrations": {wantEmptyList: true, query: "?test_device=true"},
+	// Region B holds an active Live Activity; region A's snapshot must not
+	// count it.
+	"GET /api/admin/v1/regions/{regionId}/live_activities": {wantEmptyItems: true},
 }
 
 // seedTenancyFixtures creates, in region B, one of every resource the walk
@@ -587,6 +601,8 @@ func (f *adminFixture) seedTenancyFixtures(t *testing.T) tenancyFixtureIDs {
 	const regionB = regionTampa
 	alertID := f.seedPublishedAlert(t, regionB, false)
 	f.seedRegistration(t, regionB, "tenancy-token", false)
+	f.seedRegistration(t, regionB, "tenancy-test-device", true)
+	f.seedLiveActivity(t, regionB, fmt.Sprintf("tenancy-%d", alertID), testNow, nil)
 
 	// A translation the cross-region DELETE could actually remove if the
 	// loader stopped fencing: without one, that route would answer 404 for
@@ -693,7 +709,7 @@ func (f *adminFixture) tenancyTarget(t *testing.T, pattern string, spec tenancyS
 	if strings.ContainsAny(path, "{}") {
 		t.Fatalf("route pattern %q has a wildcard the tenancy walk cannot fill", pattern)
 	}
-	return method, path
+	return method, path + spec.query
 }
 
 // regionBSnapshot is what assertRegionBIntact compares against: the state of
@@ -839,6 +855,14 @@ func TestRouteTable_TenancyWalk(t *testing.T) {
 			list := array(t, rec, http.StatusOK)
 			if len(list) != 0 {
 				t.Errorf("%s %s: returned %d region-B rows to a region-A caller", method, target, len(list))
+			}
+		case spec.wantEmptyItems:
+			body := object(t, rec, http.StatusOK)
+			if items := objectsOf(t, body["items"]); len(items) != 0 {
+				t.Errorf("%s %s: returned %d region-B items to a region-A caller", method, target, len(items))
+			}
+			if summary, _ := body["summary"].(map[string]any); summary["active"] != float64(0) {
+				t.Errorf("%s %s: summary counted region-B rows: %v", method, target, summary)
 			}
 		case spec.wantEmptyCSV:
 			if rec.Code != http.StatusOK {

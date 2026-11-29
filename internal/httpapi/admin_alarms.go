@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -61,7 +62,32 @@ type adminAlarmsHandler struct {
 	deps Deps
 }
 
-// list handles GET /api/admin/v1/regions/{regionId}/alarms.
+// errBadAlarmOrder rejects an ?order= other than asc or desc.
+var errBadAlarmOrder = errors.New(`order must be "asc" or "desc"`)
+
+// errDescWithCursor rejects order=desc on a cursor page: the cursor walks
+// ids upward, so newest-first pages with offset.
+var errDescWithCursor = errors.New("order=desc pages with limit and offset, not cursor")
+
+// alarmOrder reads ?order=: absent or "asc" is the list's oldest-first id
+// order; "desc" is newest created first (the push console's view).
+func alarmOrder(r *http.Request) (newestFirst bool, err error) {
+	switch r.URL.Query().Get("order") {
+	case "", "asc":
+		return false, nil
+	case "desc":
+		if r.URL.Query().Get("cursor") != "" {
+			return false, errDescWithCursor
+		}
+		return true, nil
+	default:
+		return false, errBadAlarmOrder
+	}
+}
+
+// list handles GET /api/admin/v1/regions/{regionId}/alarms. It pages by
+// cursor (the SC-21 contract) or, with ?offset= or ?order=desc, by offset;
+// either way X-Total-Count carries the region's alarm count.
 func (h *adminAlarmsHandler) list(w http.ResponseWriter, r *http.Request) {
 	region, ok := mustRegion(w, r, h.deps)
 	if !ok {
@@ -72,17 +98,40 @@ func (h *adminAlarmsHandler) list(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
 		return
 	}
+	offset, offsetSet, err := pageOffset(r)
+	if err != nil {
+		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
+		return
+	}
+	newestFirst, err := alarmOrder(r)
+	if err != nil {
+		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
+		return
+	}
 	after, err := idCursor(r)
 	if err != nil {
 		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
 		return
 	}
-	list, err := h.deps.Alarms.ListByRegionPage(r.Context(), region.ID, after, limit+1)
+	total, err := h.deps.Alarms.CountByRegion(r.Context(), region.ID)
+	if err != nil {
+		serverErrorJSON(w, h.deps.Logger, "count alarms", err)
+		return
+	}
+	var list []alarms.Alarm
+	if offsetSet || newestFirst {
+		list, err = h.deps.Alarms.ListByRegionOffset(r.Context(), region.ID, limit, offset, newestFirst)
+	} else {
+		list, err = h.deps.Alarms.ListByRegionPage(r.Context(), region.ID, after, limit+1)
+	}
 	if err != nil {
 		serverErrorJSON(w, h.deps.Logger, "list alarms", err)
 		return
 	}
-	list = trimPage(w, list, limit, func(a alarms.Alarm) string { return strconv.FormatInt(a.ID, 10) })
+	if !offsetSet && !newestFirst {
+		list = trimPage(w, list, limit, func(a alarms.Alarm) string { return strconv.FormatInt(a.ID, 10) })
+	}
+	setTotalCount(w, total)
 	// make, not nil: the response is always an array.
 	out := make([]adminAlarmJSON, 0, len(list))
 	for _, a := range list {

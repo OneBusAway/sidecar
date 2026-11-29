@@ -159,8 +159,8 @@ func TestSurveyResponse_RequireStopID(t *testing.T) {
 		t.Errorf("body = %s, want %s", got, want)
 	}
 	blank := fmt.Sprintf(`{"user_identifier":"u","survey_id":%d,"stop_identifier":"  ","responses":"[]"}`, s.ID)
-	if rec := send(t, h, http.MethodPost, "/api/v1/survey_responses", jsonCT, blank); rec.Code != http.StatusUnprocessableEntity {
-		t.Errorf("create with a blank stop id: status = %d, want 422", rec.Code)
+	if blankRec := send(t, h, http.MethodPost, "/api/v1/survey_responses", jsonCT, blank); blankRec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("create with a blank stop id: status = %d, want 422", blankRec.Code)
 	}
 
 	withStop := fmt.Sprintf(`{"user_identifier":"u","survey_id":%d,"stop_identifier":"1_570","stop_latitude":47.6,"stop_longitude":-122.3,"responses":"[]"}`, s.ID)

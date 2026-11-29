@@ -17,6 +17,7 @@ import (
 	"github.com/OneBusAway/sidecar/internal/alerts"
 	"github.com/OneBusAway/sidecar/internal/apikey"
 	"github.com/OneBusAway/sidecar/internal/ghostbus"
+	"github.com/OneBusAway/sidecar/internal/liveactivities"
 	"github.com/OneBusAway/sidecar/internal/regions"
 	"github.com/OneBusAway/sidecar/internal/store/sqlite"
 	"github.com/OneBusAway/sidecar/internal/store/sqlitetest"
@@ -125,6 +126,7 @@ func newAdminFixtureWith(t *testing.T, full bool, mutate func(*Deps)) *adminFixt
 		deps.Surveys = store.Surveys()
 		deps.GhostBus = store.GhostBus()
 		deps.Alarms = store.Alarms()
+		deps.LiveActivities = store.LiveActivities()
 		// Alarm creation resolves a departure through OBA; a stub that
 		// always fails degrades every alarm to the generic message, which is
 		// the documented fallback and keeps these tests off the network.
@@ -408,8 +410,8 @@ func TestAdminRoutes_EveryRouteRequiresAPrincipal(t *testing.T) {
 	// route registered without requirePrincipal would ship open with every
 	// test in this file still green.
 	routes := adminRoutes(f.deps)
-	if want := 41; len(routes) != want {
-		t.Errorf("admin route table has %d routes, want %d (3 session + 9 alerts + 3 regions + 4 pushes + 3 api_keys + 10 surveys + 3 responses + 3 ghost bus reports + 2 alarms + 1 push registration count)",
+	if want := 44; len(routes) != want {
+		t.Errorf("admin route table has %d routes, want %d (3 session + 9 alerts + 3 regions + 5 pushes + 3 api_keys + 10 surveys + 3 responses + 3 ghost bus reports + 2 alarms + 2 push registrations + 1 live activities)",
 			len(routes), want)
 	}
 
@@ -1774,6 +1776,17 @@ func (scopedRegions) Get(_ context.Context, id int64) (regions.Region, error) {
 	}, nil
 }
 
+// failingLiveActivities fails every call the admin snapshot makes; the
+// rider-facing and updater methods are never reached by the sweep.
+type failingLiveActivities struct{ liveactivities.Repository }
+
+func (failingLiveActivities) Snapshot(context.Context, int64, time.Time, time.Time) (liveactivities.Snapshot, error) {
+	return liveactivities.Snapshot{}, errStoreBroken
+}
+func (failingLiveActivities) ListActive(context.Context, int64, time.Time, int, int) ([]liveactivities.LiveActivity, error) {
+	return nil, errStoreBroken
+}
+
 // failingSurveys fails every call, for the same reason failingAlerts does:
 // every method fails, so the sweep below cannot pass on a route by accident
 // because the one method it happened to reach still worked.
@@ -1995,6 +2008,7 @@ func TestAdminAPI_StoreFailuresAre500(t *testing.T) {
 		GhostBus:       failingGhostBus{},
 		Alarms:         failingAlarms{},
 		APIKeys:        failingAPIKeys{},
+		LiveActivities: failingLiveActivities{},
 	}
 	h := NewRouter(deps)
 	cookie := adminLogin(t, h)
@@ -2010,6 +2024,9 @@ func TestAdminAPI_StoreFailuresAre500(t *testing.T) {
 			continue
 		}
 		method, target := concreteRoute(t, rt.pattern)
+		if strings.HasSuffix(target, "/push_registrations") {
+			target += "?test_device=true" // the only listing; anything else is a 400 before the store
+		}
 		body := ""
 		switch {
 		case method == http.MethodPost && strings.HasSuffix(target, "/alerts"):

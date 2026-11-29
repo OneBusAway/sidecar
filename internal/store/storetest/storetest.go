@@ -149,10 +149,10 @@ func testListWithTranslations(t *testing.T, newStore newStoreFunc) {
 		lang  string
 		field alerts.Field
 	}{{a.ID, "fr", alerts.FieldHeader}, {a.ID, "es", alerts.FieldHeader}, {other.ID, "es", alerts.FieldHeader}} {
-		if err := repo.UpsertTranslation(ctx, w.id, alerts.Translation{
+		if upsertErr := repo.UpsertTranslation(ctx, w.id, alerts.Translation{
 			Language: w.lang, Field: w.field, Text: "x", SourceSHA256: alerts.SourceHash("Alert"),
-		}, base); err != nil {
-			t.Fatal(err)
+		}, base); upsertErr != nil {
+			t.Fatal(upsertErr)
 		}
 	}
 	region := int64(1)

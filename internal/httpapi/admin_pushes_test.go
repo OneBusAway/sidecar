@@ -529,7 +529,9 @@ func (failingAlertPushes) ListByAlert(context.Context, int64) ([]alertpush.Push,
 func (failingAlertPushes) ListByRegion(context.Context, int64, int, int) ([]alertpush.Push, error) {
 	return nil, errStoreBroken
 }
-func (failingAlertPushes) CountByRegion(context.Context, int64) (int64, error) { return 0, errStoreBroken }
+func (failingAlertPushes) CountByRegion(context.Context, int64) (int64, error) {
+	return 0, errStoreBroken
+}
 func (failingAlertPushes) InFlightForAlert(context.Context, int64) (bool, error) {
 	return false, errStoreBroken
 }

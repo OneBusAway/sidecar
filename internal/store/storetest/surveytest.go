@@ -228,9 +228,9 @@ func testRequireStopIDRoundTrips(t *testing.T, newStore newSurveyStoreFunc) {
 		"ListSurveys":       func() ([]surveys.Survey, error) { return repo.ListSurveys(ctx, 1) },
 		"ListActiveSurveys": func() ([]surveys.Survey, error) { return repo.ListActiveSurveys(ctx, 1, base) },
 	} {
-		all, err := list()
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
+		all, listErr := list()
+		if listErr != nil {
+			t.Fatalf("%s: %v", name, listErr)
 		}
 		for _, s := range all {
 			if s.RequireStopIDInResponse != (s.ID == created.ID) {

@@ -179,6 +179,45 @@ func (h *adminPushesHandler) list(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, h.deps.Logger, http.StatusOK, out)
 }
 
+// Region push list paging (admin parity contract): the console's alert
+// sends table reads the latest ten.
+const (
+	regionPushDefaultLimit = 10
+	regionPushMaxLimit     = 100
+)
+
+// listRegion handles GET /api/admin/v1/regions/{regionId}/pushes: the
+// region's pushes across every alert, newest first, offset-paged, with
+// X-Total-Count. Pushes cascade with their alert, so every row's alert_id
+// names an alert that still exists.
+func (h *adminPushesHandler) listRegion(w http.ResponseWriter, r *http.Request) {
+	region, ok := mustRegion(w, r, h.deps)
+	if !ok {
+		return
+	}
+	limit, offset, err := offsetPage(r, regionPushDefaultLimit, regionPushMaxLimit)
+	if err != nil {
+		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
+		return
+	}
+	total, err := h.deps.AlertPushes.CountByRegion(r.Context(), region.ID)
+	if err != nil {
+		h.storeError(w, "count region pushes", err)
+		return
+	}
+	pushes, err := h.deps.AlertPushes.ListByRegion(r.Context(), region.ID, limit, offset)
+	if err != nil {
+		h.storeError(w, "list region pushes", err)
+		return
+	}
+	out := make([]pushJSON, 0, len(pushes))
+	for _, p := range pushes {
+		out = append(out, toPushJSON(p))
+	}
+	setTotalCount(w, total)
+	writeJSON(w, h.deps.Logger, http.StatusOK, out)
+}
+
 // cancel handles
 // DELETE /api/admin/v1/regions/{regionId}/alerts/{id}/pushes/{pushId}.
 func (h *adminPushesHandler) cancel(w http.ResponseWriter, r *http.Request) {

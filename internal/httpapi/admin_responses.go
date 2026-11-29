@@ -60,7 +60,9 @@ type adminResponsesHandler struct {
 }
 
 // listResponses handles
-// GET /api/admin/v1/regions/{regionId}/surveys/{id}/responses.
+// GET /api/admin/v1/regions/{regionId}/surveys/{id}/responses. It pages by
+// cursor (SC-21) or, with ?offset=, by offset; either way X-Total-Count
+// carries the survey's response count.
 //
 // loadSurvey runs first and is what makes a foreign survey id a 404 rather
 // than an empty array: the survey itself is the tenancy fence here, not a
@@ -75,19 +77,37 @@ func (h *adminResponsesHandler) listResponses(w http.ResponseWriter, r *http.Req
 		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
 		return
 	}
+	offset, offsetSet, err := pageOffset(r)
+	if err != nil {
+		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
+		return
+	}
 	after, err := responseCursor(r)
 	if err != nil {
 		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
 		return
 	}
-	list, err := h.deps.Surveys.ListResponsesPage(r.Context(), s.ID, after, limit+1)
+	total, err := h.deps.Surveys.CountResponses(r.Context(), s.ID)
+	if err != nil {
+		writeSurveyStoreError(w, h.deps.Logger, "count survey responses", err)
+		return
+	}
+	var list []surveys.Response
+	if offsetSet {
+		list, err = h.deps.Surveys.ListResponsesOffset(r.Context(), s.ID, limit, offset)
+	} else {
+		list, err = h.deps.Surveys.ListResponsesPage(r.Context(), s.ID, after, limit+1)
+	}
 	if err != nil {
 		writeSurveyStoreError(w, h.deps.Logger, "list survey responses", err)
 		return
 	}
-	list = trimPage(w, list, limit, func(resp surveys.Response) string {
-		return formatResponseCursor(surveys.CursorAfter(resp))
-	})
+	if !offsetSet {
+		list = trimPage(w, list, limit, func(resp surveys.Response) string {
+			return formatResponseCursor(surveys.CursorAfter(resp))
+		})
+	}
+	setTotalCount(w, total)
 	out := make([]adminResponseJSON, 0, len(list))
 	for _, resp := range list {
 		out = append(out, toAdminResponseJSON(resp))
