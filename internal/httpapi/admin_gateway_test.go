@@ -81,3 +81,46 @@ func TestAdminGateway_AnyCredential(t *testing.T) {
 		t.Errorf("unauthenticated: status = %d, want 401", rec.Code)
 	}
 }
+
+// TestAdminGateway_AdvertisedOnlyWhenWired: "gateway" (and "region_pushes")
+// appear in the region features only when a gorush URL wired them.
+func TestAdminGateway_AdvertisedOnlyWhenWired(t *testing.T) {
+	t.Parallel()
+	full := newFullAdminFixture(t)
+	if features := stringSet(t, object(t, full.do(http.MethodGet, "/api/admin/v1/regions/1", ""), http.StatusOK)["features"]); !features["gateway"] || !features["push_deliveries"] {
+		t.Errorf("features %v missing gateway or push_deliveries", features)
+	}
+	bare := newAdminFixtureWith(t, true, func(d *Deps) { d.Gateway, d.AlertPushWaker = nil, nil })
+	features := stringSet(t, object(t, bare.do(http.MethodGet, "/api/admin/v1/regions/1", ""), http.StatusOK)["features"])
+	for _, absent := range []string{"gateway", "region_pushes"} {
+		if features[absent] {
+			t.Errorf("features %v advertises %q without a gorush URL", features, absent)
+		}
+	}
+	if rec := bare.do(http.MethodGet, "/api/admin/v1/gateway", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("gateway route without a gorush URL: status = %d, want 404", rec.Code)
+	}
+}
+
+// TestAdminGateway_TotalsHiddenFromRegionKeys: gorush's totals sum every
+// region's pushes, so a region key -- which may read the gateway's health --
+// gets "totals": null; the operator and the service principal see them.
+func TestAdminGateway_TotalsHiddenFromRegionKeys(t *testing.T) {
+	t.Parallel()
+	f := newFullAdminFixture(t)
+	stats := gateway.Stats{BusyWorkers: 1, IOSSuccess: 80}
+	f.seedProbe(t, gateway.Probe{CheckedAt: testNow.Add(-30 * time.Second), Up: true, Stats: &stats})
+
+	keyed := object(t, sendBearer(f.handler, http.MethodGet, "/api/admin/v1/gateway", "", "Bearer "+f.mintRegionKey(t, regionPuget)), http.StatusOK)
+	if keyed["totals"] != nil || keyed["up"] != true || keyed["busy_workers"] != float64(1) {
+		t.Errorf("region key view = %v, want health without totals", keyed)
+	}
+	for name, view := range map[string]map[string]any{
+		"operator":  object(t, f.do(http.MethodGet, "/api/admin/v1/gateway", ""), http.StatusOK),
+		"principal": object(t, sendBearer(f.handler, http.MethodGet, "/api/admin/v1/gateway", "", "Bearer "+f.mintPrincipal(t)), http.StatusOK),
+	} {
+		if totals, _ := view["totals"].(map[string]any); totals["ios_success"] != float64(80) {
+			t.Errorf("%s totals = %v, want them", name, view["totals"])
+		}
+	}
+}

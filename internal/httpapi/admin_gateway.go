@@ -14,7 +14,8 @@ import (
 const gatewayStaleAfter = 5 * time.Minute
 
 // gatewayTotalsJSON is gorush's process-wide per-platform counters. They
-// cover every region this sidecar serves.
+// cover every region this sidecar serves, so only an operator or the service
+// principal sees them; a region key gets null.
 type gatewayTotalsJSON struct {
 	IOSSuccess     int64 `json:"ios_success"`
 	IOSError       int64 `json:"ios_error"`
@@ -64,6 +65,11 @@ func (h *adminGatewayHandler) get(w http.ResponseWriter, r *http.Request) {
 		if now.Sub(probe.CheckedAt) <= gatewayStaleAfter {
 			fillLiveProbe(&out, probe)
 		}
+	}
+	// The totals sum every region this server pushes for: a region key
+	// reads the gateway's health, never other regions' volume.
+	if p, authed := principalFrom(r.Context()); !authed || p.kind == principalRegionKey {
+		out.Totals = nil
 	}
 	writeJSON(w, h.deps.Logger, http.StatusOK, out)
 }

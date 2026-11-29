@@ -107,9 +107,11 @@ func (h *adminDeliveriesHandler) summaryWindow(r *http.Request) (since, until ti
 	}
 	step = deliverySummaryDefaultStep
 	if raw := r.URL.Query().Get("step_seconds"); raw != "" {
-		n, convErr := strconv.Atoi(raw)
-		if convErr != nil || n <= 0 {
-			return since, until, 0, errors.New("step_seconds must be a positive integer")
+		// Bounded before the multiplication: a large value would overflow
+		// time.Duration (a zero or negative step downstream).
+		n, convErr := strconv.ParseInt(raw, 10, 64)
+		if convErr != nil || n <= 0 || n > int64(deliverySummaryMaxWindow/time.Second) {
+			return since, until, 0, fmt.Errorf("step_seconds must be an integer from 1 to %d", int64(deliverySummaryMaxWindow/time.Second))
 		}
 		step = time.Duration(n) * time.Second
 	}
@@ -118,10 +120,18 @@ func (h *adminDeliveriesHandler) summaryWindow(r *http.Request) (since, until ti
 		return since, until, 0, errors.New("since must be before until")
 	case until.Sub(since) > deliverySummaryMaxWindow:
 		return since, until, 0, fmt.Errorf("the window may span at most %d days", int(deliverySummaryMaxWindow.Hours()/24))
-	case int64(until.Sub(since)/step)+1 > deliverySummaryMaxBuckets:
+	case alignedBuckets(since, until, step) > deliverySummaryMaxBuckets:
 		return since, until, 0, fmt.Errorf("step_seconds is too small: the window would have more than %d buckets", deliverySummaryMaxBuckets)
 	}
 	return since, until, step, nil
+}
+
+// alignedBuckets counts the epoch-aligned buckets BuildSummary emits for
+// the window -- one more than the window over the step whenever since is
+// not on a boundary.
+func alignedBuckets(since, until time.Time, step time.Duration) int64 {
+	sec := int64(step / time.Second)
+	return until.Unix()/sec - since.Unix()/sec + 1
 }
 
 // summary handles GET /api/admin/v1/regions/{regionId}/push_deliveries/summary.

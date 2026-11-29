@@ -758,6 +758,9 @@ func adminFeatures(deps Deps) []string {
 	if deps.Deliveries != nil {
 		features = append(features, "push_deliveries")
 	}
+	if deps.Gateway != nil {
+		features = append(features, "gateway")
+	}
 	if deps.Donations != nil {
 		features = append(features, "donations")
 	}

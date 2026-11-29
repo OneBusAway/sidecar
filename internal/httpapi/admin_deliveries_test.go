@@ -182,3 +182,30 @@ func TestAdminDeliveries_FailureLog(t *testing.T) {
 		}
 	}
 }
+
+// TestAdminDeliveries_SummaryStepBounds: step_seconds that would overflow a
+// duration (2^55, max int64) or exceed the longest window is a 400, never a
+// panic or a 500, and the bucket cap counts the epoch-aligned buckets the
+// response would actually carry: 2000 is accepted, 2001 refused.
+func TestAdminDeliveries_SummaryStepBounds(t *testing.T) {
+	t.Parallel()
+	f := newFullAdminFixture(t)
+	for _, step := range []string{"36028797018963968", "9223372036854775807", "9223372036", "2764801"} {
+		if rec := f.do(http.MethodGet, "/api/admin/v1/regions/1/push_deliveries/summary?step_seconds="+step, ""); rec.Code != http.StatusBadRequest {
+			t.Errorf("step_seconds=%s: status = %d, want 400; body = %s", step, rec.Code, rec.Body.String())
+		}
+	}
+	// since sits 1s past a 60s boundary, so the aligned series has one more
+	// bucket than the window divided by the step suggests.
+	since := time.Unix(testNow.Unix()/60*60-1999*60+1, 0).UTC()
+	until := time.Unix(testNow.Unix()/60*60, 0).UTC()
+	ok := fmt.Sprintf("/api/admin/v1/regions/1/push_deliveries/summary?since=%s&until=%s&step_seconds=60", instantParam(since), instantParam(until))
+	body := object(t, f.do(http.MethodGet, ok, ""), http.StatusOK)
+	if n := len(objectsOf(t, body["throughput"])); n != 2000 {
+		t.Fatalf("throughput = %d buckets, want 2000", n)
+	}
+	over := fmt.Sprintf("/api/admin/v1/regions/1/push_deliveries/summary?since=%s&until=%s&step_seconds=60", instantParam(since.Add(-time.Minute)), instantParam(until))
+	if rec := f.do(http.MethodGet, over, ""); rec.Code != http.StatusBadRequest {
+		t.Errorf("2001 aligned buckets: status = %d, want 400", rec.Code)
+	}
+}
