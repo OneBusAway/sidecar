@@ -140,8 +140,8 @@ type Repository interface {
 }
 
 // Snapshot is one region's live subscriptions right now: Active unexpired
-// rows, of which Stale were never pushed or last pushed before the caller's
-// staleBefore, Failing carry a failure streak, and Sandbox target the APNs
+// rows, of which Stale were last pushed -- or, never pushed, registered --
+// before the caller's staleBefore, Failing carry a failure streak, and Sandbox target the APNs
 // sandbox (the rest are production).
 type Snapshot struct {
 	Active  int64

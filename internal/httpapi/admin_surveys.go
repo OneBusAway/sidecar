@@ -247,6 +247,26 @@ func (h *adminSurveysHandler) deleteStudy(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
+	// Counted before the delete for the audit line: once the cascade runs,
+	// nothing is left to say what went with it.
+	all, err := h.deps.Surveys.ListSurveys(r.Context(), region.ID)
+	if err != nil {
+		writeSurveyStoreError(w, h.deps.Logger, "list surveys for study delete", err)
+		return
+	}
+	var surveysDeleted, responsesDeleted int64
+	for _, s := range all {
+		if s.StudyID != st.ID {
+			continue
+		}
+		n, countErr := h.deps.Surveys.CountResponses(r.Context(), s.ID)
+		if countErr != nil {
+			writeSurveyStoreError(w, h.deps.Logger, "count responses for study delete", countErr)
+			return
+		}
+		surveysDeleted++
+		responsesDeleted += n
+	}
 	if err := h.deps.Surveys.DeleteStudy(r.Context(), region.ID, st.ID); err != nil {
 		if errors.Is(err, surveys.ErrNotFound) {
 			writeJSONError(w, h.deps.Logger, http.StatusNotFound, "study not found")
@@ -255,6 +275,9 @@ func (h *adminSurveysHandler) deleteStudy(w http.ResponseWriter, r *http.Request
 		writeSurveyStoreError(w, h.deps.Logger, "delete study", err)
 		return
 	}
+	auditDelete(r, h.deps.Logger, "admin: study deleted",
+		slog.Int64("region_id", region.ID), slog.Int64("study_id", st.ID),
+		slog.Int64("surveys_deleted", surveysDeleted), slog.Int64("responses_deleted", responsesDeleted))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -399,11 +422,34 @@ func (h *adminSurveysHandler) deleteSurvey(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
+	responses, err := h.deps.Surveys.CountResponses(r.Context(), s.ID)
+	if err != nil {
+		writeSurveyStoreError(w, h.deps.Logger, "count responses for survey delete", err)
+		return
+	}
 	if err := h.deps.Surveys.DeleteSurvey(r.Context(), s.ID); err != nil {
 		writeSurveyStoreError(w, h.deps.Logger, "delete survey", err)
 		return
 	}
+	auditDelete(r, h.deps.Logger, "admin: survey deleted",
+		slog.Int64("region_id", s.Study.RegionID), slog.Int64("study_id", s.StudyID), slog.Int64("survey_id", s.ID),
+		slog.Int64("responses_deleted", responses))
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// auditDelete logs one cascading delete of agency data with the caller who
+// asked for it: responses are rider data, and after the cascade this line is
+// the only record of what was removed. The principal renders through its
+// LogValue, which carries no secret.
+func auditDelete(r *http.Request, logger *slog.Logger, msg string, attrs ...slog.Attr) {
+	args := []any{slog.Bool("audit", true)}
+	if p, ok := principalFrom(r.Context()); ok {
+		args = append(args, slog.Any("caller", p))
+	}
+	for _, a := range attrs {
+		args = append(args, a)
+	}
+	logger.Info(msg, args...)
 }
 
 // writeSurveyStoreError maps a survey repository error onto a response. It

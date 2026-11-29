@@ -286,8 +286,10 @@ newer lists -- `live_activities` (default 25, max 200), `push_registrations?test
 **Live Activities.** `GET .../live_activities` answers
 `{"summary": {"active","stale","failing","sandbox","production"}, "items": [...]}`.
 The summary covers every unexpired row in the region (not just the page):
-`stale` is a row never pushed or last pushed more than two minutes ago (the
-keepalive runs every minute, so that is two missed cycles), `failing` a row
+`stale` is a row whose last push -- or, before its first push, its
+registration -- is more than two minutes old (the keepalive runs every
+minute, so that is two missed cycles; a row registered seconds ago is not
+stale yet), `failing` a row
 with a failure streak, `sandbox`/`production` its APNs environment. Items are
 the same rows, newest created first: `id`, `route_short_name`,
 `trip_headsign`, `stop_id`, `last_pushed_at` (null until the first push),
@@ -481,7 +483,11 @@ so `survey show 3 | sidecar-admin --db ./sidecar.db survey edit 3 --file -` is
 a round trip. Responses never freeze a survey: its questions can be added,
 edited, reordered and removed after riders have answered (each stored answer
 snapshots its question's label and type, so history stays readable), and
-deleting a survey — or its study — deletes its responses with it.
+deleting a survey — or its study — deletes its responses with it. The admin
+API logs every such delete as an audit line (`"audit": true`, the region,
+the row, how many surveys and responses went with it, and the caller);
+`sidecar-admin survey delete` refuses a survey that has responses unless
+given `--force`.
 `require_stop_id_in_response` is only valid with `show_on_stops: true` and
 `show_on_map: false`; when set, a rider create without a `stop_identifier` is a
 `422` ("Stop identifier can't be blank").

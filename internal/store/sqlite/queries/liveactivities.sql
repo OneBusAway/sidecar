@@ -78,12 +78,13 @@ SELECT
 
 -- LiveActivitySnapshot counts one region's unexpired rows for the admin
 -- console, in one statement so every split shares one snapshot. Stale is a
--- row never pushed or last pushed before stale_before.
+-- row whose last push -- or, before its first, its registration -- is older
+-- than stale_before: a row registered seconds ago is not yet overdue.
 
 -- name: LiveActivitySnapshot :one
 SELECT
   COUNT(*) AS active,
-  CAST(COALESCE(SUM(CASE WHEN last_pushed_at IS NULL OR last_pushed_at < sqlc.arg(stale_before) THEN 1 ELSE 0 END), 0) AS INTEGER) AS stale,
+  CAST(COALESCE(SUM(CASE WHEN COALESCE(last_pushed_at, created_at) < sqlc.arg(stale_before) THEN 1 ELSE 0 END), 0) AS INTEGER) AS stale,
   CAST(COALESCE(SUM(CASE WHEN consecutive_failures > 0 THEN 1 ELSE 0 END), 0) AS INTEGER) AS failing,
   CAST(COALESCE(SUM(CASE WHEN apns_sandbox THEN 1 ELSE 0 END), 0) AS INTEGER) AS sandbox
 FROM live_activities

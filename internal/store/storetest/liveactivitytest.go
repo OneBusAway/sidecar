@@ -56,8 +56,11 @@ func testLAAdminSnapshot(t *testing.T, newStore newLiveActivityStoreFunc) {
 		}
 		return la
 	}
-	// never pushed, sandbox: stale.
+	// never pushed and registered long ago, sandbox: stale.
 	stale := add("stale", base, nil)
+	// never pushed but registered a moment ago: its first push is not due
+	// yet, so it is not stale (the age runs from registration).
+	newcomer := add("newcomer", now.Add(-30*time.Second), nil)
 	// pushed a minute ago, production, one failure: fresh but failing.
 	failing := add("failing", base.Add(time.Minute), func(in *liveactivities.NewLiveActivity) { in.APNSSandbox = false })
 	if err := repo.RecordPush(ctx, failing.ID, liveactivities.EmptyContentState(), now.Add(-time.Minute)); err != nil {
@@ -79,21 +82,22 @@ func testLAAdminSnapshot(t *testing.T, newStore newLiveActivityStoreFunc) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := liveactivities.Snapshot{Active: 3, Stale: 2, Failing: 1, Sandbox: 2}
+	want := liveactivities.Snapshot{Active: 4, Stale: 2, Failing: 1, Sandbox: 3}
 	if snap != want {
 		t.Fatalf("Snapshot = %+v, want %+v", snap, want)
 	}
-	page, err := repo.ListActive(ctx, 1, now, 2, 0)
+	page, err := repo.ListActive(ctx, 1, now, 3, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(page) != 2 || page[0].ID != old.ID || page[1].ID != failing.ID {
-		t.Fatalf("first page = %+v, want [old failing]", page)
+	if len(page) != 3 || page[0].ID != newcomer.ID || page[1].ID != old.ID || page[2].ID != failing.ID {
+		t.Fatalf("first page = %+v, want [newcomer old failing]", page)
 	}
+	page = page[1:]
 	if page[1].LastPushedAt == nil || page[1].ConsecutiveFailures != 1 || page[1].APNSSandbox {
 		t.Errorf("failing row = %+v", page[1])
 	}
-	page, err = repo.ListActive(ctx, 1, now, 2, 2)
+	page, err = repo.ListActive(ctx, 1, now, 3, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
