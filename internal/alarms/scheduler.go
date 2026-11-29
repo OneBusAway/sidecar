@@ -9,6 +9,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/OneBusAway/sidecar/internal/deliveries"
 	"github.com/OneBusAway/sidecar/internal/obaapi"
 	"github.com/OneBusAway/sidecar/internal/push"
 	"github.com/OneBusAway/sidecar/internal/pushreg"
@@ -55,8 +56,12 @@ type Scheduler struct {
 	// The lifecycle bookkeeping -- expiry, reaping -- still runs; only the
 	// fire step is skipped, leaving the alarm to expire.
 	Sender push.Sender
-	Now    func() time.Time
-	Logger *slog.Logger
+	// Deliveries records one row per send attempt for the admin push
+	// console. Nil records nothing; a recording failure never affects the
+	// send (deliveries.Recorder).
+	Deliveries *deliveries.Recorder
+	Now        func() time.Time
+	Logger     *slog.Logger
 
 	// fired holds the ids of alarms this process has pushed but not yet
 	// managed to delete. Firing is send-then-delete (spec section 12), so a
@@ -234,7 +239,7 @@ func (s *Scheduler) check(ctx context.Context, alarm Alarm, lookup regionLookup)
 		if alarm.OperatingSystem == pushreg.OSAndroid {
 			platform = push.PlatformAndroid
 		}
-		err := s.Sender.Send(ctx, push.Notification{
+		err := s.send(ctx, alarm, push.Notification{
 			Tokens: []string{alarm.UserPushID}, Platform: platform,
 			Sandbox: alarm.APNSSandbox, Title: "OneBusAway",
 			Message: alarm.Message, Data: alarm.PushData(),
@@ -251,6 +256,38 @@ func (s *Scheduler) check(ctx context.Context, alarm Alarm, lookup regionLookup)
 		s.markFired(alarm.ID)
 		s.deleteFired(ctx, alarm)
 	}
+}
+
+// send pushes one alarm and records the attempt. A sender that also speaks
+// the batch interface (gorush) is asked through it, so a core.sync inline
+// rejection is recorded as failed with its reason; either way the returned
+// error is exactly the send's, and recording can never change it.
+func (s *Scheduler) send(ctx context.Context, alarm Alarm, n push.Notification) error {
+	d := deliveries.Delivery{
+		RegionID: alarm.RegionID, Kind: deliveries.KindAlarm,
+		Platform: deliveries.PlatformFor(alarm.OperatingSystem), Status: deliveries.StatusSubmitted,
+		TokenSuffix: deliveries.TokenSuffix(alarm.UserPushID),
+	}
+	if s.Deliveries != nil {
+		if id, idErr := deliveries.NewNotifID(deliveries.KindAlarm); idErr == nil {
+			n.NotifID, d.NotifID = id, id
+		}
+	}
+	var err error
+	if batch, ok := s.Sender.(push.BatchSender); ok {
+		var res push.BatchResult
+		res, err = batch.SendBatch(ctx, n, n.NotifID)
+		if err == nil && len(res.Rejected) > 0 {
+			d.Status, d.ErrorMessage = deliveries.StatusFailed, res.Rejected[0].Reason
+		}
+	} else {
+		err = s.Sender.Send(ctx, n)
+	}
+	if err != nil {
+		d.Status, d.ErrorMessage = deliveries.StatusErrored, err.Error()
+	}
+	s.Deliveries.Record(ctx, d)
+	return err
 }
 
 // deleteFired deletes an alarm that has already been pushed, forgetting it

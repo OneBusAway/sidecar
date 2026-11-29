@@ -11,6 +11,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/OneBusAway/sidecar/internal/cache"
+	"github.com/OneBusAway/sidecar/internal/deliveries"
 	"github.com/OneBusAway/sidecar/internal/obaapi"
 	"github.com/OneBusAway/sidecar/internal/push"
 	"github.com/OneBusAway/sidecar/internal/regions"
@@ -43,8 +44,12 @@ type Updater struct {
 	// Expiry and reaping still run so rows cannot accumulate; nothing is
 	// sent or recorded as pushed.
 	Sender push.LiveActivitySender
-	Now    func() time.Time
-	Logger *slog.Logger
+	// Deliveries records one row per update or end push for the admin
+	// console. Nil records nothing; a recording failure never affects the
+	// cycle (deliveries.Recorder).
+	Deliveries *deliveries.Recorder
+	Now        func() time.Time
+	Logger     *slog.Logger
 
 	stops *cache.Cache[[]obaapi.StopArrival]
 }
@@ -174,7 +179,7 @@ func (u *Updater) check(ctx context.Context, la LiveActivity, lookup regionLooku
 		return // store-only mode
 	}
 	ts := pushTimestamp(la.LastPushedAt, now)
-	err = u.Sender.SendLiveActivity(ctx, push.LiveActivityPush{
+	err = u.send(ctx, la, deliveries.KindLiveActivityUpdate, push.LiveActivityPush{
 		Token: la.PushToken, Sandbox: la.APNSSandbox, Event: "update",
 		ContentState: state, Timestamp: ts,
 		StaleDate: now.Add(StaleAfter),
@@ -197,6 +202,26 @@ func (u *Updater) check(ctx context.Context, la LiveActivity, lookup regionLooku
 	if err := u.Repo.RecordPush(ctx, la.ID, state, recordedAt); err != nil {
 		u.Logger.Error("liveactivities: record push", "region_id", la.RegionID, "err", err)
 	}
+}
+
+// send pushes p and records the attempt under kind; the returned error is
+// exactly the send's.
+func (u *Updater) send(ctx context.Context, la LiveActivity, kind deliveries.Kind, p push.LiveActivityPush) error {
+	d := deliveries.Delivery{
+		RegionID: la.RegionID, Kind: kind, Platform: deliveries.PlatformIOS,
+		Status: deliveries.StatusSubmitted, TokenSuffix: deliveries.TokenSuffix(la.PushToken),
+	}
+	if u.Deliveries != nil {
+		if id, idErr := deliveries.NewNotifID(kind); idErr == nil {
+			p.NotifID, d.NotifID = id, id
+		}
+	}
+	err := u.Sender.SendLiveActivity(ctx, p)
+	if err != nil {
+		d.Status, d.ErrorMessage = deliveries.StatusErrored, err.Error()
+	}
+	u.Deliveries.Record(ctx, d)
+	return err
 }
 
 // fetch shares one upstream call per (region, stop) per StopCacheTTL across
@@ -258,7 +283,7 @@ func (u *Updater) end(ctx context.Context, la LiveActivity, reason string) {
 		if state.Arrivals == nil {
 			state = EmptyContentState()
 		}
-		err := u.Sender.SendLiveActivity(ctx, push.LiveActivityPush{
+		err := u.send(ctx, la, deliveries.KindLiveActivityEnd, push.LiveActivityPush{
 			Token: la.PushToken, Sandbox: la.APNSSandbox, Event: "end",
 			ContentState: state, Timestamp: pushTimestamp(la.LastPushedAt, now),
 			DismissalDate: now.Add(DismissAfterEnd),

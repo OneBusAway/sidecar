@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/OneBusAway/sidecar/internal/alertpush"
+	"github.com/OneBusAway/sidecar/internal/deliveries"
 	"github.com/OneBusAway/sidecar/internal/httpapi"
 	"github.com/OneBusAway/sidecar/internal/liveactivities"
 	"github.com/OneBusAway/sidecar/internal/pushreg"
@@ -756,5 +757,65 @@ func TestFeedbackFailureReasonIsClamped(t *testing.T) {
 	}
 	if strings.ContainsAny(stored, "\u001b\r\n") || !strings.HasPrefix(stored, "Bad") {
 		t.Errorf("stored reason = %.80q..., want control characters stripped and the text kept", stored)
+	}
+}
+
+// TestFeedbackFlipsDeliveryRows: a bounce flips the delivery row it
+// describes to failed with the reason -- an alarm or Live Activity row by
+// its own notif_id, an alert row by push and token -- for terminal and
+// transient reasons alike; the webhook still answers 200 and still prunes.
+func TestFeedbackFlipsDeliveryRows(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := sqlitetest.Open(t)
+	putRegion(t, store.Regions(), 1)
+	alertID := publishAlert(t, store.Alerts(), 1, "Route 40 detour", false)
+	if err := store.PushRegs().Upsert(ctx, pushreg.Upsert{RegionID: 1, Token: "alert-token-1", OperatingSystem: "ios"}, base); err != nil {
+		t.Fatal(err)
+	}
+	enq := &alertpush.Enqueuer{Repo: store.AlertPushes(), Alerts: store.Alerts(), PushRegs: store.PushRegs()}
+	p, err := enq.Enqueue(ctx, alertID, alertpush.AudienceAll, nil, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.AlertPushes().SetDeviceCount(ctx, p.ID, 1, base); err != nil {
+		t.Fatal(err)
+	}
+	pushID := p.ID
+	if err := store.Deliveries().Record(ctx, []deliveries.Delivery{
+		{RegionID: 1, Kind: deliveries.KindAlarm, Platform: deliveries.PlatformIOS, Status: deliveries.StatusSubmitted, NotifID: "delivery:alarm:a1"},
+		{RegionID: 1, Kind: deliveries.KindLiveActivityUpdate, Platform: deliveries.PlatformIOS, Status: deliveries.StatusSubmitted, NotifID: "delivery:live_activity_update:l1"},
+		{RegionID: 1, Kind: deliveries.KindAlert, Platform: deliveries.PlatformIOS, Status: deliveries.StatusSubmitted,
+			AlertPushID: &pushID, TokenHash: deliveries.TokenHash("alert-token-1")},
+	}, base); err != nil {
+		t.Fatal(err)
+	}
+
+	h := httpapi.NewRouter(httpapi.Deps{
+		PushRegs:    store.PushRegs(),
+		AlertPushes: store.AlertPushes(),
+		Deliveries:  store.Deliveries(),
+		Regions:     store.Regions(),
+		Now:         func() time.Time { return base.Add(time.Minute) },
+		Logger:      slog.New(slog.DiscardHandler),
+	})
+	feedbackOK(t, h, "alarm bounce", `{"type":"failed-push","platform":"ios","token":"alarm-token","error":"Unregistered","notif_id":"delivery:alarm:a1"}`)
+	feedbackOK(t, h, "live activity bounce", `{"type":"failed-push","platform":"ios","token":"la-token","error":"TooManyRequests","notif_id":"delivery:live_activity_update:l1"}`)
+	feedbackOK(t, h, "alert bounce", fmt.Sprintf(`{"type":"failed-push","platform":"ios","token":"alert-token-1","error":"BadDeviceToken","notif_id":%q}`, alertpush.NotifID(p.ID)))
+
+	rows, err := store.Deliveries().List(ctx, deliveries.Filter{RegionID: 1}, 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[deliveries.Kind]string{
+		deliveries.KindAlarm: "Unregistered", deliveries.KindLiveActivityUpdate: "TooManyRequests", deliveries.KindAlert: "BadDeviceToken",
+	}
+	for _, r := range rows {
+		if r.Status != deliveries.StatusFailed || r.ErrorMessage != want[r.Kind] {
+			t.Errorf("%s row = %+v, want failed with %q", r.Kind, r, want[r.Kind])
+		}
+	}
+	if _, getErr := store.PushRegs().Get(ctx, 1, "alert-token-1"); !errors.Is(getErr, pushreg.ErrNotFound) {
+		t.Errorf("terminal bounce no longer prunes the registration: %v", getErr)
 	}
 }

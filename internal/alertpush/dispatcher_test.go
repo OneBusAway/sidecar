@@ -13,6 +13,7 @@ import (
 
 	"github.com/OneBusAway/sidecar/internal/alertpush"
 	"github.com/OneBusAway/sidecar/internal/alerts"
+	"github.com/OneBusAway/sidecar/internal/deliveries"
 	"github.com/OneBusAway/sidecar/internal/push"
 	"github.com/OneBusAway/sidecar/internal/pushreg"
 )
@@ -484,5 +485,63 @@ func TestDispatcherCursorWriteFailureCountsAsAttempt(t *testing.T) {
 	}
 	if len(sender.calls) != alertpush.MaxAttempts {
 		t.Errorf("batches = %d, want %d (one duplicate per attempt, then no more)", len(sender.calls), alertpush.MaxAttempts)
+	}
+}
+
+// TestDispatcherRecordsDeliveries: one row per device per batch -- submitted
+// for an accepted token, failed with the inline reason for a rejected one,
+// errored with the transport error for every token in a batch that never
+// reached gorush -- each linked to its push, carrying the token's suffix and
+// hash (the feedback key) but no notif_id, which the batch shares.
+func TestDispatcherRecordsDeliveries(t *testing.T) {
+	f := newFixture(t)
+	a := f.alert(t, true, false)
+	f.registerFull(t, "ios-token-good-0001", pushreg.OSIOS, "en", false, false)
+	f.registerFull(t, "ios-token-bad-00002", pushreg.OSIOS, "en", false, false)
+	f.registerFull(t, "android-token-00003", pushreg.OSAndroid, "en", false, false)
+	p, err := f.enq.Enqueue(context.Background(), a.ID, alertpush.AudienceAll, nil, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := base
+	// iOS goes first (registration order); its batch succeeds with one
+	// rejection, Android's batch fails in transport.
+	sender := &fakeSender{rejectTokens: map[string]string{"ios-token-bad-00002": "BadDeviceToken"}, failOn: 2}
+	d := newDispatcher(f, sender, &now)
+	d.Deliveries = deliveries.NewRecorder(f.store.Deliveries(), func() time.Time { return now }, nil)
+	d.RunOnce(context.Background())
+
+	rows, err := f.store.Deliveries().List(context.Background(), deliveries.Filter{RegionID: 1}, 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bySuffix := map[string]deliveries.Row{}
+	for _, r := range rows {
+		bySuffix[r.TokenSuffix] = r
+		if r.Kind != deliveries.KindAlert || r.AlertPushID == nil || *r.AlertPushID != p.ID || r.NotifID != "" {
+			t.Errorf("row = %+v, want an alert row of push %d with no notif_id", r, p.ID)
+		}
+	}
+	if len(rows) != 3 {
+		t.Fatalf("rows = %d, want 3: %+v", len(rows), rows)
+	}
+	for suffix, want := range map[string]struct {
+		token    string
+		platform deliveries.Platform
+		status   deliveries.Status
+		msg      string
+	}{
+		"ood-0001": {"ios-token-good-0001", deliveries.PlatformIOS, deliveries.StatusSubmitted, ""},
+		"ad-00002": {"ios-token-bad-00002", deliveries.PlatformIOS, deliveries.StatusFailed, "BadDeviceToken"},
+		"en-00003": {"android-token-00003", deliveries.PlatformAndroid, deliveries.StatusErrored, "gorush: 502"},
+	} {
+		r, ok := bySuffix[suffix]
+		if !ok {
+			t.Errorf("no row with suffix %q", suffix)
+			continue
+		}
+		if r.Platform != want.platform || r.Status != want.status || r.ErrorMessage != want.msg || r.TokenHash != deliveries.TokenHash(want.token) {
+			t.Errorf("row %s = %+v, want %+v", suffix, r, want)
+		}
 	}
 }

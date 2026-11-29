@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/sidecar/internal/alerts"
+	"github.com/OneBusAway/sidecar/internal/deliveries"
 	"github.com/OneBusAway/sidecar/internal/push"
 	"github.com/OneBusAway/sidecar/internal/pushreg"
 )
@@ -32,8 +33,12 @@ type Dispatcher struct {
 	// failed immediately with an explanatory last_error rather than left
 	// queued forever, because the CLI can enqueue without a server.
 	Sender push.BatchSender
-	Now    func() time.Time
-	Logger *slog.Logger
+	// Deliveries records one row per device per batch for the admin
+	// console. Nil records nothing; a recording failure never affects the
+	// send (deliveries.Recorder).
+	Deliveries *deliveries.Recorder
+	Now        func() time.Time
+	Logger     *slog.Logger
 
 	once sync.Once
 	wake chan struct{}
@@ -214,6 +219,7 @@ func (d *Dispatcher) sendPage(ctx context.Context, log *slog.Logger, p Push, pag
 			Tokens: tokens, Platform: k.platform, Sandbox: k.sandbox,
 			Title: msg.Title, Message: msg.Body,
 		}, notifID)
+		d.recordBatch(ctx, p, k.platform, tokens, res, err)
 		if err != nil {
 			return submitted, err
 		}
@@ -227,6 +233,40 @@ func (d *Dispatcher) sendPage(ctx context.Context, log *slog.Logger, p Push, pag
 		submitted += int64(len(tokens) - len(res.Rejected))
 	}
 	return submitted, nil
+}
+
+// recordBatch records one delivery row per token of a batch: errored when
+// the batch never reached gorush, failed for an inline rejection, submitted
+// otherwise. Rows share the batch's notif_id, so they carry none; the token
+// hash is what the feedback webhook finds them by.
+func (d *Dispatcher) recordBatch(ctx context.Context, p Push, platform push.Platform, tokens []string, res push.BatchResult, sendErr error) {
+	if d.Deliveries == nil {
+		return
+	}
+	rejected := make(map[string]string, len(res.Rejected))
+	for _, rej := range res.Rejected {
+		rejected[rej.Token] = rej.Reason
+	}
+	plat := deliveries.PlatformIOS
+	if platform == push.PlatformAndroid {
+		plat = deliveries.PlatformAndroid
+	}
+	pushID := p.ID
+	rows := make([]deliveries.Delivery, 0, len(tokens))
+	for _, tok := range tokens {
+		row := deliveries.Delivery{
+			RegionID: p.RegionID, Kind: deliveries.KindAlert, Platform: plat, Status: deliveries.StatusSubmitted,
+			AlertPushID: &pushID, TokenSuffix: deliveries.TokenSuffix(tok), TokenHash: deliveries.TokenHash(tok),
+		}
+		switch reason, ok := rejected[tok]; {
+		case sendErr != nil:
+			row.Status, row.ErrorMessage = deliveries.StatusErrored, sendErr.Error()
+		case ok:
+			row.Status, row.ErrorMessage = deliveries.StatusFailed, CleanFailureReason(reason)
+		}
+		rows = append(rows, row)
+	}
+	d.Deliveries.Record(ctx, rows...)
 }
 
 // recordAttempt counts one failed attempt -- a transport error, or a store

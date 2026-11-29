@@ -22,6 +22,7 @@ import (
 	"github.com/OneBusAway/sidecar/internal/apikey"
 	"github.com/OneBusAway/sidecar/internal/auth"
 	"github.com/OneBusAway/sidecar/internal/clientip"
+	"github.com/OneBusAway/sidecar/internal/deliveries"
 	"github.com/OneBusAway/sidecar/internal/donations"
 	"github.com/OneBusAway/sidecar/internal/ghostbus"
 	"github.com/OneBusAway/sidecar/internal/liveactivities"
@@ -105,6 +106,12 @@ type Deps struct {
 	// AlertPushes are non-nil, and the SPA shows "not configured" instead of
 	// letting an operator queue a push that can only fail.
 	AlertPushWaker alertpush.Waker
+
+	// Deliveries backs the push delivery history (admin parity contract
+	// section C): the feedback webhook flips a bounced row to failed, and the
+	// admin console routes read it. Nil means neither happens. main always
+	// sets it.
+	Deliveries deliveries.Repository
 
 	// FeedbackSecret, when non-empty, is the bearer token /webhooks/gorush
 	// requires. Empty keeps the endpoint open, because a deployment whose

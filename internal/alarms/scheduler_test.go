@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/OneBusAway/sidecar/internal/alarms"
+	"github.com/OneBusAway/sidecar/internal/deliveries"
+	"github.com/OneBusAway/sidecar/internal/deliveries/deliveriestest"
 	"github.com/OneBusAway/sidecar/internal/obaapi"
 	"github.com/OneBusAway/sidecar/internal/push"
 	"github.com/OneBusAway/sidecar/internal/pushreg"
@@ -886,4 +888,126 @@ func TestSweepAsksForABoundedBatch(t *testing.T) {
 	if repo.lastLimit != alarms.SweepBatch {
 		t.Fatalf("ListDue limit = %d, want %d", repo.lastLimit, alarms.SweepBatch)
 	}
+}
+
+// batchSender is a fakeSender that also answers SendBatch, reporting the
+// configured tokens as inline rejections (gorush core.sync mode).
+type batchSender struct {
+	fakeSender
+	rejected map[string]string
+	notifIDs []string
+}
+
+func (b *batchSender) SendBatch(ctx context.Context, n push.Notification, notifID string) (push.BatchResult, error) {
+	b.mu.Lock()
+	b.notifIDs = append(b.notifIDs, notifID)
+	b.mu.Unlock()
+	if err := b.Send(ctx, n); err != nil {
+		return push.BatchResult{}, err
+	}
+	var res push.BatchResult
+	for _, tok := range n.Tokens {
+		if reason, ok := b.rejected[tok]; ok {
+			res.Rejected = append(res.Rejected, push.Rejection{Token: tok, Reason: reason})
+		}
+	}
+	return res, nil
+}
+
+func fireNow() fakeOBA {
+	return fakeOBA{fn: func(context.Context, regions.Region, obaapi.DepartureQuery) (obaapi.Departure, error) {
+		return obaapi.Departure{Predicted: true, PredictedDepartureTime: msAt(300)}, nil
+	}}
+}
+
+// TestFireRecordsDelivery: one row per send attempt -- submitted with the
+// notif_id the push carried and the token's suffix (never the token), or
+// errored with the transport's error, or failed with an inline rejection's
+// reason. The alarm's own lifecycle is exactly as without recording.
+func TestFireRecordsDelivery(t *testing.T) {
+	t.Parallel()
+	t.Run("submitted", func(t *testing.T) {
+		t.Parallel()
+		mem := &deliveriestest.Memory{}
+		sender := &fakeSender{}
+		s := newScheduler(newFakeAlarmRepo(testAlarm(1, 600)), fireNow(), sender)
+		s.Deliveries = mem.Recorder()
+		s.CheckAll(context.Background())
+		rows := mem.Rows()
+		if len(rows) != 1 {
+			t.Fatalf("rows = %+v, want one", rows)
+		}
+		r := rows[0]
+		if r.RegionID != testRegionID || r.Kind != deliveries.KindAlarm || r.Platform != deliveries.PlatformIOS ||
+			r.Status != deliveries.StatusSubmitted || r.ErrorMessage != "" || r.AlertPushID != nil || r.TokenHash != "" {
+			t.Errorf("row = %+v", r)
+		}
+		if r.TokenSuffix != "sh-token" {
+			t.Errorf("TokenSuffix = %q, want the last 8 characters of the token", r.TokenSuffix)
+		}
+		if r.NotifID == "" || sender.last().NotifID != r.NotifID {
+			t.Errorf("row notif_id %q, sent notif_id %q: want the same, non-empty", r.NotifID, sender.last().NotifID)
+		}
+	})
+	t.Run("errored keeps the alarm", func(t *testing.T) {
+		t.Parallel()
+		mem := &deliveriestest.Memory{}
+		repo := newFakeAlarmRepo(testAlarm(1, 600))
+		s := newScheduler(repo, fireNow(), &fakeSender{err: errors.New("push: gorush request failed: timed out")})
+		s.Deliveries = mem.Recorder()
+		s.CheckAll(context.Background())
+		rows := mem.Rows()
+		if len(rows) != 1 || rows[0].Status != deliveries.StatusErrored || rows[0].ErrorMessage != "push: gorush request failed: timed out" {
+			t.Fatalf("rows = %+v, want one errored row with the transport error", rows)
+		}
+		if _, ok := repo.get(1); !ok {
+			t.Error("alarm deleted after a failed send")
+		}
+	})
+	t.Run("android", func(t *testing.T) {
+		t.Parallel()
+		mem := &deliveriestest.Memory{}
+		alarm := testAlarm(1, 600)
+		alarm.OperatingSystem = pushreg.OSAndroid
+		s := newScheduler(newFakeAlarmRepo(alarm), fireNow(), &fakeSender{})
+		s.Deliveries = mem.Recorder()
+		s.CheckAll(context.Background())
+		if rows := mem.Rows(); len(rows) != 1 || rows[0].Platform != deliveries.PlatformAndroid {
+			t.Fatalf("rows = %+v, want one android row", rows)
+		}
+	})
+	t.Run("inline rejection is failed", func(t *testing.T) {
+		t.Parallel()
+		mem := &deliveriestest.Memory{}
+		repo := newFakeAlarmRepo(testAlarm(1, 600))
+		sender := &batchSender{rejected: map[string]string{"device-push-token": "BadDeviceToken"}}
+		s := newScheduler(repo, fireNow(), sender)
+		s.Deliveries = mem.Recorder()
+		s.CheckAll(context.Background())
+		rows := mem.Rows()
+		if len(rows) != 1 || rows[0].Status != deliveries.StatusFailed || rows[0].ErrorMessage != "BadDeviceToken" {
+			t.Fatalf("rows = %+v, want one failed row", rows)
+		}
+		if len(sender.notifIDs) != 1 || sender.notifIDs[0] != rows[0].NotifID {
+			t.Errorf("batch notif_id = %v, row notif_id = %q", sender.notifIDs, rows[0].NotifID)
+		}
+		if _, ok := repo.get(1); ok {
+			t.Error("a rejected (but accepted-by-gorush) alarm was kept; firing semantics changed")
+		}
+	})
+	t.Run("a failing store never affects the send", func(t *testing.T) {
+		t.Parallel()
+		mem := &deliveriestest.Memory{Err: errors.New("database is locked")}
+		repo := newFakeAlarmRepo(testAlarm(1, 600))
+		sender := &fakeSender{}
+		s := newScheduler(repo, fireNow(), sender)
+		s.Deliveries = mem.Recorder()
+		s.CheckAll(context.Background())
+		if sender.count() != 1 {
+			t.Fatalf("sent = %d, want 1", sender.count())
+		}
+		if _, ok := repo.get(1); ok {
+			t.Error("alarm not deleted after a successful send whose recording failed")
+		}
+	})
 }
