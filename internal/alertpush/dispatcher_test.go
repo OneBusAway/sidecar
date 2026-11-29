@@ -439,6 +439,72 @@ func TestDispatcherFirstCycleAdoptsOrphanedSends(t *testing.T) {
 	}
 }
 
+// claimFailRepo fails the first remaining Claim calls with err, then delegates.
+type claimFailRepo struct {
+	alertpush.Repository
+	remaining int
+	err       error
+}
+
+func (r *claimFailRepo) Claim(ctx context.Context, now, stuckBefore time.Time) ([]alertpush.Push, error) {
+	if r.remaining > 0 {
+		r.remaining--
+		return nil, r.err
+	}
+	return r.Repository.Claim(ctx, now, stuckBefore)
+}
+
+func TestDispatcherBootAdoptionSurvivesClaimFailure(t *testing.T) {
+	f := newFixture(t)
+	a := f.alert(t, true, false)
+	f.register(t, "tok", false)
+	p, err := f.enq.Enqueue(context.Background(), a.ID, alertpush.AudienceAll, nil, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Prior process claims and dies, leaving the row sending with a fresh updated_at.
+	now := base
+	d1 := newDispatcher(f, &failingSender{}, &now)
+	d1.RunOnce(context.Background())
+
+	// Restarted process fails its first Claim, then succeeds on the next cycle.
+	// Boot adoption must remain armed until Claim succeeds, and then be consumed.
+	crashed := &failingSender{}
+	d2 := newDispatcher(f, crashed, &now)
+	d2.Repo = &claimFailRepo{Repository: f.store.AlertPushes(), remaining: 1, err: errors.New("database is locked")}
+
+	d2.RunOnce(context.Background())
+	if crashed.calls != 0 {
+		t.Fatalf("calls after failed Claim = %d, want 0", crashed.calls)
+	}
+
+	// Second cycle: Claim succeeds and must still adopt the orphan immediately.
+	d2.RunOnce(context.Background())
+	if crashed.calls != 1 {
+		t.Fatalf("calls after first successful Claim = %d, want 1 (orphan must still be adopted)", crashed.calls)
+	}
+
+	// Third cycle: adoption was consumed on the successful Claim, so the fresh
+	// sending row must not be re-adopted before StuckAfter.
+	d2.RunOnce(context.Background())
+	if crashed.calls != 1 {
+		t.Errorf("calls on third cycle = %d, want 1 (adoption must be consumed after Claim succeeds)", crashed.calls)
+	}
+
+	// Verify a fresh dispatcher can still adopt it.
+	sender := &fakeSender{}
+	d3 := newDispatcher(f, sender, &now)
+	d3.RunOnce(context.Background())
+	if len(sender.calls) != 1 {
+		t.Fatalf("calls after d3 restart = %d, want 1", len(sender.calls))
+	}
+	final, _ := f.store.AlertPushes().Get(context.Background(), p.ID)
+	if final.Status != alertpush.StatusSent || final.SubmittedCount != 1 {
+		t.Errorf("final = %+v, want sent with 1 submitted", final)
+	}
+}
+
 // cursorFailRepo is a real repository whose cursor commit always fails,
 // standing in for a store that has gone read-only mid-send.
 type cursorFailRepo struct {

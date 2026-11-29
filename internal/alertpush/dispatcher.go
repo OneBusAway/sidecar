@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/OneBusAway/sidecar/internal/alerts"
@@ -38,8 +39,9 @@ type Dispatcher struct {
 	once sync.Once
 	wake chan struct{}
 
-	// adopt fires on the first RunOnce only; see there.
-	adopt sync.Once
+	// adopted records whether a Claim call has succeeded since construction,
+	// consuming boot-time orphan adoption; see RunOnce.
+	adopted atomic.Bool
 }
 
 func (d *Dispatcher) wakeCh() chan struct{} {
@@ -65,27 +67,36 @@ func (d *Dispatcher) WakeC() <-chan struct{} {
 // RunOnce claims every push that is due and sends each in turn. Exported
 // so tests drive cycles without a ticker.
 //
-// The FIRST cycle after construction adopts every sending row outright
-// rather than only those idle for StuckAfter (design spec §2.6). A deploy is
-// a SIGTERM, not a crash: the previous process stopped between pages and
-// left its in-flight rows sending with a fresh updated_at, so waiting out
+// The FIRST successful Claim after construction adopts every sending row
+// outright rather than only those idle for StuckAfter (design spec §2.6). A
+// deploy is a SIGTERM, not a crash: the previous process stopped between pages
+// and left its in-flight rows sending with a fresh updated_at, so waiting out
 // the stuck clock would stall the send for 15 minutes. Only a crash leaves a
 // stale updated_at, which the later cycles' now-StuckAfter window is for.
+// Adoption remains armed until Claim succeeds (err == nil) so a transient
+// claim error at startup does not lose orphan adoption, and is then consumed so
+// subsequent cycles do not re-adopt fresh sending rows.
 // Adoption is safe enough because the lease.Runner keeps at most one live
 // holder per loop: sending rows seen on a first cycle are almost certainly
 // the previous holder's. The residual case -- a peer's cycle outliving the
 // lease TTL -- is the at-least-once duplicate spec §12 accepts.
 func (d *Dispatcher) RunOnce(ctx context.Context) {
 	now := d.Now()
+	adopting := !d.adopted.Load()
 	stuckBefore := now.Add(-StuckAfter)
-	// Claim's window is exclusive (updated_at < stuckBefore) over whole
-	// epoch seconds, so adopting a row stamped in this very second -- the
-	// process that died a moment ago -- needs one second of slack.
-	d.adopt.Do(func() { stuckBefore = now.Add(time.Second) })
+	if adopting {
+		// Claim's window is exclusive (updated_at < stuckBefore) over whole
+		// epoch seconds, so adopting a row stamped in this very second -- the
+		// process that died a moment ago -- needs one second of slack.
+		stuckBefore = now.Add(time.Second)
+	}
 	claimed, err := d.Repo.Claim(ctx, now, stuckBefore)
 	if err != nil {
 		d.Logger.Error("alertpush: claim", "err", err)
 		return
+	}
+	if adopting {
+		d.adopted.Store(true)
 	}
 	for _, p := range claimed {
 		if ctx.Err() != nil {
