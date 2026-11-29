@@ -831,6 +831,11 @@ func alertTranslate(ctx context.Context, store *sqlite.Store, now time.Time, arg
 	if !seen["language"] || strings.TrimSpace(*language) == "" {
 		return errors.New("alert translate requires --language")
 	}
+	// The schema refuses an "en" translation row; say why up front rather
+	// than surfacing the CHECK constraint's driver error.
+	if alerts.NormalizeLanguage(*language) == "en" {
+		return errors.New("alert translate: --language must be a non-English BCP-47 tag; use alert edit for the English text")
+	}
 	if !seen["header"] && !seen["description"] {
 		return errors.New("alert translate requires --header and/or --description")
 	}

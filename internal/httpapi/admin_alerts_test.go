@@ -1483,6 +1483,23 @@ func TestAdminAlerts_Translations(t *testing.T) {
 			}
 		}
 	})
+
+	// English is the alert's own text, and the schema's CHECK constraint
+	// refuses an "en" row. That is a client mistake, so it must be a 400 on
+	// both methods, not the 500 storeError gives an unexpected store error.
+	t.Run("an English language tag is a 400 on both methods", func(t *testing.T) {
+		for _, lang := range []string{"en", "EN"} {
+			for _, m := range []struct {
+				method, body string
+			}{
+				{http.MethodPut, `{"header":"x"}`},
+				{http.MethodDelete, ""},
+			} {
+				rec := f.do(m.method, alertPath(regionPuget, id, "/translations/"+lang), m.body)
+				assertContains(t, m.method+" "+lang+" error", errorText(t, rec, http.StatusBadRequest), "non-English")
+			}
+		}
+	})
 }
 
 // TestAdminAlerts_TranslationStaleFlag follows one translation through the
