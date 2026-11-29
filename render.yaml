@@ -47,6 +47,10 @@ services:
         value: "8080"
       - key: SIDECAR_DB
         value: /data/sidecar.db
+      # Explicit even though it matches the binary's compiled-in default, so a
+      # later change to that default cannot move production.
+      - key: SIDECAR_REGIONS_URL
+        value: https://regions.onebusaway.org/regions-v3.json
       # Static private host:port rather than fromService/hostport: Render only
       # creates fromService env vars after gorush reaches Live, which blocks on
       # first apply while APNs credentials are still empty.
