@@ -808,10 +808,6 @@ func alertDelete(ctx context.Context, store *sqlite.Store, args []string) error 
 	return nil
 }
 
-// alertTranslate stores SourceSHA256 of the *current* English text for each
-// field being translated. Editing the English afterwards changes its hash,
-// which makes the translation stale and the feed withholds it -- see
-// internal/alerts/feed.go's translated().
 // translateLanguage validates and normalizes alert translate's --language.
 // The schema refuses an "en" translation row, so English is rejected up front
 // rather than surfacing the CHECK constraint's driver error.
@@ -826,6 +822,10 @@ func translateLanguage(given bool, raw string) (string, error) {
 	return lang, nil
 }
 
+// alertTranslate stores SourceSHA256 of the *current* English text for each
+// field being translated. Editing the English afterwards changes its hash,
+// which makes the translation stale and the feed withholds it -- see
+// internal/alerts/feed.go's translated().
 func alertTranslate(ctx context.Context, store *sqlite.Store, now time.Time, args []string) error {
 	id, err := parseAlertIDArg("alert translate", args)
 	if err != nil {
