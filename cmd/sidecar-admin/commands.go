@@ -812,6 +812,20 @@ func alertDelete(ctx context.Context, store *sqlite.Store, args []string) error 
 // field being translated. Editing the English afterwards changes its hash,
 // which makes the translation stale and the feed withholds it -- see
 // internal/alerts/feed.go's translated().
+// translateLanguage validates and normalizes alert translate's --language.
+// The schema refuses an "en" translation row, so English is rejected up front
+// rather than surfacing the CHECK constraint's driver error.
+func translateLanguage(given bool, raw string) (string, error) {
+	lang := alerts.NormalizeLanguage(raw)
+	if !given || lang == "" {
+		return "", errors.New("alert translate requires --language")
+	}
+	if lang == "en" {
+		return "", errors.New("alert translate: --language must be a non-English BCP-47 tag; use alert edit for the English text")
+	}
+	return lang, nil
+}
+
 func alertTranslate(ctx context.Context, store *sqlite.Store, now time.Time, args []string) error {
 	id, err := parseAlertIDArg("alert translate", args)
 	if err != nil {
@@ -828,13 +842,9 @@ func alertTranslate(ctx context.Context, store *sqlite.Store, now time.Time, arg
 	}
 	seen := visitedFlags(fs)
 
-	if !seen["language"] || strings.TrimSpace(*language) == "" {
-		return errors.New("alert translate requires --language")
-	}
-	// The schema refuses an "en" translation row; say why up front rather
-	// than surfacing the CHECK constraint's driver error.
-	if alerts.NormalizeLanguage(*language) == "en" {
-		return errors.New("alert translate: --language must be a non-English BCP-47 tag; use alert edit for the English text")
+	lang, err := translateLanguage(seen["language"], *language)
+	if err != nil {
+		return err
 	}
 	if !seen["header"] && !seen["description"] {
 		return errors.New("alert translate requires --header and/or --description")
@@ -850,8 +860,6 @@ func alertTranslate(ctx context.Context, store *sqlite.Store, now time.Time, arg
 	if err != nil {
 		return wrapAlertErr("alert translate", id, err)
 	}
-
-	lang := alerts.NormalizeLanguage(*language)
 
 	if seen["header"] {
 		t := alerts.Translation{
