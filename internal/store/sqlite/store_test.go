@@ -18,6 +18,7 @@ import (
 	"github.com/OneBusAway/sidecar/internal/alerts"
 	"github.com/OneBusAway/sidecar/internal/apikey"
 	"github.com/OneBusAway/sidecar/internal/auth"
+	"github.com/OneBusAway/sidecar/internal/deliveries"
 	"github.com/OneBusAway/sidecar/internal/lease"
 	"github.com/OneBusAway/sidecar/internal/liveactivities"
 	"github.com/OneBusAway/sidecar/internal/pushreg"
@@ -851,5 +852,50 @@ func TestMigrateAdminParityColumns(t *testing.T) {
 	}
 	if _, err := p.DownTo(ctx, 22); err != nil {
 		t.Fatalf("DownTo(22): %v", err)
+	}
+}
+
+// TestDeliveryRepository runs the shared delivery conformance suite against
+// the SQLite adapter (admin parity contract section C).
+func TestDeliveryRepository(t *testing.T) {
+	t.Parallel()
+
+	storetest.RunDeliveryRepository(t, func(t *testing.T) storetest.DeliveryStores {
+		t.Helper()
+		store := sqlitetest.Open(t)
+		return storetest.DeliveryStores{
+			Deliveries: store.Deliveries(), Regions: store.Regions(),
+			Alerts: store.Alerts(), AlertPushes: store.AlertPushes(),
+		}
+	})
+}
+
+// TestPushDeliveriesStoreNoToken pins that a delivery row holds no device
+// token: only a suffix and, for alert rows, a hash. Only a raw read of every
+// column can show it.
+func TestPushDeliveriesStoreNoToken(t *testing.T) {
+	t.Parallel()
+	const token = "PLAINTEXT-DELIVERY-TOKEN-0123456789"
+	path, store := sqlitetest.OpenAt(t)
+	ctx := context.Background()
+	if err := store.Regions().UpsertFromDirectory(ctx, []regions.Region{{ID: 1, Name: "R", OBABaseURL: "https://r.example/"}}, time.Unix(0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	rec := deliveries.NewRecorder(store.Deliveries(), func() time.Time { return time.Unix(100, 0) }, nil)
+	rec.Record(ctx, deliveries.Delivery{RegionID: 1, Kind: deliveries.KindAlert, Platform: deliveries.PlatformIOS,
+		Status: deliveries.StatusSubmitted, TokenSuffix: deliveries.TokenSuffix(token), TokenHash: deliveries.TokenHash(token)})
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var dump string
+	if err := db.QueryRowContext(ctx, `SELECT group_concat(
+		kind || platform || status || error_message || COALESCE(notif_id, '') || token_suffix || token_sha256, '|')
+		FROM push_deliveries`).Scan(&dump); err != nil {
+		t.Fatal(err)
+	}
+	if dump == "" || strings.Contains(dump, token) {
+		t.Fatalf("push_deliveries row = %q; must not contain the token", dump)
 	}
 }
