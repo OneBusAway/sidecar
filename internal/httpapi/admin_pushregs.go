@@ -3,6 +3,8 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+
+	"github.com/OneBusAway/sidecar/internal/deliveries"
 )
 
 // pushRegistrationCountJSON is one region's registration counts (design spec
@@ -54,20 +56,9 @@ const (
 	testDeviceMaxLimit     = 500
 )
 
-// tokenSuffixLen is how much of a push token the admin API ever shows: enough
-// for an operator to tell devices apart, never enough to address one.
-const tokenSuffixLen = 8
-
-// tokenSuffix is the last tokenSuffixLen characters of a push token. A token
-// no longer than that (no real APNs or FCM token is) yields at most half of
-// itself, so the suffix can never be the whole token.
-func tokenSuffix(token string) string {
-	n := tokenSuffixLen
-	if len(token) <= tokenSuffixLen {
-		n = len(token) / 2
-	}
-	return token[len(token)-n:]
-}
+// tokenSuffix is the one identification a push token gets on the wire
+// (deliveries.TokenSuffix): its last characters, never the whole token.
+func tokenSuffix(token string) string { return deliveries.TokenSuffix(token) }
 
 // testDeviceJSON is one test device as the admin API renders it. The token
 // is DELIBERATELY ABSENT -- only its suffix is shown -- and this is a

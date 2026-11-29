@@ -641,6 +641,16 @@ func adminRoutes(deps Deps) []adminRoute {
 		)
 	}
 
+	// The push delivery console (admin parity contract section C): the
+	// summary and the failure log, read-only, gated on the delivery store.
+	if deps.Deliveries != nil {
+		deliveriesAdmin := &adminDeliveriesHandler{deps: deps}
+		routes = append(routes,
+			adminRoute{"GET /api/admin/v1/regions/{regionId}/push_deliveries/summary", deliveriesAdmin.summary, operatorOrKey, scopeRegion},
+			adminRoute{"GET /api/admin/v1/regions/{regionId}/push_deliveries", deliveriesAdmin.list, operatorOrKey, scopeRegion},
+		)
+	}
+
 	// The Live Activity snapshot (admin parity contract), gated on the same
 	// field as the rider-facing register/delete routes, whose block already
 	// guarantees Deps.Now and Deps.Regions. Read-only, never a push token.
@@ -724,6 +734,9 @@ func adminFeatures(deps Deps) []string {
 	}
 	if deps.LiveActivities != nil {
 		features = append(features, "live_activities")
+	}
+	if deps.Deliveries != nil {
+		features = append(features, "push_deliveries")
 	}
 	if deps.Donations != nil {
 		features = append(features, "donations")
