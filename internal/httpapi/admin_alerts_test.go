@@ -342,7 +342,7 @@ var (
 		"cause", "effect", "severity", "start_time", "end_time",
 		"published", "is_test", "created_at", "updated_at", "translations",
 	}
-	translationJSONFields = []string{"language", "header", "description", "stale"}
+	translationJSONFields = []string{"language", "header", "description", "stale", "status", "translated_at"}
 )
 
 // translationsOf returns the translations array of a decoded alert.
@@ -1293,6 +1293,119 @@ func TestAdminAlerts_Delete(t *testing.T) {
 // ---------------------------------------------------------------------------
 // translations
 // ---------------------------------------------------------------------------
+
+// TestAdminAlerts_ListIncludeTranslations: ?include=translations fills each
+// listed alert's translations in exactly the GET /alerts/{id} shape, in one
+// request; without it the array stays empty, as before; an unknown include
+// is a 400 rather than silently ignored.
+func TestAdminAlerts_ListIncludeTranslations(t *testing.T) {
+	t.Parallel()
+
+	f := newAdminFixture(t)
+	translated := f.createAlertIn(t, regionPuget, minimalAlertBody("one"))
+	bare := f.createAlertIn(t, regionPuget, minimalAlertBody("two"))
+	foreign := f.createAlertIn(t, regionTampa, minimalAlertBody("tampa"))
+	object(t, f.do(http.MethodPut, alertPath(regionPuget, translated, "/translations/es"),
+		`{"header":"Uno","status":"machine","translated_at":"2026-08-11T11:00:00Z"}`), http.StatusOK)
+	object(t, f.do(http.MethodPut, alertPath(regionPuget, translated, "/translations/fr"), `{"header":"Un"}`), http.StatusOK)
+	object(t, f.do(http.MethodPut, alertPath(regionTampa, foreign, "/translations/es"), `{"header":"Tampa"}`), http.StatusOK)
+
+	for _, item := range array(t, f.do(http.MethodGet, "/api/admin/v1/regions/1/alerts", ""), http.StatusOK) {
+		if tr := translationsOf(t, item); len(tr) != 0 {
+			t.Errorf("default list: alert %d carries %d translations, want none", jsonID(t, item), len(tr))
+		}
+	}
+
+	items := array(t, f.do(http.MethodGet, "/api/admin/v1/regions/1/alerts?include=translations", ""), http.StatusOK)
+	if len(items) != 2 {
+		t.Fatalf("items = %d, want 2", len(items))
+	}
+	for _, item := range items {
+		id := jsonID(t, item)
+		single := object(t, f.do(http.MethodGet, alertPath(regionPuget, id, ""), ""), http.StatusOK)
+		got, _ := json.Marshal(item["translations"])
+		want, _ := json.Marshal(single["translations"])
+		if string(got) != string(want) {
+			t.Errorf("alert %d: listed translations %s, GET shows %s", id, got, want)
+		}
+		switch id {
+		case translated:
+			if len(translationsOf(t, item)) != 2 {
+				t.Errorf("alert %d: translations = %s, want es and fr", id, got)
+			}
+		case bare:
+			if len(translationsOf(t, item)) != 0 {
+				t.Errorf("alert %d: translations = %s, want none", id, got)
+			}
+		}
+	}
+
+	if rec := f.do(http.MethodGet, "/api/admin/v1/regions/1/alerts?include=everything", ""); rec.Code != http.StatusBadRequest {
+		t.Errorf("unknown include: status = %d, want 400; body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestAdminAlerts_TranslationProvenance: PUT stores status (machine |
+// edited, default edited) and translated_at (default now); GET reports both
+// per language; a row written before provenance existed reads null for
+// both, so OBACloud can say "unknown" rather than guess.
+func TestAdminAlerts_TranslationProvenance(t *testing.T) {
+	t.Parallel()
+
+	f := newAdminFixture(t)
+	id := f.createAlertIn(t, regionPuget, `{"header":"English header","description":"English description","start_time":"2026-08-15T14:00:00-07:00"}`)
+	language := func(got map[string]any, lang string) map[string]any {
+		t.Helper()
+		for _, tr := range translationsOf(t, got) {
+			if tr["language"] == lang {
+				return tr
+			}
+		}
+		t.Fatalf("no %s translation in %v", lang, got["translations"])
+		return nil
+	}
+
+	machine := object(t, f.do(http.MethodPut, alertPath(regionPuget, id, "/translations/es"),
+		`{"header":"Encabezado","description":"Detalle","status":"machine","translated_at":"2026-08-11T04:00:00-07:00"}`), http.StatusOK)
+	if tr := language(machine, "es"); tr["status"] != "machine" || tr["translated_at"] != "2026-08-11T11:00:00Z" {
+		t.Errorf("machine translation provenance = %v / %v", tr["status"], tr["translated_at"])
+	}
+
+	edited := object(t, f.do(http.MethodPut, alertPath(regionPuget, id, "/translations/es"), `{"header":"Encabezado editado"}`), http.StatusOK)
+	if tr := language(edited, "es"); tr["status"] != "edited" || tr["translated_at"] != formatInstant(testNow) {
+		t.Errorf("defaulted provenance = %v / %v, want edited / %s", tr["status"], tr["translated_at"], formatInstant(testNow))
+	}
+	got := object(t, f.do(http.MethodGet, alertPath(regionPuget, id, ""), ""), http.StatusOK)
+	if tr := language(got, "es"); tr["status"] != "edited" {
+		t.Errorf("GET after a partial edit: status = %v, want edited (the latest write)", tr["status"])
+	}
+
+	// A legacy row: written with no provenance, as every pre-migration row is.
+	if err := f.store.Alerts().UpsertTranslation(context.Background(), id, alerts.Translation{
+		Language: "fr", Field: alerts.FieldHeader, Text: "En-tete", SourceSHA256: alerts.SourceHash("English header"),
+	}, testNow); err != nil {
+		t.Fatal(err)
+	}
+	got = object(t, f.do(http.MethodGet, alertPath(regionPuget, id, ""), ""), http.StatusOK)
+	if tr := language(got, "fr"); tr["status"] != nil || tr["translated_at"] != nil {
+		t.Errorf("legacy translation provenance = %v / %v, want null / null", tr["status"], tr["translated_at"])
+	}
+
+	for name, body := range map[string]string{
+		"unknown status":        `{"header":"x","status":"robot"}`,
+		"naive translated_at":   `{"header":"x","translated_at":"2026-08-11T11:00:00"}`,
+		"garbage translated_at": `{"header":"x","translated_at":"yesterday"}`,
+	} {
+		if rec := f.do(http.MethodPut, alertPath(regionPuget, id, "/translations/de"), body); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400; body = %s", name, rec.Code, rec.Body.String())
+		}
+	}
+	for _, tr := range f.storedAlert(t, id).Translations {
+		if tr.Language == "de" {
+			t.Errorf("a rejected PUT stored %+v", tr)
+		}
+	}
+}
 
 // TestAdminAlerts_Translations covers the per-field storage / per-language API
 // mapping, and the staleness hash that decides whether the feed will ever show

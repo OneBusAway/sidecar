@@ -24,11 +24,10 @@ const maxAdminBody = 64 * 1024
 // field: an author edits "the Spanish version" of an alert, not "the Spanish
 // header row" and "the Spanish description row".
 //
-// Translations are populated by the single-alert endpoints. The list endpoint
-// leaves the array empty -- §5 gives translations to `GET /alerts/{id}`, and
-// the repository has no bulk query for the authoring view, so filling them in
-// would mean one extra round trip per listed alert for data the list screen
-// does not show.
+// Translations are populated by the single-alert endpoints, and by the list
+// endpoint only when it is asked for them with ?include=translations (one
+// bulk read, never a query per alert); otherwise the list leaves the array
+// empty, as it always has.
 type alertJSON struct {
 	ID           int64             `json:"id"`
 	RegionID     int64             `json:"region_id"`
@@ -53,11 +52,17 @@ type alertJSON struct {
 // translation whose text is empty. Stale is true when any translated field
 // no longer matches the English it was made from -- the feed withholds it,
 // and a review UI should say so (migration design spec §2.4).
+//
+// Status ("machine" | "edited") and TranslatedAt are the language's
+// provenance, taken from its most recently translated field; both are null
+// for a translation written before provenance was recorded (unknown).
 type translationJSON struct {
-	Language    string  `json:"language"`
-	Header      *string `json:"header"`
-	Description *string `json:"description"`
-	Stale       bool    `json:"stale"`
+	Language     string  `json:"language"`
+	Header       *string `json:"header"`
+	Description  *string `json:"description"`
+	Stale        bool    `json:"stale"`
+	Status       *string `json:"status"`
+	TranslatedAt *string `json:"translated_at"`
 }
 
 // createAlertRequest is the POST /regions/{regionId}/alerts body.
@@ -100,11 +105,15 @@ type patchAlertRequest struct {
 }
 
 // translationRequest is the PUT /alerts/{id}/translations/{lang} body. Both
-// fields are pointers: an absent field leaves that field's translation alone,
-// while a blank one is rejected.
+// text fields are pointers: an absent field leaves that field's translation
+// alone, while a blank one is rejected. Status and TranslatedAt are the
+// provenance stored with every field written: status defaults to "edited"
+// and translated_at (RFC 3339 with an explicit offset) to now.
 type translationRequest struct {
-	Header      *string `json:"header"`
-	Description *string `json:"description"`
+	Header       *string `json:"header"`
+	Description  *string `json:"description"`
+	Status       *string `json:"status"`
+	TranslatedAt *string `json:"translated_at"`
 }
 
 // adminAlertsHandler serves the authenticated alert-authoring endpoints. It is
@@ -125,7 +134,12 @@ func (h *adminAlertsHandler) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	list, err := h.deps.Alerts.List(r.Context(), alerts.ListFilter{RegionID: &region.ID})
+	withTranslations, err := includeTranslations(r)
+	if err != nil {
+		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
+		return
+	}
+	list, err := h.deps.Alerts.List(r.Context(), alerts.ListFilter{RegionID: &region.ID, WithTranslations: withTranslations})
 	if err != nil {
 		h.storeError(w, "list alerts", err)
 		return
@@ -138,6 +152,26 @@ func (h *adminAlertsHandler) list(w http.ResponseWriter, r *http.Request) {
 		out = append(out, toAlertJSON(a))
 	}
 	writeJSON(w, h.deps.Logger, http.StatusOK, out)
+}
+
+// includeTranslations reads the list's ?include= (a comma-separated set
+// whose one member is "translations"). An unknown member is a 400 rather
+// than ignored, so a typo cannot silently degrade to the bare list.
+func includeTranslations(r *http.Request) (bool, error) {
+	raw := r.URL.Query().Get("include")
+	if raw == "" {
+		return false, nil
+	}
+	with := false
+	for part := range strings.SplitSeq(raw, ",") {
+		switch strings.TrimSpace(part) {
+		case "translations":
+			with = true
+		default:
+			return false, fmt.Errorf("unknown include %q; the only include is translations", strings.TrimSpace(part))
+		}
+	}
+	return with, nil
 }
 
 // get handles GET /api/admin/v1/regions/{regionId}/alerts/{id}.
@@ -461,6 +495,11 @@ func (h *adminAlertsHandler) putTranslation(w http.ResponseWriter, r *http.Reque
 		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, "description must not be empty")
 		return
 	}
+	status, translatedAt, err := translationProvenance(req, h.deps.Now())
+	if err != nil {
+		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	ctx := r.Context()
 	for _, t := range []struct {
@@ -479,6 +518,8 @@ func (h *adminAlertsHandler) putTranslation(w http.ResponseWriter, r *http.Reque
 			Field:        t.field,
 			Text:         *t.text,
 			SourceSHA256: alerts.SourceHash(t.source),
+			Status:       status,
+			TranslatedAt: &translatedAt,
 		}, h.deps.Now())
 		if upsertErr != nil {
 			h.storeError(w, "upsert translation", upsertErr)
@@ -487,6 +528,29 @@ func (h *adminAlertsHandler) putTranslation(w http.ResponseWriter, r *http.Reque
 	}
 
 	h.respondWithAlert(w, r, current.ID, "get translated alert")
+}
+
+// translationProvenance resolves a PUT's status and translated_at, applying
+// the defaults (edited, now). Checked before any write, like the text.
+func translationProvenance(req translationRequest, now time.Time) (string, time.Time, error) {
+	status := alerts.TranslationEdited
+	if req.Status != nil {
+		switch *req.Status {
+		case alerts.TranslationMachine, alerts.TranslationEdited:
+			status = *req.Status
+		default:
+			return "", time.Time{}, fmt.Errorf("status must be %q or %q", alerts.TranslationMachine, alerts.TranslationEdited)
+		}
+	}
+	at := now.UTC()
+	if req.TranslatedAt != nil {
+		parsed, err := time.Parse(time.RFC3339, *req.TranslatedAt)
+		if err != nil {
+			return "", time.Time{}, fmt.Errorf("translated_at %q must be RFC 3339 with an explicit offset", *req.TranslatedAt)
+		}
+		at = parsed.UTC()
+	}
+	return status, at, nil
 }
 
 // deleteTranslation handles
@@ -588,13 +652,22 @@ func toAlertJSON(a alerts.Alert) alertJSON {
 // language, sorted by language so the response is stable. A language is
 // reported stale when any of its fields is, because the feed withholds each
 // stale field on its own.
+//
+// Provenance comes from the language's most recently translated field (a
+// field with a translated_at beats one without), so a partial re-edit of a
+// machine translation reads "edited".
 func groupTranslations(a alerts.Alert) []translationJSON {
 	byLanguage := make(map[string]*translationJSON, len(a.Translations))
+	newest := make(map[string]alerts.Translation, len(a.Translations))
 	for _, t := range a.Translations {
 		entry, ok := byLanguage[t.Language]
 		if !ok {
 			entry = &translationJSON{Language: t.Language}
 			byLanguage[t.Language] = entry
+		}
+		if prev, seen := newest[t.Language]; !seen || newerProvenance(t, prev) {
+			newest[t.Language] = t
+			entry.Status, entry.TranslatedAt = provenanceJSON(t)
 		}
 		text := t.Text
 		switch t.Field {
@@ -615,6 +688,31 @@ func groupTranslations(a alerts.Alert) []translationJSON {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Language < out[j].Language })
 	return out
+}
+
+// newerProvenance reports whether t's provenance supersedes prev's.
+func newerProvenance(t, prev alerts.Translation) bool {
+	switch {
+	case t.TranslatedAt == nil:
+		return prev.TranslatedAt == nil && prev.Status == "" && t.Status != ""
+	case prev.TranslatedAt == nil:
+		return true
+	default:
+		return t.TranslatedAt.After(*prev.TranslatedAt)
+	}
+}
+
+// provenanceJSON renders one row's provenance; unknown is null.
+func provenanceJSON(t alerts.Translation) (status, translatedAt *string) {
+	if t.Status != "" {
+		s := t.Status
+		status = &s
+	}
+	if t.TranslatedAt != nil {
+		at := formatInstant(*t.TranslatedAt)
+		translatedAt = &at
+	}
+	return status, translatedAt
 }
 
 // formatInstant renders a stored instant as RFC 3339 UTC (design spec §5).

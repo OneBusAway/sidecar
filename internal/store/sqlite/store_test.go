@@ -799,3 +799,57 @@ func TestRegionCentroidTriggersNameTheInvariant(t *testing.T) {
 		t.Errorf("INSERT error = %v, want it to mention %q", err, wantMsg)
 	}
 }
+
+// TestMigrateAdminParityColumns pins migrations 23 and 24 against rows that
+// predate them, as production holds for eight regions: an existing survey
+// reads require_stop_id_in_response = false, and an existing translation
+// reads status and translated_at as NULL ("unknown", never a guessed
+// "edited" or "machine"). Down drops the columns again.
+func TestMigrateAdminParityColumns(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	db, p := openMigrationProvider(t)
+	if _, err := p.UpTo(ctx, 22); err != nil {
+		t.Fatalf("UpTo(22): %v", err)
+	}
+	for _, stmt := range []string{
+		`INSERT INTO regions (id, region_name, oba_base_url, synced_at, created_at, updated_at)
+		 VALUES (1, 'Puget Sound', 'https://a.example.org/', 0, 0, 0)`,
+		`INSERT INTO alerts (id, region_id, agency_id, header_text, start_time, created_at, updated_at)
+		 VALUES (1, 1, '1', 'Detour', 0, 0, 0)`,
+		`INSERT INTO alert_translations (alert_id, language, field, text, source_sha256, created_at, updated_at)
+		 VALUES (1, 'es', 'header', 'Desvio', 'x', 0, 0)`,
+		`INSERT INTO studies (id, region_id, name, created_at, updated_at) VALUES (1, 1, 'Study', 0, 0)`,
+		`INSERT INTO surveys (id, study_id, name, created_at, updated_at) VALUES (1, 1, 'Survey', 0, 0)`,
+	} {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("seed: %v\n%s", err, stmt)
+		}
+	}
+	if _, err := p.UpTo(ctx, 24); err != nil {
+		t.Fatalf("UpTo(24): %v", err)
+	}
+	var require bool
+	if err := db.QueryRowContext(ctx, "SELECT require_stop_id_in_response FROM surveys WHERE id = 1").Scan(&require); err != nil {
+		t.Fatalf("read survey: %v", err)
+	}
+	if require {
+		t.Error("existing survey migrated to require_stop_id_in_response = true")
+	}
+	var status sql.NullString
+	var translatedAt sql.NullInt64
+	if err := db.QueryRowContext(ctx, "SELECT status, translated_at FROM alert_translations WHERE alert_id = 1").
+		Scan(&status, &translatedAt); err != nil {
+		t.Fatalf("read translation: %v", err)
+	}
+	if status.Valid || translatedAt.Valid {
+		t.Errorf("existing translation migrated to status=%v translated_at=%v, want both NULL", status, translatedAt)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE alert_translations SET status = 'robot' WHERE alert_id = 1`); err == nil {
+		t.Error("status accepted a value outside machine/edited")
+	}
+	if _, err := p.DownTo(ctx, 22); err != nil {
+		t.Fatalf("DownTo(22): %v", err)
+	}
+}

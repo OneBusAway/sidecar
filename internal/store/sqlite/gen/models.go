@@ -84,6 +84,8 @@ type AlertTranslation struct {
 	SourceSha256 string
 	CreatedAt    int64
 	UpdatedAt    int64
+	Status       sql.NullString
+	TranslatedAt sql.NullInt64
 }
 
 type GhostBusReport struct {

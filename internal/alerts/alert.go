@@ -34,7 +34,20 @@ type Translation struct {
 	Field        Field
 	Text         string
 	SourceSHA256 string
+	// Status is TranslationMachine or TranslationEdited; "" is unknown, which
+	// is every row written before provenance was recorded.
+	Status string
+	// TranslatedAt is when the text was produced; nil is unknown.
+	TranslatedAt *time.Time
 }
+
+// Translation provenance values (Translation.Status).
+const (
+	// TranslationMachine is text a machine translator produced.
+	TranslationMachine = "machine"
+	// TranslationEdited is text a person wrote or edited.
+	TranslationEdited = "edited"
+)
 
 // Alert is an authored service alert. Cause, Effect, and Severity hold
 // GTFS-realtime enum names such as "CONSTRUCTION", not numbers.

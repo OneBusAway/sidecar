@@ -171,7 +171,7 @@ func (q *Queries) FeedAlerts(ctx context.Context, arg FeedAlertsParams) ([]Alert
 }
 
 const feedTranslations = `-- name: FeedTranslations :many
-SELECT id, alert_id, language, field, text, source_sha256, created_at, updated_at FROM alert_translations WHERE alert_id IN (
+SELECT id, alert_id, language, field, text, source_sha256, created_at, updated_at, status, translated_at FROM alert_translations WHERE alert_id IN (
   SELECT id FROM alerts
   WHERE region_id = ?1
     AND published = TRUE
@@ -212,6 +212,8 @@ func (q *Queries) FeedTranslations(ctx context.Context, arg FeedTranslationsPara
 			&i.SourceSha256,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Status,
+			&i.TranslatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -255,7 +257,7 @@ func (q *Queries) GetAlert(ctx context.Context, id int64) (Alert, error) {
 }
 
 const listAlertTranslations = `-- name: ListAlertTranslations :many
-SELECT id, alert_id, language, field, text, source_sha256, created_at, updated_at FROM alert_translations WHERE alert_id = ? ORDER BY language, field
+SELECT id, alert_id, language, field, text, source_sha256, created_at, updated_at, status, translated_at FROM alert_translations WHERE alert_id = ? ORDER BY language, field
 `
 
 func (q *Queries) ListAlertTranslations(ctx context.Context, alertID int64) ([]AlertTranslation, error) {
@@ -276,6 +278,8 @@ func (q *Queries) ListAlertTranslations(ctx context.Context, alertID int64) ([]A
 			&i.SourceSha256,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Status,
+			&i.TranslatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -384,6 +388,87 @@ func (q *Queries) ListAlertsByRegion(ctx context.Context, regionID int64) ([]Ale
 	return items, nil
 }
 
+const listAllAlertTranslations = `-- name: ListAllAlertTranslations :many
+SELECT id, alert_id, language, field, text, source_sha256, created_at, updated_at, status, translated_at FROM alert_translations ORDER BY alert_id, language, field
+`
+
+func (q *Queries) ListAllAlertTranslations(ctx context.Context) ([]AlertTranslation, error) {
+	rows, err := q.db.QueryContext(ctx, listAllAlertTranslations)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AlertTranslation{}
+	for rows.Next() {
+		var i AlertTranslation
+		if err := rows.Scan(
+			&i.ID,
+			&i.AlertID,
+			&i.Language,
+			&i.Field,
+			&i.Text,
+			&i.SourceSha256,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Status,
+			&i.TranslatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRegionAlertTranslations = `-- name: ListRegionAlertTranslations :many
+SELECT alert_translations.id, alert_translations.alert_id, alert_translations.language, alert_translations.field, alert_translations.text, alert_translations.source_sha256, alert_translations.created_at, alert_translations.updated_at, alert_translations.status, alert_translations.translated_at FROM alert_translations
+JOIN alerts ON alerts.id = alert_translations.alert_id
+WHERE alerts.region_id = ?1
+ORDER BY alert_translations.alert_id, alert_translations.language, alert_translations.field
+`
+
+// Every translation of one region's alerts, for the admin list's
+// include=translations (one query instead of one per alert).
+func (q *Queries) ListRegionAlertTranslations(ctx context.Context, regionID int64) ([]AlertTranslation, error) {
+	rows, err := q.db.QueryContext(ctx, listRegionAlertTranslations, regionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AlertTranslation{}
+	for rows.Next() {
+		var i AlertTranslation
+		if err := rows.Scan(
+			&i.ID,
+			&i.AlertID,
+			&i.Language,
+			&i.Field,
+			&i.Text,
+			&i.SourceSha256,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Status,
+			&i.TranslatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setAlertPublished = `-- name: SetAlertPublished :one
 UPDATE alerts SET published = ?, updated_at = ? WHERE id = ?
 RETURNING id
@@ -468,11 +553,13 @@ func (q *Queries) UpdateAlert(ctx context.Context, arg UpdateAlertParams) (Alert
 
 const upsertAlertTranslation = `-- name: UpsertAlertTranslation :exec
 INSERT INTO alert_translations (
-  alert_id, language, field, text, source_sha256, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?)
+  alert_id, language, field, text, source_sha256, status, translated_at, created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (alert_id, language, field) DO UPDATE SET
   text          = excluded.text,
   source_sha256 = excluded.source_sha256,
+  status        = excluded.status,
+  translated_at = excluded.translated_at,
   updated_at    = excluded.updated_at
 `
 
@@ -482,10 +569,14 @@ type UpsertAlertTranslationParams struct {
 	Field        string
 	Text         string
 	SourceSha256 string
+	Status       sql.NullString
+	TranslatedAt sql.NullInt64
 	CreatedAt    int64
 	UpdatedAt    int64
 }
 
+// status and translated_at are rewritten with the text: provenance describes
+// the text currently stored, never an earlier version of it.
 func (q *Queries) UpsertAlertTranslation(ctx context.Context, arg UpsertAlertTranslationParams) error {
 	_, err := q.db.ExecContext(ctx, upsertAlertTranslation,
 		arg.AlertID,
@@ -493,6 +584,8 @@ func (q *Queries) UpsertAlertTranslation(ctx context.Context, arg UpsertAlertTra
 		arg.Field,
 		arg.Text,
 		arg.SourceSha256,
+		arg.Status,
+		arg.TranslatedAt,
 		arg.CreatedAt,
 		arg.UpdatedAt,
 	)
