@@ -14,6 +14,7 @@ import (
 	"github.com/OneBusAway/sidecar/internal/alarms"
 	"github.com/OneBusAway/sidecar/internal/alertpush"
 	"github.com/OneBusAway/sidecar/internal/alerts"
+	"github.com/OneBusAway/sidecar/internal/deliveries"
 	"github.com/OneBusAway/sidecar/internal/ghostbus"
 	"github.com/OneBusAway/sidecar/internal/surveys"
 )
@@ -489,6 +490,9 @@ type tenancySpec struct {
 	// object carrying an "items" array (the Live Activity snapshot): 200,
 	// no items, and a summary that counted none of region B's rows.
 	wantEmptyItems bool
+	// wantZeroAttempts marks the delivery summary: 200, and an overview
+	// that counted none of region B's deliveries.
+	wantZeroAttempts bool
 	// query is appended to the walked URL, for a collection that requires a
 	// parameter before it lists anything.
 	query string
@@ -627,6 +631,9 @@ var tenancyFixtures = map[string]tenancySpec{
 	// Region B holds an active Live Activity; region A's snapshot must not
 	// count it.
 	"GET /api/admin/v1/regions/{regionId}/live_activities": {wantEmptyItems: true},
+	// Region B holds a delivery row (seedTenancyFixtures).
+	"GET /api/admin/v1/regions/{regionId}/push_deliveries":         {wantEmptyList: true},
+	"GET /api/admin/v1/regions/{regionId}/push_deliveries/summary": {wantZeroAttempts: true},
 }
 
 // seedTenancyFixtures creates, in region B, one of every resource the walk
@@ -640,6 +647,7 @@ func (f *adminFixture) seedTenancyFixtures(t *testing.T) tenancyFixtureIDs {
 	f.seedRegistration(t, regionB, "tenancy-token", false)
 	f.seedRegistration(t, regionB, "tenancy-test-device", true)
 	f.seedLiveActivity(t, regionB, fmt.Sprintf("tenancy-%d", alertID), testNow, nil)
+	f.seedDeliveries(t, testNow, delivery(regionB, deliveries.KindAlarm, deliveries.PlatformIOS, deliveries.StatusFailed, "tenancy", "tenancy1"))
 
 	// A translation the cross-region DELETE could actually remove if the
 	// loader stopped fencing: without one, that route would answer 404 for
@@ -900,6 +908,11 @@ func TestRouteTable_TenancyWalk(t *testing.T) {
 			}
 			if summary, _ := body["summary"].(map[string]any); summary["active"] != float64(0) {
 				t.Errorf("%s %s: summary counted region-B rows: %v", method, target, summary)
+			}
+		case spec.wantZeroAttempts:
+			body := object(t, rec, http.StatusOK)
+			if overview, _ := body["overview"].(map[string]any); overview["attempts"] != float64(0) {
+				t.Errorf("%s %s: summary counted region-B deliveries: %v", method, target, overview)
 			}
 		case spec.wantEmptyCSV:
 			if rec.Code != http.StatusOK {

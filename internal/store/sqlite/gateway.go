@@ -1,0 +1,78 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/OneBusAway/sidecar/internal/gateway"
+	"github.com/OneBusAway/sidecar/internal/store/sqlite/gen"
+)
+
+// gatewayRepo implements gateway.Repository.
+type gatewayRepo struct {
+	q *gen.Queries
+}
+
+// Gateway returns the gateway.Repository backed by this store (admin
+// parity contract item 15).
+func (s *Store) Gateway() gateway.Repository {
+	return &gatewayRepo{q: s.q}
+}
+
+func nullInt(v int64, valid bool) sql.NullInt64 { return sql.NullInt64{Int64: v, Valid: valid} }
+
+func (r *gatewayRepo) RecordProbe(ctx context.Context, p gateway.Probe) error {
+	var s gateway.Stats
+	ok := p.Stats != nil
+	if ok {
+		s = *p.Stats
+	}
+	if err := r.q.InsertGatewayProbe(ctx, gen.InsertGatewayProbeParams{
+		CheckedAt: p.CheckedAt.Unix(), Up: p.Up,
+		BusyWorkers: nullInt(s.BusyWorkers, ok), QueueUsage: nullInt(s.QueueUsage, ok),
+		IosSuccess: nullInt(s.IOSSuccess, ok), IosError: nullInt(s.IOSError, ok),
+		AndroidSuccess: nullInt(s.AndroidSuccess, ok), AndroidError: nullInt(s.AndroidError, ok),
+	}); err != nil {
+		return fmt.Errorf("sqlite: record gateway probe: %w", err)
+	}
+	return nil
+}
+
+func (r *gatewayRepo) LatestProbe(ctx context.Context) (gateway.Probe, bool, error) {
+	row, err := r.q.LatestGatewayProbe(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return gateway.Probe{}, false, nil
+	}
+	if err != nil {
+		return gateway.Probe{}, false, fmt.Errorf("sqlite: latest gateway probe: %w", err)
+	}
+	p := gateway.Probe{CheckedAt: unixToTime(row.CheckedAt), Up: row.Up}
+	// The stats columns are written together, so one tells for all.
+	if row.BusyWorkers.Valid {
+		p.Stats = &gateway.Stats{
+			BusyWorkers: row.BusyWorkers.Int64, QueueUsage: row.QueueUsage.Int64,
+			IOSSuccess: row.IosSuccess.Int64, IOSError: row.IosError.Int64,
+			AndroidSuccess: row.AndroidSuccess.Int64, AndroidError: row.AndroidError.Int64,
+		}
+	}
+	return p, true, nil
+}
+
+func (r *gatewayRepo) Uptime(ctx context.Context, since time.Time) (up, total int64, err error) {
+	row, err := r.q.GatewayUptime(ctx, since.Unix())
+	if err != nil {
+		return 0, 0, fmt.Errorf("sqlite: gateway uptime: %w", err)
+	}
+	return row.UpCount, row.Total, nil
+}
+
+func (r *gatewayRepo) PruneProbes(ctx context.Context, cutoff time.Time) (int64, error) {
+	n, err := r.q.PruneGatewayProbes(ctx, cutoff.Unix())
+	if err != nil {
+		return 0, fmt.Errorf("sqlite: prune gateway probes: %w", err)
+	}
+	return n, nil
+}

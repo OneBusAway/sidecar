@@ -22,7 +22,9 @@ import (
 	"github.com/OneBusAway/sidecar/internal/apikey"
 	"github.com/OneBusAway/sidecar/internal/auth"
 	"github.com/OneBusAway/sidecar/internal/clientip"
+	"github.com/OneBusAway/sidecar/internal/deliveries"
 	"github.com/OneBusAway/sidecar/internal/donations"
+	"github.com/OneBusAway/sidecar/internal/gateway"
 	"github.com/OneBusAway/sidecar/internal/ghostbus"
 	"github.com/OneBusAway/sidecar/internal/liveactivities"
 	"github.com/OneBusAway/sidecar/internal/obaapi"
@@ -105,6 +107,19 @@ type Deps struct {
 	// AlertPushes are non-nil, and the SPA shows "not configured" instead of
 	// letting an operator queue a push that can only fail.
 	AlertPushWaker alertpush.Waker
+
+	// Deliveries backs the push delivery console routes (admin parity
+	// contract section C). Nil means they are not registered. main always
+	// sets it.
+	Deliveries deliveries.Repository
+	// DeliveryRecorder is the process's one delivery writer, shared with the
+	// senders: the feedback webhook enqueues its flips there so they apply
+	// after the rows they describe. Nil means feedback flips nothing.
+	DeliveryRecorder *deliveries.Recorder
+	// Gateway backs GET /api/admin/v1/gateway, the push gateway's health
+	// as the prober last recorded it. Nil means the route is not
+	// registered; main sets it only when a gorush URL is configured.
+	Gateway gateway.Repository
 
 	// FeedbackSecret, when non-empty, is the bearer token /webhooks/gorush
 	// requires. Empty keeps the endpoint open, because a deployment whose
@@ -634,6 +649,25 @@ func adminRoutes(deps Deps) []adminRoute {
 		)
 	}
 
+	// The push gateway's health (admin parity contract item 15): shared
+	// infrastructure, so not region-scoped and readable by any credential.
+	if deps.Gateway != nil {
+		gatewayAdmin := &adminGatewayHandler{deps: deps}
+		routes = append(routes,
+			adminRoute{"GET /api/admin/v1/gateway", gatewayAdmin.get, anyCredential, scopeNone},
+		)
+	}
+
+	// The push delivery console (admin parity contract section C): the
+	// summary and the failure log, read-only, gated on the delivery store.
+	if deps.Deliveries != nil {
+		deliveriesAdmin := &adminDeliveriesHandler{deps: deps}
+		routes = append(routes,
+			adminRoute{"GET /api/admin/v1/regions/{regionId}/push_deliveries/summary", deliveriesAdmin.summary, operatorOrKey, scopeRegion},
+			adminRoute{"GET /api/admin/v1/regions/{regionId}/push_deliveries", deliveriesAdmin.list, operatorOrKey, scopeRegion},
+		)
+	}
+
 	// The Live Activity snapshot (admin parity contract), gated on the same
 	// field as the rider-facing register/delete routes, whose block already
 	// guarantees Deps.Now and Deps.Regions. Read-only, never a push token.
@@ -723,6 +757,12 @@ func adminFeatures(deps Deps) []string {
 	}
 	if deps.LiveActivities != nil {
 		features = append(features, "live_activities")
+	}
+	if deps.Deliveries != nil {
+		features = append(features, "push_deliveries")
+	}
+	if deps.Gateway != nil {
+		features = append(features, "gateway")
 	}
 	if deps.Donations != nil {
 		features = append(features, "donations")

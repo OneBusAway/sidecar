@@ -66,6 +66,7 @@ func (h *feedbackHandler) receive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.recordAlertPushFailure(r, fb)
+	h.recordDeliveryFailure(fb)
 	if push.IsMaskedToken(fb.Token) {
 		// A masked token matches nothing; say why pruning never happens.
 		if h.maskedWarned.CompareAndSwap(false, true) {
@@ -145,6 +146,28 @@ func (h *feedbackHandler) recordAlertPushFailure(r *http.Request, fb gorushFeedb
 		h.deps.Logger.Info("httpapi: alert push feedback not recorded",
 			"push_id", pushID, "err", sanitizeToken(err, fb.Token))
 	}
+}
+
+// recordDeliveryFailure flips the delivery row a bounce describes to failed
+// (admin parity contract item 12): an alert push's row by push and token
+// hash, any other push's by its own notif_id -- which still works when
+// gorush masks the token. Like the alert accounting above it runs for every
+// reason, terminal or not. It only enqueues on the shared Recorder, whose
+// single writer applies operations in order: the sender queued the row
+// before its push went out, so the row is always written before this flip.
+func (h *feedbackHandler) recordDeliveryFailure(fb gorushFeedback) {
+	rec := h.deps.DeliveryRecorder
+	if rec == nil {
+		return
+	}
+	reason := alertpush.CleanFailureReason(fb.Error)
+	if pushID, ok := alertpush.ParseNotifID(fb.NotifID); ok {
+		if !push.IsMaskedToken(fb.Token) {
+			rec.MarkAlertFailed(pushID, fb.Token, reason)
+		}
+		return
+	}
+	rec.MarkFailed(fb.NotifID, reason)
 }
 
 // authorized reports whether r carries the configured shared secret. An empty

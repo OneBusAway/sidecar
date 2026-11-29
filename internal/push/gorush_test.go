@@ -630,3 +630,39 @@ func TestGorushTransportErrorOmitsURL(t *testing.T) {
 		}
 	}
 }
+
+// TestGorushStampsNotifIDOnSendAndLiveActivity: an alarm notification's and
+// a Live Activity push's own notif_id rides on the request, so gorush's
+// feedback for it can find its delivery row; an unset one adds no field.
+func TestGorushStampsNotifIDOnSendAndLiveActivity(t *testing.T) {
+	server, captured := newCaptureServer(t)
+	g := NewGorush(server.URL, "org.onebusaway.iphone", nil)
+	ctx := context.Background()
+
+	if err := g.Send(ctx, Notification{Tokens: []string{"t"}, Platform: PlatformIOS, Message: "m", NotifID: "delivery:alarm:x"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := captured()["notif_id"]; got != "delivery:alarm:x" {
+		t.Errorf("Send notif_id = %v", got)
+	}
+	if err := g.Send(ctx, Notification{Tokens: []string{"t"}, Platform: PlatformIOS, Message: "m"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, present := captured()["notif_id"]; present {
+		t.Error("an unset notif_id was sent")
+	}
+	// SendBatch's own notif_id wins over the notification's.
+	if _, err := g.SendBatch(ctx, Notification{Tokens: []string{"t"}, Platform: PlatformIOS, Message: "m", NotifID: "inner"}, "outer"); err != nil {
+		t.Fatal(err)
+	}
+	if got := captured()["notif_id"]; got != "outer" {
+		t.Errorf("SendBatch notif_id = %v, want outer", got)
+	}
+	if err := g.SendLiveActivity(ctx, LiveActivityPush{Token: "t", Event: "update", ContentState: map[string]any{},
+		Timestamp: time.Unix(1000, 0), NotifID: "delivery:live_activity_update:y"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := captured()["notif_id"]; got != "delivery:live_activity_update:y" {
+		t.Errorf("SendLiveActivity notif_id = %v", got)
+	}
+}

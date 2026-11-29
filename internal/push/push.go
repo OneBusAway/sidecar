@@ -26,6 +26,10 @@ type Notification struct {
 	Title    string
 	Message  string
 	Data     map[string]any
+	// NotifID, when set, is stamped on the request so gorush's feedback for
+	// this push can be correlated back to its delivery row. SendBatch's own
+	// notifID argument takes precedence.
+	NotifID string
 }
 
 // Sender delivers notifications. Implementations must be safe for
@@ -96,6 +100,8 @@ type LiveActivityPush struct {
 	StaleDate time.Time
 	// DismissalDate is sent on end (~15 minutes out); zero omits it.
 	DismissalDate time.Time
+	// NotifID, when set, is stamped on the request for feedback correlation.
+	NotifID string
 }
 
 // LiveActivitySender delivers Live Activity pushes. Send semantics match

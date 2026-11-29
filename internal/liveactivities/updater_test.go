@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/sidecar/internal/deliveries"
+	"github.com/OneBusAway/sidecar/internal/deliveries/deliveriestest"
 	"github.com/OneBusAway/sidecar/internal/liveactivities"
 	"github.com/OneBusAway/sidecar/internal/obaapi"
 	"github.com/OneBusAway/sidecar/internal/push"
@@ -537,4 +539,73 @@ func TestOneFetchPerStopPerCycleAtTheStopCap(t *testing.T) {
 	if got := h.oba.count(); got != stops {
 		t.Fatalf("upstream fetches = %d for %d rows on %d stops; want %d", got, len(rows), stops, stops)
 	}
+}
+
+// TestPushesRecordDeliveries: every update and end push records one row --
+// submitted with the notif_id it carried and the push token's suffix, or
+// errored with the transport's error -- and recording failures change
+// nothing about the cycle.
+func TestPushesRecordDeliveries(t *testing.T) {
+	t.Run("update submitted", func(t *testing.T) {
+		mem := &deliveriestest.Memory{}
+		s := &fakeSender{}
+		h := newHarness(t, s, activity(1, "1_570"))
+		h.u.Deliveries = mem.Recorder(t)
+		h.cycle()
+		rows := mem.Rows()
+		if len(rows) != 1 {
+			t.Fatalf("rows = %+v, want one", rows)
+		}
+		r := rows[0]
+		if r.RegionID != 1 || r.Kind != deliveries.KindLiveActivityUpdate || r.Platform != deliveries.PlatformIOS ||
+			r.Status != deliveries.StatusSubmitted || r.TokenSuffix != "sh-1_570" || r.TokenHash != "" {
+			t.Errorf("row = %+v", r)
+		}
+		if p := s.pushes(); len(p) != 1 || r.NotifID == "" || p[0].NotifID != r.NotifID {
+			t.Errorf("row notif_id %q vs pushed %+v", r.NotifID, p)
+		}
+	})
+	t.Run("update errored", func(t *testing.T) {
+		mem := &deliveriestest.Memory{}
+		h := newHarness(t, &fakeSender{err: errors.New("gorush down")}, activity(1, "1_570"))
+		h.u.Deliveries = mem.Recorder(t)
+		h.cycle()
+		if rows := mem.Rows(); len(rows) != 1 || rows[0].Status != deliveries.StatusErrored || rows[0].ErrorMessage != "gorush down" {
+			t.Fatalf("rows = %+v, want one errored update", rows)
+		}
+	})
+	t.Run("end submitted", func(t *testing.T) {
+		mem := &deliveriestest.Memory{}
+		la := activity(1, "1_570")
+		la.ExpiresAt = base
+		h := newHarness(t, &fakeSender{}, la)
+		h.u.Deliveries = mem.Recorder(t)
+		h.cycle()
+		if rows := mem.Rows(); len(rows) != 1 || rows[0].Kind != deliveries.KindLiveActivityEnd || rows[0].Status != deliveries.StatusSubmitted {
+			t.Fatalf("rows = %+v, want one submitted end", rows)
+		}
+	})
+	t.Run("end errored still deletes", func(t *testing.T) {
+		mem := &deliveriestest.Memory{}
+		la := activity(1, "1_570")
+		la.ExpiresAt = base
+		h := newHarness(t, &fakeSender{err: errors.New("gorush down")}, la)
+		h.u.Deliveries = mem.Recorder(t)
+		h.cycle()
+		if rows := mem.Rows(); len(rows) != 1 || rows[0].Kind != deliveries.KindLiveActivityEnd || rows[0].Status != deliveries.StatusErrored {
+			t.Fatalf("rows = %+v, want one errored end", rows)
+		}
+		if _, ok := h.repo.get(1); ok {
+			t.Error("row kept after an errored end push")
+		}
+	})
+	t.Run("a failing store changes nothing", func(t *testing.T) {
+		mem := &deliveriestest.Memory{Err: errors.New("database is locked")}
+		h := newHarness(t, &fakeSender{}, activity(1, "1_570"))
+		h.u.Deliveries = mem.Recorder(t)
+		h.cycle()
+		if row, _ := h.repo.get(1); row.LastPushedAt == nil {
+			t.Error("the push was not recorded as pushed after a failed delivery write")
+		}
+	})
 }

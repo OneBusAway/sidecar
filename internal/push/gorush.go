@@ -122,6 +122,9 @@ const gorushFailedPush = "failed-push"
 // An empty, non-JSON, or log-less body is the async-mode normal case and
 // yields no rejections, not an error.
 func (g *Gorush) SendBatch(ctx context.Context, n Notification, notifID string) (BatchResult, error) {
+	if notifID == "" {
+		notifID = n.NotifID
+	}
 	gn := gorushNotification{
 		Tokens:   n.Tokens,
 		Platform: int(n.Platform),
@@ -212,6 +215,7 @@ type gorushLiveActivity struct {
 	Timestamp     int64    `json:"timestamp"`
 	StaleDate     int64    `json:"stale-date,omitempty"`
 	DismissalDate int64    `json:"dismissal-date,omitempty"`
+	NotifID       string   `json:"notif_id,omitempty"`
 }
 
 // SendLiveActivity posts p as a liveactivity push at APNs priority 10
@@ -237,6 +241,7 @@ func (g *Gorush) SendLiveActivity(ctx context.Context, p LiveActivityPush) error
 		Event:        p.Event,
 		ContentState: p.ContentState,
 		Timestamp:    p.Timestamp.Unix(),
+		NotifID:      p.NotifID,
 	}
 	if !p.StaleDate.IsZero() {
 		n.StaleDate = p.StaleDate.Unix()

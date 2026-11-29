@@ -16,6 +16,8 @@ import (
 	"github.com/OneBusAway/sidecar/internal/alarms"
 	"github.com/OneBusAway/sidecar/internal/alerts"
 	"github.com/OneBusAway/sidecar/internal/apikey"
+	"github.com/OneBusAway/sidecar/internal/deliveries"
+	"github.com/OneBusAway/sidecar/internal/gateway"
 	"github.com/OneBusAway/sidecar/internal/ghostbus"
 	"github.com/OneBusAway/sidecar/internal/liveactivities"
 	"github.com/OneBusAway/sidecar/internal/regions"
@@ -127,6 +129,8 @@ func newAdminFixtureWith(t *testing.T, full bool, mutate func(*Deps)) *adminFixt
 		deps.GhostBus = store.GhostBus()
 		deps.Alarms = store.Alarms()
 		deps.LiveActivities = store.LiveActivities()
+		deps.Deliveries = store.Deliveries()
+		deps.Gateway = store.Gateway()
 		// Alarm creation resolves a departure through OBA; a stub that
 		// always fails degrades every alarm to the generic message, which is
 		// the documented fallback and keeps these tests off the network.
@@ -410,8 +414,8 @@ func TestAdminRoutes_EveryRouteRequiresAPrincipal(t *testing.T) {
 	// route registered without requirePrincipal would ship open with every
 	// test in this file still green.
 	routes := adminRoutes(f.deps)
-	if want := 44; len(routes) != want {
-		t.Errorf("admin route table has %d routes, want %d (3 session + 9 alerts + 3 regions + 5 pushes + 3 api_keys + 10 surveys + 3 responses + 3 ghost bus reports + 2 alarms + 2 push registrations + 1 live activities)",
+	if want := 47; len(routes) != want {
+		t.Errorf("admin route table has %d routes, want %d (3 session + 9 alerts + 3 regions + 5 pushes + 3 api_keys + 10 surveys + 3 responses + 3 ghost bus reports + 2 alarms + 2 push registrations + 1 live activities + 2 push deliveries + 1 gateway)",
 			len(routes), want)
 	}
 
@@ -1787,6 +1791,32 @@ func (failingLiveActivities) ListActive(context.Context, int64, time.Time, int, 
 	return nil, errStoreBroken
 }
 
+// failingGateway fails every read.
+type failingGateway struct{ gateway.Repository }
+
+func (failingGateway) LatestProbe(context.Context) (gateway.Probe, bool, error) {
+	return gateway.Probe{}, false, errStoreBroken
+}
+func (failingGateway) Uptime(context.Context, time.Time) (int64, int64, error) {
+	return 0, 0, errStoreBroken
+}
+
+// failingDeliveries fails every console read.
+type failingDeliveries struct{ deliveries.Repository }
+
+func (failingDeliveries) Buckets(context.Context, int64, time.Time, time.Time, time.Duration) ([]deliveries.BucketCount, error) {
+	return nil, errStoreBroken
+}
+func (failingDeliveries) TopReasons(context.Context, int64, time.Time, time.Time, bool, int) ([]deliveries.ReasonCount, error) {
+	return nil, errStoreBroken
+}
+func (failingDeliveries) List(context.Context, deliveries.Filter, int, int) ([]deliveries.Row, error) {
+	return nil, errStoreBroken
+}
+func (failingDeliveries) Count(context.Context, deliveries.Filter) (int64, error) {
+	return 0, errStoreBroken
+}
+
 // failingSurveys fails every call, for the same reason failingAlerts does:
 // every method fails, so the sweep below cannot pass on a route by accident
 // because the one method it happened to reach still worked.
@@ -2009,6 +2039,8 @@ func TestAdminAPI_StoreFailuresAre500(t *testing.T) {
 		Alarms:         failingAlarms{},
 		APIKeys:        failingAPIKeys{},
 		LiveActivities: failingLiveActivities{},
+		Deliveries:     failingDeliveries{},
+		Gateway:        failingGateway{},
 	}
 	h := NewRouter(deps)
 	cookie := adminLogin(t, h)

@@ -238,6 +238,9 @@ GET    /api/admin/v1/regions/{regionId}/push_registrations/count    push registr
 GET    /api/admin/v1/regions/{regionId}/push_registrations?test_device=true   test devices, most recently seen first (token_suffix only)
 GET    /api/admin/v1/regions/{regionId}/live_activities             Live Activity snapshot: summary + items (never a push token)
 GET    /api/admin/v1/regions/{regionId}/pushes                      every alert's pushes, newest first (needs SIDECAR_GORUSH_URL, like the per-alert routes)
+GET    /api/admin/v1/regions/{regionId}/push_deliveries/summary     push console numbers for a window (since, until, step_seconds)
+GET    /api/admin/v1/regions/{regionId}/push_deliveries             push failure log: status, platform, kind, q filters (token_suffix only)
+GET    /api/admin/v1/gateway                                        push gateway health; not region-scoped, any credential (needs SIDECAR_GORUSH_URL)
 GET    /api/admin/v1/regions/{regionId}/api_keys                    region API keys: list with scopes (also POST {name, scopes?} to mint, DELETE .../{keyId} to revoke)
 ```
 
@@ -308,6 +311,55 @@ the ActivityKit push token nor the activity id is ever included.
 `platform`, `description`, `locale`, `apns_sandbox`, `last_seen_at`,
 `created_at` and `token_suffix` -- the token's last eight characters, never the
 token. Without `test_device=true` it is a `400`: there is no full listing.
+
+**Push delivery history.** Every push attempt -- an alarm, a Live Activity
+update or end, each device of an alert push -- writes one `push_deliveries`
+row. The row is queued as `submitted` before the push goes out (alarm and
+Live Activity pushes carry their own `notif_id`) and moved once gorush
+answers: `failed` on a per-device rejection (with gorush's reason),
+`errored` when the request to gorush failed. The feedback webhook later
+flips a submitted row to `failed` with the bounce reason (by `notif_id`; for
+alert rows by push and token hash). Senders and the webhook only enqueue:
+one writer goroutine owns the table and applies operations in order, so a
+bounce can never overtake the row it describes, and a send never waits on
+SQLite. When the queue is full a row is dropped, counted and logged (at
+most once a minute) -- the push is unaffected. Rows hold the token's last
+eight characters, never the token; they are pruned after 30 days, in
+batches of 5000, on the daily maintenance tick.
+
+gorush must run with `log.hide_token` off (`GORUSH_LOG_HIDE_TOKEN=false`,
+as the manifests set): with masked tokens dead tokens are never pruned and
+an alert rejection cannot name its device. The recorder copes -- each
+masked rejection fails one otherwise-accepted row of the batch, so the
+totals still match the push's `submitted_count` -- but which devices failed
+is then unknown.
+
+`GET .../push_deliveries/summary?since=&until=&step_seconds=` (RFC 3339
+instants with an offset; defaults: the last 24 hours in 300-second buckets;
+at most 2000 buckets and a 31-day window) answers `overview`
+(`delivered` = submitted, `failed` = failed + errored, `attempts`,
+`success_rate` or null), `platforms` and `kinds` (delivered/failed each;
+kinds with no attempts omitted), `throughput` (zero-filled epoch-aligned
+buckets `{t, count, delivered, failed}` from `since` to `until` inclusive),
+`platform_series` and `kind_series` (`{name: [{t, count}]}`),
+`top_failure_reasons` and `live_activity_failure_reasons` (top 8; the
+reason is the error message, or the status when blank).
+`GET .../push_deliveries?status=undelivered&platform=&kind=&q=&since=&until=&limit=25&offset=0`
+is the failure log, newest first, with `X-Total-Count`: `id`, `kind`,
+`platform`, `status`, `error_message`, `token_suffix`, `alert_push_id`,
+`created_at`. `status=undelivered` is failed + errored; `q` is a
+case-insensitive substring of the error or the token suffix.
+
+**Gateway health.** With a gorush URL configured, the server probes gorush
+once a minute (`/healthz` for `up`, `/api/stat/app` for the rest), keeps 48
+hours of probes, and serves `GET /api/admin/v1/gateway`:
+`{"up","checked_at","uptime_24h","busy_workers","queue_usage","totals":{"ios_success","ios_error","android_success","android_error"}}`.
+Any field is `null` when unknown -- before the first probe, when gorush did
+not report stats, or (except `checked_at` and `uptime_24h`) when the last
+probe is more than five minutes old, which means the prober stopped. The
+totals are gorush's process-wide counters across every region this server
+serves, so only an operator or the service principal sees them; a region
+key gets `"totals": null`.
 
 **Alerts with translations.** `GET .../alerts?include=translations` fills each
 alert's `translations` exactly as `GET .../alerts/{id}` does, from one bulk

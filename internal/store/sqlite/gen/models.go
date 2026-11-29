@@ -88,6 +88,18 @@ type AlertTranslation struct {
 	TranslatedAt sql.NullInt64
 }
 
+type GatewayProbe struct {
+	ID             int64
+	CheckedAt      int64
+	Up             bool
+	BusyWorkers    sql.NullInt64
+	QueueUsage     sql.NullInt64
+	IosSuccess     sql.NullInt64
+	IosError       sql.NullInt64
+	AndroidSuccess sql.NullInt64
+	AndroidError   sql.NullInt64
+}
+
 type GhostBusReport struct {
 	ID                       int64
 	RegionID                 int64
@@ -143,6 +155,21 @@ type LiveActivity struct {
 	ExpiresAt           int64
 	CreatedAt           int64
 	UpdatedAt           int64
+}
+
+type PushDelivery struct {
+	ID           int64
+	RegionID     int64
+	Kind         string
+	Platform     string
+	Status       string
+	ErrorMessage string
+	NotifID      sql.NullString
+	AlertPushID  sql.NullInt64
+	TokenSuffix  string
+	TokenSha256  string
+	CreatedAt    int64
+	UpdatedAt    int64
 }
 
 type PushRegistration struct {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/sidecar/internal/alerts"
+	"github.com/OneBusAway/sidecar/internal/deliveries"
 	"github.com/OneBusAway/sidecar/internal/push"
 	"github.com/OneBusAway/sidecar/internal/pushreg"
 )
@@ -32,8 +33,12 @@ type Dispatcher struct {
 	// failed immediately with an explanatory last_error rather than left
 	// queued forever, because the CLI can enqueue without a server.
 	Sender push.BatchSender
-	Now    func() time.Time
-	Logger *slog.Logger
+	// Deliveries records one row per device per batch for the admin
+	// console. Nil records nothing; a recording failure never affects the
+	// send (deliveries.Recorder).
+	Deliveries *deliveries.Recorder
+	Now        func() time.Time
+	Logger     *slog.Logger
 
 	once sync.Once
 	wake chan struct{}
@@ -210,10 +215,12 @@ func (d *Dispatcher) sendPage(ctx context.Context, log *slog.Logger, p Push, pag
 	for _, k := range order {
 		tokens := groups[k]
 		msg := p.Messages.For(k.locale)
+		d.recordBatch(p, k.platform, tokens)
 		res, err := d.Sender.SendBatch(ctx, push.Notification{
 			Tokens: tokens, Platform: k.platform, Sandbox: k.sandbox,
 			Title: msg.Title, Message: msg.Body,
 		}, notifID)
+		d.Deliveries.MarkAlert(p.ID, BatchOutcomes(tokens, res, err))
 		if err != nil {
 			return submitted, err
 		}
@@ -227,6 +234,78 @@ func (d *Dispatcher) sendPage(ctx context.Context, log *slog.Logger, p Push, pag
 		submitted += int64(len(tokens) - len(res.Rejected))
 	}
 	return submitted, nil
+}
+
+// recordBatch queues one submitted delivery row per token of a batch,
+// before the batch goes out, so a bounce gorush reports later always finds
+// its row (deliveries.Recorder applies in order). Rows share the batch's
+// notif_id, so they carry none; the token hash is what both the outcome
+// update and the feedback webhook find them by.
+func (d *Dispatcher) recordBatch(p Push, platform push.Platform, tokens []string) {
+	if d.Deliveries == nil {
+		return
+	}
+	plat := deliveries.PlatformIOS
+	if platform == push.PlatformAndroid {
+		plat = deliveries.PlatformAndroid
+	}
+	pushID := p.ID
+	rows := make([]deliveries.Delivery, 0, len(tokens))
+	for _, tok := range tokens {
+		rows = append(rows, deliveries.Delivery{
+			RegionID: p.RegionID, Kind: deliveries.KindAlert, Platform: plat, Status: deliveries.StatusSubmitted,
+			AlertPushID: &pushID, TokenSuffix: deliveries.TokenSuffix(tok), TokenHash: deliveries.TokenHash(tok),
+		})
+	}
+	d.Deliveries.Record(rows...)
+}
+
+// BatchOutcomes is what a batch's gorush answer means for each token's
+// delivery row: every token errored when the request failed; otherwise a
+// rejected token failed with its reason, and the rest stay submitted (and
+// are not listed).
+//
+// A rejection whose token gorush masked (log.hide_token, which production
+// must turn off: GORUSH_LOG_HIDE_TOKEN=false) matches no token. Each one
+// still marks one not-otherwise-rejected token failed, in batch order, so
+// the rows' totals agree with the push's submitted_count (which subtracts
+// every rejection) even though the individual devices cannot be named.
+func BatchOutcomes(tokens []string, res push.BatchResult, sendErr error) []deliveries.TokenOutcome {
+	if sendErr != nil {
+		out := make([]deliveries.TokenOutcome, 0, len(tokens))
+		for _, tok := range tokens {
+			out = append(out, deliveries.TokenOutcome{Hash: deliveries.TokenHash(tok), Status: deliveries.StatusErrored, Reason: sendErr.Error()})
+		}
+		return out
+	}
+	inBatch := make(map[string]bool, len(tokens))
+	for _, tok := range tokens {
+		inBatch[tok] = true
+	}
+	var out []deliveries.TokenOutcome
+	rejected := make(map[string]bool, len(res.Rejected))
+	var masked []string
+	for _, rej := range res.Rejected {
+		switch {
+		case push.IsMaskedToken(rej.Token) || !inBatch[rej.Token]:
+			masked = append(masked, rej.Reason)
+		case !rejected[rej.Token]:
+			rejected[rej.Token] = true
+			out = append(out, deliveries.TokenOutcome{Hash: deliveries.TokenHash(rej.Token), Status: deliveries.StatusFailed, Reason: CleanFailureReason(rej.Reason)})
+		}
+	}
+	for _, tok := range tokens {
+		if len(masked) == 0 {
+			break
+		}
+		if rejected[tok] {
+			continue
+		}
+		rejected[tok] = true
+		out = append(out, deliveries.TokenOutcome{Hash: deliveries.TokenHash(tok), Status: deliveries.StatusFailed, Reason: CleanFailureReason(masked[0])})
+		masked = masked[1:]
+	}
+	return out
 }
 
 // recordAttempt counts one failed attempt -- a transport error, or a store
