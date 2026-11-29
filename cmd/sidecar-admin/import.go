@@ -73,6 +73,9 @@ func decodeDocument(r io.Reader, source string, limit int64) (export.Document, e
 		}
 		return doc, fmt.Errorf("import: %s: unexpected content after the document", source)
 	}
+	if !doc.HasRegionID() {
+		return doc, fmt.Errorf("import: %s: document has no region_id", source)
+	}
 	return doc, nil
 }
 
