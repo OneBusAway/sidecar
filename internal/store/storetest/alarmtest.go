@@ -3,6 +3,7 @@ package storetest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -36,6 +37,58 @@ func RunAlarmRepository(t *testing.T, newStore newAlarmStoreFunc) {
 	t.Run("ListDueIsBoundedAndOrdered", func(t *testing.T) { testListDueIsBoundedAndOrdered(t, newStore) })
 	t.Run("CountByUserPushID", func(t *testing.T) { testAlarmCountByUserPushID(t, newStore) })
 	t.Run("ListByRegionPage", func(t *testing.T) { testAlarmListByRegionPage(t, newStore) })
+	t.Run("CountAndOffsetPageByRegion", func(t *testing.T) { testAlarmOffsetPage(t, newStore) })
+}
+
+// testAlarmOffsetPage pins the admin list's offset paging and total: oldest
+// first by id by default, newest created first on request, region-scoped.
+func testAlarmOffsetPage(t *testing.T, newStore newAlarmStoreFunc) {
+	repo, regionRepo := newStore(t)
+	ctx := context.Background()
+	putStoretestRegion(t, regionRepo, 1)
+	putStoretestRegion(t, regionRepo, 2)
+	var ids []int64
+	for i, tok := range []string{"o-a", "o-b", "o-c"} {
+		a, err := repo.Create(ctx, fullAlarmIn(tok, 2), base.Add(time.Duration(i)*time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, a.ID)
+	}
+	other := fullAlarmIn("o-other", 2)
+	other.RegionID = 2
+	if _, err := repo.Create(ctx, other, base.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := repo.CountByRegion(ctx, 1); err != nil || n != 3 {
+		t.Fatalf("CountByRegion(1) = %d, %v; want 3", n, err)
+	}
+	if n, err := repo.CountByRegion(ctx, 3); err != nil || n != 0 {
+		t.Fatalf("CountByRegion(3) = %d, %v; want 0", n, err)
+	}
+	for _, tc := range []struct {
+		limit, offset int
+		newest        bool
+		want          []int64
+	}{
+		{2, 0, false, ids[:2]},
+		{2, 2, false, ids[2:]},
+		{2, 3, false, nil},
+		{2, 0, true, []int64{ids[2], ids[1]}},
+		{2, 1, true, []int64{ids[1], ids[0]}},
+	} {
+		page, err := repo.ListByRegionOffset(ctx, 1, tc.limit, tc.offset, tc.newest)
+		if err != nil {
+			t.Fatalf("ListByRegionOffset(%+v): %v", tc, err)
+		}
+		var got []int64
+		for _, a := range page {
+			got = append(got, a.ID)
+		}
+		if fmt.Sprint(got) != fmt.Sprint(tc.want) {
+			t.Errorf("ListByRegionOffset(limit %d, offset %d, newest %v) = %v, want %v", tc.limit, tc.offset, tc.newest, got, tc.want)
+		}
+	}
 }
 
 // testAlarmListByRegionPage pins the admin list's bounded read (SC-21).

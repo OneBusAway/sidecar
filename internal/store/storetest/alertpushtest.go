@@ -3,6 +3,7 @@ package storetest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -36,6 +37,48 @@ func RunAlertPushRepository(t *testing.T, newStore newAlertPushStoreFunc) {
 	t.Run("RecordAttemptAndMarkCompleted", func(t *testing.T) { testAlertPushAttemptsAndCompletion(t, newStore) })
 	t.Run("CancelTransitions", func(t *testing.T) { testAlertPushCancel(t, newStore) })
 	t.Run("CascadesWithAlert", func(t *testing.T) { testAlertPushCascade(t, newStore) })
+	t.Run("ListByRegionNewestFirst", func(t *testing.T) { testAlertPushListByRegion(t, newStore) })
+}
+
+// testAlertPushListByRegion: a region's pushes across every alert, newest
+// first, offset-paged, with failure reasons attached, and counted; another
+// region's pushes never appear.
+func testAlertPushListByRegion(t *testing.T, newStore newAlertPushStoreFunc) {
+	repo, alertsRepo, regionsRepo := newStore(t)
+	ctx := context.Background()
+	a1 := seedPushAlert(t, alertsRepo, regionsRepo, 1)
+	a2 := seedPushAlert(t, alertsRepo, regionsRepo, 1)
+	foreign := seedPushAlert(t, alertsRepo, regionsRepo, 2)
+	first := createPush(t, repo, a1, base)
+	completePush(t, repo, first.ID)
+	setDeviceCount(t, repo, first.ID, 5, base)
+	if _, err := repo.RecordFailure(ctx, first.ID, "tok-1", "BadDeviceToken", base.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	second := createPush(t, repo, a2, base.Add(time.Minute))
+	third := createPush(t, repo, a1, base.Add(2*time.Minute))
+	createPush(t, repo, foreign, base.Add(3*time.Minute))
+
+	if n, err := repo.CountByRegion(ctx, 1); err != nil || n != 3 {
+		t.Fatalf("CountByRegion(1) = %d, %v; want 3", n, err)
+	}
+	page, err := repo.ListByRegion(ctx, 1, 2, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := idsOf(page); fmt.Sprint(got) != fmt.Sprint([]int64{third.ID, second.ID}) {
+		t.Fatalf("first page = %v, want [%d %d]", got, third.ID, second.ID)
+	}
+	page, err = repo.ListByRegion(ctx, 1, 2, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page) != 1 || page[0].ID != first.ID {
+		t.Fatalf("second page = %v, want [%d]", idsOf(page), first.ID)
+	}
+	if len(page[0].FailureReasons) != 1 || page[0].FailureReasons[0].Reason != "BadDeviceToken" {
+		t.Errorf("failure reasons = %+v, want one BadDeviceToken", page[0].FailureReasons)
+	}
 }
 
 // seedPushAlert creates a region and an alert to hang pushes on.

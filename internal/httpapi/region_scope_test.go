@@ -405,6 +405,43 @@ func TestGetRegion_FeaturesFollowTheWiring(t *testing.T) {
 	}
 }
 
+// adminParityFeatures are the capability strings OBACloud feature-detects
+// the admin-parity behaviour by: old and new sidecars answer some of these
+// requests with identical data, so the list is the only reliable signal.
+var adminParityFeatures = []string{
+	"alerts_include_translations", "translation_provenance", "offset_paging",
+	"survey_require_stop_id", "study_delete", "survey_delete_with_responses", "question_edits_after_responses",
+	"region_pushes", "test_devices", "live_activities",
+}
+
+// TestGetRegion_AdvertisesAdminParityFeatures: a fully wired deployment
+// advertises every admin-parity capability; without a push transport the
+// region push list is not registered and not advertised.
+func TestGetRegion_AdvertisesAdminParityFeatures(t *testing.T) {
+	t.Parallel()
+
+	full := newFullAdminFixture(t)
+	features := stringSet(t, object(t, full.do(http.MethodGet, "/api/admin/v1/regions/1", ""), http.StatusOK)["features"])
+	for _, want := range adminParityFeatures {
+		if !features[want] {
+			t.Errorf("features %v missing %q", features, want)
+		}
+	}
+
+	bare := newAdminFixtureWithDeps(t, func(d *Deps) { d.AlertPushWaker = nil; d.PushRegs = nil })
+	features = stringSet(t, object(t, bare.do(http.MethodGet, "/api/admin/v1/regions/1", ""), http.StatusOK)["features"])
+	for _, absent := range []string{"region_pushes", "test_devices", "survey_require_stop_id", "study_delete", "live_activities"} {
+		if features[absent] {
+			t.Errorf("features %v advertises %q with no dependency wired", features, absent)
+		}
+	}
+	for _, always := range []string{"alerts_include_translations", "translation_provenance", "offset_paging"} {
+		if !features[always] {
+			t.Errorf("features %v missing %q, which the always-registered alert routes serve", features, always)
+		}
+	}
+}
+
 // ---------------------------------------------------------------------------
 // the route table's scope column
 // ---------------------------------------------------------------------------
@@ -448,6 +485,13 @@ type tenancySpec struct {
 	// There is nothing foreign to name in such a URL, so the walk puts region
 	// B in the path instead and the fence under test is canAccessRegion.
 	ownRegion bool
+	// wantEmptyItems is wantEmptyList for a collection that answers an
+	// object carrying an "items" array (the Live Activity snapshot): 200,
+	// no items, and a summary that counted none of region B's rows.
+	wantEmptyItems bool
+	// query is appended to the walked URL, for a collection that requires a
+	// parameter before it lists anything.
+	query string
 	// bodyFor builds the request body, given the region-B fixture ids. Nil
 	// means no body.
 	bodyFor func(fx tenancyFixtureIDs) string
@@ -517,6 +561,7 @@ var tenancyFixtures = map[string]tenancySpec{
 	"GET /api/admin/v1/regions/{regionId}/alerts/{id}/pushes":             {},
 	"DELETE /api/admin/v1/regions/{regionId}/alerts/{id}/pushes/{pushId}": {},
 	"GET /api/admin/v1/regions/{regionId}/alerts/{id}/push_audience":      {},
+	"GET /api/admin/v1/regions/{regionId}/pushes":                         {wantEmptyList: true},
 
 	// The key-management family: see skipTenancyWalk.
 	"POST /api/admin/v1/regions/{regionId}/api_keys":           {skipTenancyWalk: true},
@@ -528,6 +573,9 @@ var tenancyFixtures = map[string]tenancySpec{
 
 	"GET /api/admin/v1/regions/{regionId}/studies/{id}":   {},
 	"PATCH /api/admin/v1/regions/{regionId}/studies/{id}": {bodyFor: func(tenancyFixtureIDs) string { return `{"name":"hijacked"}` }},
+	// assertRegionBIntact re-reads the study and its survey, so a cascade
+	// that escaped the fence fails there even if the status were right.
+	"DELETE /api/admin/v1/regions/{regionId}/studies/{id}": {},
 
 	"GET /api/admin/v1/regions/{regionId}/surveys": {wantEmptyList: true},
 	// The interesting one: study_id arrives in the BODY, not the path, so the
@@ -573,6 +621,12 @@ var tenancyFixtures = map[string]tenancySpec{
 	// is walked with region B in the path and canAccessRegion is the fence
 	// under test.
 	"GET /api/admin/v1/regions/{regionId}/push_registrations/count": {ownRegion: true},
+	// Region B holds a test device (seedTenancyFixtures), so an empty list
+	// here is the fence, not an empty table.
+	"GET /api/admin/v1/regions/{regionId}/push_registrations": {wantEmptyList: true, query: "?test_device=true"},
+	// Region B holds an active Live Activity; region A's snapshot must not
+	// count it.
+	"GET /api/admin/v1/regions/{regionId}/live_activities": {wantEmptyItems: true},
 }
 
 // seedTenancyFixtures creates, in region B, one of every resource the walk
@@ -584,6 +638,8 @@ func (f *adminFixture) seedTenancyFixtures(t *testing.T) tenancyFixtureIDs {
 	const regionB = regionTampa
 	alertID := f.seedPublishedAlert(t, regionB, false)
 	f.seedRegistration(t, regionB, "tenancy-token", false)
+	f.seedRegistration(t, regionB, "tenancy-test-device", true)
+	f.seedLiveActivity(t, regionB, fmt.Sprintf("tenancy-%d", alertID), testNow, nil)
 
 	// A translation the cross-region DELETE could actually remove if the
 	// loader stopped fencing: without one, that route would answer 404 for
@@ -690,7 +746,7 @@ func (f *adminFixture) tenancyTarget(t *testing.T, pattern string, spec tenancyS
 	if strings.ContainsAny(path, "{}") {
 		t.Fatalf("route pattern %q has a wildcard the tenancy walk cannot fill", pattern)
 	}
-	return method, path
+	return method, path + spec.query
 }
 
 // regionBSnapshot is what assertRegionBIntact compares against: the state of
@@ -836,6 +892,14 @@ func TestRouteTable_TenancyWalk(t *testing.T) {
 			list := array(t, rec, http.StatusOK)
 			if len(list) != 0 {
 				t.Errorf("%s %s: returned %d region-B rows to a region-A caller", method, target, len(list))
+			}
+		case spec.wantEmptyItems:
+			body := object(t, rec, http.StatusOK)
+			if items := objectsOf(t, body["items"]); len(items) != 0 {
+				t.Errorf("%s %s: returned %d region-B items to a region-A caller", method, target, len(items))
+			}
+			if summary, _ := body["summary"].(map[string]any); summary["active"] != float64(0) {
+				t.Errorf("%s %s: summary counted region-B rows: %v", method, target, summary)
 			}
 		case spec.wantEmptyCSV:
 			if rec.Code != http.StatusOK {

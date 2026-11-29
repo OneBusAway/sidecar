@@ -110,3 +110,13 @@ WHERE region_id = sqlc.arg(region_id)
   AND audience = 'all'
   AND created_at >= sqlc.arg(since)
   AND NOT (status IN ('failed', 'canceled') AND submitted_count = 0);
+
+-- name: ListAlertPushesByRegion :many
+-- A region's pushes across every alert, newest first (the console's alert
+-- sends table). Pushes cascade with their alert, so none here is orphaned.
+SELECT * FROM alert_pushes WHERE region_id = sqlc.arg(region_id)
+ORDER BY id DESC
+LIMIT sqlc.arg(max_rows) OFFSET sqlc.arg(skip_rows);
+
+-- name: CountAlertPushesByRegion :one
+SELECT COUNT(*) FROM alert_pushes WHERE region_id = sqlc.arg(region_id);

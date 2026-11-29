@@ -499,6 +499,8 @@ func translationFromRow(t gen.AlertTranslation) alerts.Translation {
 		Field:        alerts.Field(t.Field),
 		Text:         t.Text,
 		SourceSHA256: t.SourceSha256,
+		Status:       t.Status.String,
+		TranslatedAt: nullUnixToTime(t.TranslatedAt),
 	}
 }
 
@@ -706,13 +708,23 @@ func (r *alertRepo) Delete(ctx context.Context, id int64) error {
 	return nil
 }
 
+// List reads the alerts and, when asked, every listed alert's translations
+// in the same read transaction, so an alert never appears with a
+// translation set from a different instant than its own row.
 func (r *alertRepo) List(ctx context.Context, f alerts.ListFilter) ([]alerts.Alert, error) {
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: list alerts: begin tx: %w", err)
+	}
+	//nolint:errcheck // rollback after a successful commit is a documented no-op; the error is expected and safe to ignore
+	defer func() { _ = tx.Rollback() }()
+	q := r.q.WithTx(tx)
+
 	var rows []gen.Alert
-	var err error
 	if f.RegionID == nil {
-		rows, err = r.q.ListAlerts(ctx)
+		rows, err = q.ListAlerts(ctx)
 	} else {
-		rows, err = r.q.ListAlertsByRegion(ctx, *f.RegionID)
+		rows, err = q.ListAlertsByRegion(ctx, *f.RegionID)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: list alerts: %w", err)
@@ -720,6 +732,27 @@ func (r *alertRepo) List(ctx context.Context, f alerts.ListFilter) ([]alerts.Ale
 	out := make([]alerts.Alert, len(rows))
 	for i, row := range rows {
 		out[i] = alertFromRow(row)
+	}
+	if f.WithTranslations {
+		var trows []gen.AlertTranslation
+		if f.RegionID == nil {
+			trows, err = q.ListAllAlertTranslations(ctx)
+		} else {
+			trows, err = q.ListRegionAlertTranslations(ctx, *f.RegionID)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("sqlite: list alert translations: %w", err)
+		}
+		byAlert := make(map[int64][]alerts.Translation, len(out))
+		for _, t := range trows {
+			byAlert[t.AlertID] = append(byAlert[t.AlertID], translationFromRow(t))
+		}
+		for i := range out {
+			out[i].Translations = byAlert[out[i].ID]
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("sqlite: list alerts: commit: %w", err)
 	}
 	return out, nil
 }
@@ -792,6 +825,8 @@ func (r *alertRepo) UpsertTranslation(ctx context.Context, alertID int64, t aler
 		Field:        string(t.Field),
 		Text:         t.Text,
 		SourceSha256: t.SourceSHA256,
+		Status:       sql.NullString{String: t.Status, Valid: t.Status != ""},
+		TranslatedAt: timeToNullUnix(t.TranslatedAt),
 		CreatedAt:    ts,
 		UpdatedAt:    ts,
 	}); err != nil {

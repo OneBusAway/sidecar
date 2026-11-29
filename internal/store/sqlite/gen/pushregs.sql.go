@@ -189,6 +189,56 @@ func (q *Queries) ListPushAudience(ctx context.Context, arg ListPushAudiencePara
 	return items, nil
 }
 
+const listTestDevices = `-- name: ListTestDevices :many
+SELECT id, region_id, token, operating_system, apns_sandbox, locale, test_device, description, last_seen_at, created_at, updated_at FROM push_registrations
+WHERE region_id = ?1 AND test_device
+ORDER BY last_seen_at DESC, id DESC
+LIMIT ?3 OFFSET ?2
+`
+
+type ListTestDevicesParams struct {
+	RegionID int64
+	SkipRows int64
+	MaxRows  int64
+}
+
+// One region's test devices, most recently seen first (the admin test-device
+// list, matching OBACloud's order).
+func (q *Queries) ListTestDevices(ctx context.Context, arg ListTestDevicesParams) ([]PushRegistration, error) {
+	rows, err := q.db.QueryContext(ctx, listTestDevices, arg.RegionID, arg.SkipRows, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PushRegistration{}
+	for rows.Next() {
+		var i PushRegistration
+		if err := rows.Scan(
+			&i.ID,
+			&i.RegionID,
+			&i.Token,
+			&i.OperatingSystem,
+			&i.ApnsSandbox,
+			&i.Locale,
+			&i.TestDevice,
+			&i.Description,
+			&i.LastSeenAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const prunePushRegistrations = `-- name: PrunePushRegistrations :execrows
 DELETE FROM push_registrations WHERE last_seen_at < ?1
 `

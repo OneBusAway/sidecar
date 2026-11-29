@@ -184,6 +184,34 @@ func TestSurveyList_IOSRequiredKeys(t *testing.T) {
 	}
 }
 
+// TestSurveyList_RequireStopID: the rider list carries
+// require_stop_id_in_response on every survey (false unless set), so an app
+// can ask for the stop before it submits rather than learning from a 422.
+func TestSurveyList_RequireStopID(t *testing.T) {
+	t.Parallel()
+	h, repo, regs := surveyDeps(t, nil, nil)
+	plain := seedSurvey(t, repo, regs, 1, fullDefinition())
+	def := fullDefinition()
+	def.ShowOnMap, def.RequireStopIDInResponse = false, true
+	strict := seedSurvey(t, repo, regs, 1, def)
+
+	rec := doGet(t, h, "/api/v1/regions/1/surveys?user_id=u1")
+	var list struct {
+		Surveys []map[string]any `json:"surveys"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	got := map[float64]any{}
+	for _, s := range list.Surveys {
+		id, _ := s["id"].(float64)
+		got[id] = s["require_stop_id_in_response"]
+	}
+	if got[float64(plain.ID)] != false || got[float64(strict.ID)] != true {
+		t.Errorf("require_stop_id_in_response by survey = %v, want %d:false %d:true", got, plain.ID, strict.ID)
+	}
+}
+
 func isNilPtr(v any) bool {
 	switch p := v.(type) {
 	case *int64:

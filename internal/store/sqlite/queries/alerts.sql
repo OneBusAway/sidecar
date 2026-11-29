@@ -80,13 +80,28 @@ SELECT * FROM alert_translations WHERE alert_id IN (
 SELECT * FROM alert_translations WHERE alert_id = ? ORDER BY language, field;
 
 -- name: UpsertAlertTranslation :exec
+-- status and translated_at are rewritten with the text: provenance describes
+-- the text currently stored, never an earlier version of it.
 INSERT INTO alert_translations (
-  alert_id, language, field, text, source_sha256, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?)
+  alert_id, language, field, text, source_sha256, status, translated_at, created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (alert_id, language, field) DO UPDATE SET
   text          = excluded.text,
   source_sha256 = excluded.source_sha256,
+  status        = excluded.status,
+  translated_at = excluded.translated_at,
   updated_at    = excluded.updated_at;
+
+-- name: ListRegionAlertTranslations :many
+-- Every translation of one region's alerts, for the admin list's
+-- include=translations (one query instead of one per alert).
+SELECT alert_translations.* FROM alert_translations
+JOIN alerts ON alerts.id = alert_translations.alert_id
+WHERE alerts.region_id = sqlc.arg(region_id)
+ORDER BY alert_translations.alert_id, alert_translations.language, alert_translations.field;
+
+-- name: ListAllAlertTranslations :many
+SELECT * FROM alert_translations ORDER BY alert_id, language, field;
 
 -- name: DeleteAlertTranslations :execrows
 DELETE FROM alert_translations WHERE alert_id = ? AND language = ?;

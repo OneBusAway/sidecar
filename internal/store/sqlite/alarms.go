@@ -249,3 +249,32 @@ func (r *alarmRepo) GetInRegion(ctx context.Context, regionID, id int64) (alarms
 	}
 	return alarmFromRow(row), nil
 }
+
+// CountByRegion counts one region's alarms (the admin list's total).
+func (r *alarmRepo) CountByRegion(ctx context.Context, regionID int64) (int64, error) {
+	n, err := r.q.CountAlarmsByRegion(ctx, regionID)
+	if err != nil {
+		return 0, fmt.Errorf("sqlite: count alarms (region %d): %w", regionID, err)
+	}
+	return n, nil
+}
+
+// ListByRegionOffset is one offset page of a region's alarms, oldest first
+// by id or, with newestFirst, newest created first.
+func (r *alarmRepo) ListByRegionOffset(ctx context.Context, regionID int64, limit, offset int, newestFirst bool) ([]alarms.Alarm, error) {
+	var rows []gen.Alarm
+	var err error
+	if newestFirst {
+		rows, err = r.q.ListAlarmsByRegionOffsetNewest(ctx, gen.ListAlarmsByRegionOffsetNewestParams{
+			RegionID: regionID, MaxRows: int64(limit), SkipRows: int64(offset),
+		})
+	} else {
+		rows, err = r.q.ListAlarmsByRegionOffset(ctx, gen.ListAlarmsByRegionOffsetParams{
+			RegionID: regionID, MaxRows: int64(limit), SkipRows: int64(offset),
+		})
+	}
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: list alarms offset page (region %d): %w", regionID, err)
+	}
+	return alarmsFromRows(rows), nil
+}

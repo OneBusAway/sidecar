@@ -160,6 +160,11 @@ type Repository interface {
 	// region is ErrNotFound in SQL and cannot become a Go check somebody
 	// later deletes (design spec section 3.2).
 	GetInRegion(ctx context.Context, regionID, id int64) (Alarm, error)
+	// CountByRegion counts one region's alarms (the admin list's total).
+	CountByRegion(ctx context.Context, regionID int64) (int64, error)
+	// ListByRegionOffset is one offset page of a region's alarms: oldest
+	// first by ID, or newest created first when newestFirst is set.
+	ListByRegionOffset(ctx context.Context, regionID int64, limit, offset int, newestFirst bool) ([]Alarm, error)
 }
 
 // NormalizeSecondsBefore applies the §5.2 rule -- absent, non-numeric, or

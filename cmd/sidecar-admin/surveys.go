@@ -280,25 +280,9 @@ func surveyEdit(ctx context.Context, stdin io.Reader, store *sqlite.Store, now t
 		return fmt.Errorf("survey edit %d: %w", id, err)
 	}
 	if _, err = store.Surveys().UpdateSurvey(ctx, id, def, now); err != nil {
-		if errors.Is(err, surveys.ErrQuestionsFrozen) {
-			return fmt.Errorf("survey edit %d: survey has %s; its questions are frozen (edit only name, dates, flags, and targeting)",
-				id, responseCountPhrase(ctx, store, id))
-		}
 		return wrapSurveyErr("survey edit", id, err)
 	}
 	return nil
-}
-
-// responseCountPhrase renders "N response(s)" for a refusal message, or
-// just "responses" when the count itself cannot be read: the message must
-// name the real problem (responses exist) without asserting a number the
-// code could not confirm -- never "0 responses".
-func responseCountPhrase(ctx context.Context, store *sqlite.Store, id int64) string {
-	n, err := store.Surveys().CountResponses(ctx, id)
-	if err != nil {
-		return "responses"
-	}
-	return fmt.Sprintf("%d response(s)", n)
 }
 
 func surveyDelete(ctx context.Context, store *sqlite.Store, args []string) error {
@@ -306,11 +290,22 @@ func surveyDelete(ctx context.Context, store *sqlite.Store, args []string) error
 	if err != nil {
 		return err
 	}
+	fs := flag.NewFlagSet("survey delete", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	force := fs.Bool("force", false, "delete the survey even though it has responses (they are deleted with it)")
+	if err = fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	// Responses go with the survey (ON DELETE CASCADE; Postgres parity), so
+	// deleting rider data takes an explicit --force.
+	n, err := store.Surveys().CountResponses(ctx, id)
+	if err != nil {
+		return wrapSurveyErr("survey delete", id, err)
+	}
+	if n > 0 && !*force {
+		return fmt.Errorf("survey delete %d: survey has %d response(s), which would be deleted with it; pass --force to delete anyway", id, n)
+	}
 	if err := store.Surveys().DeleteSurvey(ctx, id); err != nil {
-		if errors.Is(err, surveys.ErrHasResponses) {
-			return fmt.Errorf("survey delete %d: survey has %s; responses are retained indefinitely, so the survey cannot be deleted",
-				id, responseCountPhrase(ctx, store, id))
-		}
 		return wrapSurveyErr("survey delete", id, err)
 	}
 	return nil

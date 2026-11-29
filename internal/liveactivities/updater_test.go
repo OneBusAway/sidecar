@@ -94,6 +94,12 @@ func (r *fakeRepo) RecordPush(_ context.Context, id int64, state liveactivities.
 func (r *fakeRepo) Usage(context.Context, int64, string, string, string) (liveactivities.Usage, error) {
 	return liveactivities.Usage{}, nil
 }
+func (r *fakeRepo) Snapshot(context.Context, int64, time.Time, time.Time) (liveactivities.Snapshot, error) {
+	panic("not used by the updater")
+}
+func (r *fakeRepo) ListActive(context.Context, int64, time.Time, int, int) ([]liveactivities.LiveActivity, error) {
+	panic("not used by the updater")
+}
 func (r *fakeRepo) get(id int64) (liveactivities.LiveActivity, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

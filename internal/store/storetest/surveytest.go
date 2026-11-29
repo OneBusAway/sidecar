@@ -28,6 +28,7 @@ func RunSurveyRepository(t *testing.T, newStore newSurveyStoreFunc) {
 	t.Helper()
 	t.Run("StudyCreateGetList", func(t *testing.T) { testStudyCreateGetList(t, newStore) })
 	t.Run("SurveyRoundTrip", func(t *testing.T) { testSurveyRoundTrip(t, newStore) })
+	t.Run("RequireStopIDRoundTrips", func(t *testing.T) { testRequireStopIDRoundTrips(t, newStore) })
 	t.Run("SurveyNilListsAndWindow", func(t *testing.T) { testSurveyNilListsAndWindow(t, newStore) })
 	t.Run("CreateSurveyUnknownStudy", func(t *testing.T) { testCreateSurveyUnknownStudy(t, newStore) })
 	t.Run("ActiveFilter", func(t *testing.T) { testActiveFilter(t, newStore) })
@@ -38,9 +39,10 @@ func RunSurveyRepository(t *testing.T, newStore newSurveyStoreFunc) {
 	t.Run("UpdatePreservesNamedQuestionIDs", func(t *testing.T) { testUpdatePreservesNamedQuestionIDs(t, newStore) })
 	t.Run("UpdateRefusesForeignQuestionID", func(t *testing.T) { testUpdateRefusesForeignQuestionID(t, newStore) })
 	t.Run("CreateRefusesQuestionIDs", func(t *testing.T) { testCreateRefusesQuestionIDs(t, newStore) })
-	t.Run("UpdateFreezesQuestionsOnceAnswered", func(t *testing.T) { testUpdateFreezesQuestions(t, newStore) })
-	t.Run("UpdateScalarsOnFrozenSurvey", func(t *testing.T) { testUpdateScalarsOnFrozen(t, newStore) })
-	t.Run("DeleteRefusesWithResponses", func(t *testing.T) { testDeleteRefusesWithResponses(t, newStore) })
+	t.Run("UpdateEditsQuestionsAfterResponses", func(t *testing.T) { testUpdateQuestionsAfterResponses(t, newStore) })
+	t.Run("UpdateScalarsOnAnsweredSurvey", func(t *testing.T) { testUpdateScalarsOnFrozen(t, newStore) })
+	t.Run("DeleteCascadesResponses", func(t *testing.T) { testDeleteCascadesResponses(t, newStore) })
+	t.Run("DeleteStudyCascades", func(t *testing.T) { testDeleteStudyCascades(t, newStore) })
 	t.Run("DeleteCascadesQuestions", func(t *testing.T) { testDeleteCascadesQuestions(t, newStore) })
 	t.Run("ResponseCreateGet", func(t *testing.T) { testResponseCreateGet(t, newStore) })
 	t.Run("ResponseCreateUnknownSurvey", func(t *testing.T) { testResponseCreateUnknownSurvey(t, newStore) })
@@ -49,6 +51,7 @@ func RunSurveyRepository(t *testing.T, newStore newSurveyStoreFunc) {
 	t.Run("ConcurrentAmendsBothLand", func(t *testing.T) { testConcurrentAmendsBothLand(t, newStore) })
 	t.Run("ListResponsesOrdered", func(t *testing.T) { testListResponsesOrdered(t, newStore) })
 	t.Run("ListResponsesPageFollowsCursor", func(t *testing.T) { testListResponsesPage(t, newStore) })
+	t.Run("ListResponsesOffset", func(t *testing.T) { testListResponsesOffset(t, newStore) })
 	t.Run("CountResponses", func(t *testing.T) { testCountResponses(t, newStore) })
 	t.Run("UpdateStudyIsRegionScoped", func(t *testing.T) { testUpdateStudyRegionScoped(t, newStore) })
 	t.Run("CreateSurveyInRegionRejectsForeignStudy", func(t *testing.T) { testCreateSurveyInRegion(t, newStore) })
@@ -196,6 +199,52 @@ func testSurveyRoundTrip(t *testing.T, newStore newSurveyStoreFunc) {
 	assertSurveyQuestions(t, got, def)
 	if _, err := repo.GetSurvey(context.Background(), 999); !errors.Is(err, surveys.ErrNotFound) {
 		t.Fatalf("GetSurvey(999) "+errWantNotFound, err)
+	}
+}
+
+// testRequireStopIDRoundTrips: require_stop_id_in_response is stored on
+// create, rewritten on update, and read back by Get and both lists; a
+// survey that never set it reads false.
+func testRequireStopIDRoundTrips(t *testing.T, newStore newSurveyStoreFunc) {
+	t.Parallel()
+	repo, regs := newStore(t)
+	ctx := context.Background()
+	st := seedStudy(t, repo, regs, 1)
+	plain := mustCreateSurvey(t, repo, st.ID, surveyDef("plain"))
+	if plain.RequireStopIDInResponse {
+		t.Fatalf("default RequireStopIDInResponse = true, want false")
+	}
+	def := surveyDef("strict")
+	def.RequireStopIDInResponse = true
+	created := mustCreateSurvey(t, repo, st.ID, def)
+	if !created.RequireStopIDInResponse {
+		t.Fatalf("create dropped RequireStopIDInResponse")
+	}
+	got, err := repo.GetSurvey(ctx, created.ID)
+	if err != nil || !got.RequireStopIDInResponse {
+		t.Fatalf("GetSurvey = %+v, %v; want RequireStopIDInResponse", got.RequireStopIDInResponse, err)
+	}
+	for name, list := range map[string]func() ([]surveys.Survey, error){
+		"ListSurveys":       func() ([]surveys.Survey, error) { return repo.ListSurveys(ctx, 1) },
+		"ListActiveSurveys": func() ([]surveys.Survey, error) { return repo.ListActiveSurveys(ctx, 1, base) },
+	} {
+		all, listErr := list()
+		if listErr != nil {
+			t.Fatalf("%s: %v", name, listErr)
+		}
+		for _, s := range all {
+			if s.RequireStopIDInResponse != (s.ID == created.ID) {
+				t.Errorf("%s: survey %d RequireStopIDInResponse = %v", name, s.ID, s.RequireStopIDInResponse)
+			}
+		}
+	}
+	def.RequireStopIDInResponse = false
+	updated, err := repo.UpdateSurvey(ctx, created.ID, def, base.Add(time.Hour))
+	if err != nil || updated.RequireStopIDInResponse {
+		t.Fatalf("UpdateSurvey = %+v, %v; want RequireStopIDInResponse cleared", updated.RequireStopIDInResponse, err)
+	}
+	if got, err = repo.GetSurvey(ctx, created.ID); err != nil || got.RequireStopIDInResponse {
+		t.Fatalf("after update GetSurvey = %v, %v", got.RequireStopIDInResponse, err)
 	}
 }
 
@@ -555,27 +604,47 @@ func mustCreateResponse(t *testing.T, repo surveys.Repository, surveyID int64, p
 	return r
 }
 
-func testUpdateFreezesQuestions(t *testing.T, newStore newSurveyStoreFunc) {
+// testUpdateQuestionsAfterResponses: questions can be added, edited,
+// reordered and removed after responses exist (Postgres parity). A kept
+// question keeps its id, and the stored responses are untouched -- each
+// answer snapshots its question's label and type, so history stays
+// readable whatever the survey looks like now.
+func testUpdateQuestionsAfterResponses(t *testing.T, newStore newSurveyStoreFunc) {
 	t.Parallel()
 	repo, regs := newStore(t)
 	st := seedStudy(t, repo, regs, 1)
 	s := mustCreateSurvey(t, repo, st.ID, surveyDef("v1"))
-	mustCreateResponse(t, repo, s.ID, responseID, answerFor(s.Questions[0].ID, "Good"))
+	answered := answerFor(s.Questions[0].ID, "Good")
+	mustCreateResponse(t, repo, s.ID, responseID, answered)
+
+	// Edit the first question's options, drop the second, add a new one
+	// ahead of the kept one.
 	def := surveyDef("v1")
-	def.Questions[0].Content.Options = []string{"Good", "Meh"}
+	kept := s.Questions[0].ID
+	def.Questions = []surveys.QuestionDefinition{
+		{Content: surveys.Content{Type: "text", LabelText: "brand new"}},
+		{ID: &kept, Required: def.Questions[0].Required, Content: def.Questions[0].Content},
+	}
+	def.Questions[1].Content.Options = []string{"Good", "Meh"}
 	if err := def.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	_, err := repo.UpdateSurvey(context.Background(), s.ID, def, base.Add(time.Hour))
-	if !errors.Is(err, surveys.ErrQuestionsFrozen) {
-		t.Fatalf("err = %v, want ErrQuestionsFrozen", err)
-	}
-	got, err := repo.GetSurvey(context.Background(), s.ID)
+	got, err := repo.UpdateSurvey(context.Background(), s.ID, def, base.Add(time.Hour))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("edit questions of an answered survey: %v", err)
 	}
-	if got.Questions[0].ID != s.Questions[0].ID || !reflect.DeepEqual(got.Questions[0].Content.Options, []string{"Good", "Bad"}) {
-		t.Fatalf("frozen survey changed: %+v", got.Questions[0])
+	if len(got.Questions) != 2 || got.Questions[1].ID != kept || got.Questions[0].ID == kept {
+		t.Fatalf("questions = %+v, want [new, kept id %d]", got.Questions, kept)
+	}
+	if !reflect.DeepEqual(got.Questions[1].Content.Options, []string{"Good", "Meh"}) {
+		t.Errorf("kept question options = %v", got.Questions[1].Content.Options)
+	}
+	resp, err := repo.GetResponse(context.Background(), responseID)
+	if err != nil {
+		t.Fatalf("response after question edit: %v", err)
+	}
+	if !reflect.DeepEqual(resp.Answers, []surveys.Answer{answered}) {
+		t.Errorf("stored answers changed: %+v, want %+v", resp.Answers, answered)
 	}
 }
 
@@ -602,20 +671,76 @@ func testUpdateScalarsOnFrozen(t *testing.T, newStore newSurveyStoreFunc) {
 	}
 }
 
-func testDeleteRefusesWithResponses(t *testing.T, newStore newSurveyStoreFunc) {
+// testDeleteCascadesResponses: a survey with responses deletes, taking its
+// responses with it (Postgres parity).
+func testDeleteCascadesResponses(t *testing.T, newStore newSurveyStoreFunc) {
 	t.Parallel()
 	repo, regs := newStore(t)
 	st := seedStudy(t, repo, regs, 1)
 	s := mustCreateSurvey(t, repo, st.ID, surveyDef("v1"))
+	other := mustCreateSurvey(t, repo, st.ID, surveyDef("other"))
 	mustCreateResponse(t, repo, s.ID, responseID)
-	if err := repo.DeleteSurvey(context.Background(), s.ID); !errors.Is(err, surveys.ErrHasResponses) {
-		t.Fatalf("err = %v, want ErrHasResponses", err)
+	mustCreateResponse(t, repo, other.ID, "sibling")
+	if err := repo.DeleteSurvey(context.Background(), s.ID); err != nil {
+		t.Fatalf("delete survey with responses: %v", err)
 	}
-	if _, err := repo.GetSurvey(context.Background(), s.ID); err != nil {
-		t.Fatalf("survey gone after refused delete: %v", err)
+	if _, err := repo.GetSurvey(context.Background(), s.ID); !errors.Is(err, surveys.ErrNotFound) {
+		t.Fatalf("survey after delete: err = %v", err)
+	}
+	if _, err := repo.GetResponse(context.Background(), responseID); !errors.Is(err, surveys.ErrNotFound) {
+		t.Fatalf("response after its survey was deleted: err = %v, want ErrNotFound", err)
+	}
+	if _, err := repo.GetResponse(context.Background(), "sibling"); err != nil {
+		t.Fatalf("sibling survey's response affected: %v", err)
 	}
 	if err := repo.DeleteSurvey(context.Background(), 999); !errors.Is(err, surveys.ErrNotFound) {
 		t.Fatalf("DeleteSurvey(999) err = %v", err)
+	}
+}
+
+// testDeleteStudyCascades: deleting a study removes its surveys, their
+// questions and their responses. The region is a query condition, so a
+// study addressed through another region is ErrNotFound and nothing goes.
+func testDeleteStudyCascades(t *testing.T, newStore newSurveyStoreFunc) {
+	t.Parallel()
+	repo, regs := newStore(t)
+	ctx := context.Background()
+	st := seedStudy(t, repo, regs, 1)
+	keep, err := repo.CreateStudy(ctx, 1, "keep", "", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := mustCreateSurvey(t, repo, st.ID, surveyDef("v1"))
+	kept := mustCreateSurvey(t, repo, keep.ID, surveyDef("kept"))
+	mustCreateResponse(t, repo, s.ID, responseID)
+	mustCreateResponse(t, repo, kept.ID, "kept-response")
+
+	if err := repo.DeleteStudy(ctx, 2, st.ID); !errors.Is(err, surveys.ErrNotFound) {
+		t.Fatalf("cross-region DeleteStudy: err = %v, want ErrNotFound", err)
+	}
+	if _, err := repo.GetStudy(ctx, st.ID); err != nil {
+		t.Fatalf("cross-region DeleteStudy removed the study: %v", err)
+	}
+	if err := repo.DeleteStudy(ctx, 1, st.ID); err != nil {
+		t.Fatalf("DeleteStudy: %v", err)
+	}
+	if _, err := repo.GetStudy(ctx, st.ID); !errors.Is(err, surveys.ErrNotFound) {
+		t.Fatalf("study after delete: err = %v", err)
+	}
+	if _, err := repo.GetSurvey(ctx, s.ID); !errors.Is(err, surveys.ErrNotFound) {
+		t.Fatalf("survey after its study was deleted: err = %v", err)
+	}
+	if _, err := repo.GetResponse(ctx, responseID); !errors.Is(err, surveys.ErrNotFound) {
+		t.Fatalf("response after its study was deleted: err = %v", err)
+	}
+	if got, err := repo.GetSurvey(ctx, kept.ID); err != nil || len(got.Questions) != 2 {
+		t.Fatalf("other study's survey affected: %+v, %v", got, err)
+	}
+	if _, err := repo.GetResponse(ctx, "kept-response"); err != nil {
+		t.Fatalf("other study's response affected: %v", err)
+	}
+	if err := repo.DeleteStudy(ctx, 1, st.ID); !errors.Is(err, surveys.ErrNotFound) {
+		t.Fatalf("second DeleteStudy: err = %v, want ErrNotFound", err)
 	}
 }
 
@@ -843,6 +968,39 @@ func testListResponsesPage(t *testing.T, newStore newSurveyStoreFunc) {
 	page, err = repo.ListResponsesPage(ctx, s.ID, surveys.CursorAfter(page[1]), 2)
 	if err != nil || len(page) != 1 || page[0].ID != later.ID {
 		t.Fatalf("second page = %+v, %v; want [later]", page, err)
+	}
+}
+
+// testListResponsesOffset: offset pages in ListResponses' (CreatedAt, ID)
+// order.
+func testListResponsesOffset(t *testing.T, newStore newSurveyStoreFunc) {
+	repo, regs := newStore(t)
+	ctx := context.Background()
+	st := seedStudy(t, repo, regs, 1)
+	s := mustCreateSurvey(t, repo, st.ID, surveyDef("offset"))
+	later, err := repo.CreateResponse(ctx, surveys.NewResponse{SurveyID: s.ID, PublicID: "later", UserIdentifier: "d"}, base.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := mustCreateResponse(t, repo, s.ID, "a")
+	b := mustCreateResponse(t, repo, s.ID, "b")
+	other := mustCreateSurvey(t, repo, st.ID, surveyDef("other"))
+	mustCreateResponse(t, repo, other.ID, "elsewhere")
+	for _, tc := range []struct {
+		limit, offset int
+		want          []int64
+	}{{2, 0, []int64{a.ID, b.ID}}, {2, 1, []int64{b.ID, later.ID}}, {2, 2, []int64{later.ID}}, {2, 3, nil}} {
+		page, err := repo.ListResponsesOffset(ctx, s.ID, tc.limit, tc.offset)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []int64
+		for _, r := range page {
+			got = append(got, r.ID)
+		}
+		if fmt.Sprint(got) != fmt.Sprint(tc.want) {
+			t.Errorf("ListResponsesOffset(%d, %d) = %v, want %v", tc.limit, tc.offset, got, tc.want)
+		}
 	}
 }
 

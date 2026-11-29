@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -69,6 +70,125 @@ func RunAlertRepository(t *testing.T, newStore newStoreFunc) {
 	t.Run("UpsertTranslationRejectsBlank", func(t *testing.T) { testUpsertTranslationRejectsBlank(t, newStore) })
 	t.Run("AlertTimestampsPopulated", func(t *testing.T) { testAlertTimestampsPopulated(t, newStore) })
 	t.Run("DeleteTranslationRemovesBothFields", func(t *testing.T) { testDeleteTranslationRemovesBothFields(t, newStore) })
+	t.Run("TranslationProvenanceRoundTrips", func(t *testing.T) { testTranslationProvenanceRoundTrips(t, newStore) })
+	t.Run("ListWithTranslations", func(t *testing.T) { testListWithTranslations(t, newStore) })
+}
+
+// testTranslationProvenanceRoundTrips: each translation row stores the
+// status and translated_at it was written with; an upsert rewrites both,
+// and an empty status / nil instant is stored as unknown (NULL).
+func testTranslationProvenanceRoundTrips(t *testing.T, newStore newStoreFunc) {
+	repo, regionRepo := newStore(t)
+	ctx := context.Background()
+	putRegion(t, regionRepo, 1)
+	a, err := repo.Create(ctx, newAlertIn(1, base), base)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	at := base.Add(-time.Hour)
+	tr := alerts.Translation{
+		Language: "es", Field: alerts.FieldHeader, Text: "Alerta", SourceSHA256: alerts.SourceHash("Alert"),
+		Status: alerts.TranslationMachine, TranslatedAt: &at,
+	}
+	if err = repo.UpsertTranslation(ctx, a.ID, tr, base); err != nil {
+		t.Fatalf("UpsertTranslation(machine): %v", err)
+	}
+	got, err := repo.Get(ctx, a.ID)
+	if err != nil || len(got.Translations) != 1 {
+		t.Fatalf("Get = %+v, %v", got.Translations, err)
+	}
+	if g := got.Translations[0]; g.Status != alerts.TranslationMachine || g.TranslatedAt == nil || !g.TranslatedAt.Equal(at) {
+		t.Fatalf("provenance = %q %v, want machine %v", g.Status, g.TranslatedAt, at)
+	}
+
+	tr.Status, tr.TranslatedAt = alerts.TranslationEdited, nil
+	if err = repo.UpsertTranslation(ctx, a.ID, tr, base.Add(time.Minute)); err != nil {
+		t.Fatalf("UpsertTranslation(edited): %v", err)
+	}
+	if got, err = repo.Get(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if g := got.Translations[0]; g.Status != alerts.TranslationEdited || g.TranslatedAt != nil {
+		t.Fatalf("after rewrite provenance = %q %v, want edited <nil>", g.Status, g.TranslatedAt)
+	}
+
+	tr.Status = ""
+	if err = repo.UpsertTranslation(ctx, a.ID, tr, base.Add(2*time.Minute)); err != nil {
+		t.Fatalf("UpsertTranslation(unknown): %v", err)
+	}
+	if got, err = repo.Get(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if g := got.Translations[0]; g.Status != "" {
+		t.Fatalf("empty status stored as %q, want unknown", g.Status)
+	}
+}
+
+// testListWithTranslations: List attaches every listed alert's translations
+// only when asked, in the same order Get reports them, and never another
+// region's.
+func testListWithTranslations(t *testing.T, newStore newStoreFunc) {
+	repo, regionRepo := newStore(t)
+	ctx := context.Background()
+	putRegion(t, regionRepo, 1)
+	putRegion(t, regionRepo, 2)
+	a, err := repo.Create(ctx, newAlertIn(1, base), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := repo.Create(ctx, newAlertIn(1, base.Add(time.Minute)), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := repo.Create(ctx, newAlertIn(2, base), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []struct {
+		id    int64
+		lang  string
+		field alerts.Field
+	}{{a.ID, "fr", alerts.FieldHeader}, {a.ID, "es", alerts.FieldHeader}, {other.ID, "es", alerts.FieldHeader}} {
+		if upsertErr := repo.UpsertTranslation(ctx, w.id, alerts.Translation{
+			Language: w.lang, Field: w.field, Text: "x", SourceSHA256: alerts.SourceHash("Alert"),
+		}, base); upsertErr != nil {
+			t.Fatal(upsertErr)
+		}
+	}
+	region := int64(1)
+	plain, err := repo.List(ctx, alerts.ListFilter{RegionID: &region})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, al := range plain {
+		if len(al.Translations) != 0 {
+			t.Errorf("plain List attached translations to alert %d", al.ID)
+		}
+	}
+	with, err := repo.List(ctx, alerts.ListFilter{RegionID: &region, WithTranslations: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(with) != 2 {
+		t.Fatalf("List = %d alerts, want 2", len(with))
+	}
+	for _, al := range with {
+		single, err := repo.Get(ctx, al.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(al.Translations, single.Translations) {
+			t.Errorf("alert %d: List translations = %+v, Get = %+v", al.ID, al.Translations, single.Translations)
+		}
+	}
+	for _, al := range with {
+		if al.ID == b.ID && len(al.Translations) != 0 {
+			t.Errorf("alert %d has no translations but List attached %+v", b.ID, al.Translations)
+		}
+		if al.ID == a.ID && len(al.Translations) != 2 {
+			t.Errorf("alert %d: %d translations, want 2", a.ID, len(al.Translations))
+		}
+	}
 }
 
 // putRegion inserts a minimal directory-sourced region with the given id.

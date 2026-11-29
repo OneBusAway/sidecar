@@ -134,6 +134,53 @@ func TestSurveyResponse_CreateWithStop(t *testing.T) {
 	}
 }
 
+// stopRequiredDefinition is a stop-attached survey that requires the rider's
+// stop id, the one shape OBACloud allowed require_stop_id_in_response on.
+func stopRequiredDefinition() surveys.Definition {
+	def := fullDefinition()
+	def.ShowOnMap, def.ShowOnStops, def.RequireStopIDInResponse = false, true, true
+	return def
+}
+
+// TestSurveyResponse_RequireStopID: a survey that requires the stop id
+// refuses a create without one with OBACloud's own 422 message (its
+// SurveyResponse validated stop_identifier presence), and accepts one with
+// it. Amends are untouched: the stop id was settled at create.
+func TestSurveyResponse_RequireStopID(t *testing.T) {
+	t.Parallel()
+	h, repo, regs := surveyDeps(t, nil, nil)
+	s := seedSurvey(t, repo, regs, 1, stopRequiredDefinition())
+
+	rec := send(t, h, http.MethodPost, "/api/v1/survey_responses", jsonCT, iosJSON(s.ID))
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("create without stop id: status = %d, want 422; body = %s", rec.Code, rec.Body.String())
+	}
+	if got, want := strings.TrimSpace(rec.Body.String()), `{"errors":["Stop identifier can't be blank"]}`; got != want {
+		t.Errorf("body = %s, want %s", got, want)
+	}
+	blank := fmt.Sprintf(`{"user_identifier":"u","survey_id":%d,"stop_identifier":"  ","responses":"[]"}`, s.ID)
+	if blankRec := send(t, h, http.MethodPost, "/api/v1/survey_responses", jsonCT, blank); blankRec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("create with a blank stop id: status = %d, want 422", blankRec.Code)
+	}
+
+	withStop := fmt.Sprintf(`{"user_identifier":"u","survey_id":%d,"stop_identifier":"1_570","stop_latitude":47.6,"stop_longitude":-122.3,"responses":"[]"}`, s.ID)
+	rec = send(t, h, http.MethodPost, "/api/v1/survey_responses", jsonCT, withStop)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create with stop id: status = %d, want 201; body = %s", rec.Code, rec.Body.String())
+	}
+	cb := decodeCreated(t, rec)
+	amend := send(t, h, http.MethodPut, "/api/v1/survey_responses/"+*cb.SurveyResponse.ID, jsonCT, `{"responses":"[]"}`)
+	if amend.Code != http.StatusOK {
+		t.Errorf("amend: status = %d, want 200; body = %s", amend.Code, amend.Body.String())
+	}
+
+	// A survey without the flag still takes a stop-less create.
+	plain := seedSurvey(t, repo, regs, 1, fullDefinition())
+	if rec := send(t, h, http.MethodPost, "/api/v1/survey_responses", jsonCT, iosJSON(plain.ID)); rec.Code != http.StatusCreated {
+		t.Errorf("plain survey create: status = %d, want 201", rec.Code)
+	}
+}
+
 func TestSurveyResponse_CreateErrors(t *testing.T) {
 	t.Parallel()
 	h, repo, regs := surveyDeps(t, nil, nil)

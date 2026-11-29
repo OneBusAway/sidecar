@@ -43,6 +43,23 @@ func TestDefinitionFromDocument(t *testing.T) {
 		}
 	})
 
+	t.Run("require_stop_id_in_response round trips through the document", func(t *testing.T) {
+		t.Parallel()
+		doc := minimalDoc()
+		doc.ShowOnStops, doc.RequireStopIDInResponse = true, true
+		def, err := surveys.DefinitionFromDocument(doc, testInstantParser)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !def.RequireStopIDInResponse {
+			t.Fatal("RequireStopIDInResponse dropped by DefinitionFromDocument")
+		}
+		back := surveys.DocumentFromSurvey(surveys.Survey{ShowOnStops: true, RequireStopIDInResponse: true})
+		if !back.RequireStopIDInResponse {
+			t.Fatal("RequireStopIDInResponse dropped by DocumentFromSurvey")
+		}
+	})
+
 	t.Run("an explicit Available false is honored", func(t *testing.T) {
 		t.Parallel()
 		f := false

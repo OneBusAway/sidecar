@@ -229,12 +229,15 @@ reports back as `"features"`, so a `404` on one of these can be told apart
 from "not enabled on this deployment" by checking that list first:
 
 ```text
-GET    /api/admin/v1/regions/{regionId}/studies                     studies: also POST, GET .../{id}, PATCH .../{id}
+GET    /api/admin/v1/regions/{regionId}/studies                     studies: also POST, GET .../{id}, PATCH .../{id}, DELETE .../{id} (cascades surveys and responses)
 GET    /api/admin/v1/regions/{regionId}/surveys                     surveys: also POST, GET/PUT/DELETE .../{id}
 GET    /api/admin/v1/regions/{regionId}/surveys/{id}/responses      survey responses, JSON (also .../responses.csv); one by public id at regions/{regionId}/survey_responses/{publicId}
 GET    /api/admin/v1/regions/{regionId}/ghost_bus_reports           ghost bus reports, JSON (also .../ghost_bus_reports.csv, .../{publicId})
 GET    /api/admin/v1/regions/{regionId}/alarms                      alarms, read-only: also GET .../{id}
 GET    /api/admin/v1/regions/{regionId}/push_registrations/count    push registration audience counts, aggregate only
+GET    /api/admin/v1/regions/{regionId}/push_registrations?test_device=true   test devices, most recently seen first (token_suffix only)
+GET    /api/admin/v1/regions/{regionId}/live_activities             Live Activity snapshot: summary + items (never a push token)
+GET    /api/admin/v1/regions/{regionId}/pushes                      every alert's pushes, newest first (needs SIDECAR_GORUSH_URL, like the per-alert routes)
 GET    /api/admin/v1/regions/{regionId}/api_keys                    region API keys: list with scopes (also POST {name, scopes?} to mint, DELETE .../{keyId} to revoke)
 ```
 
@@ -267,6 +270,54 @@ they stream in pages of the same size, so memory is one page however many
 rows there are (a ghost bus export's `trip_report_count` is counted across
 the whole export in SQL first). A consumer that must see every row of a
 very large region follows the cursor until the header is absent.
+
+**Capability strings.** Some admin-parity behaviour cannot be detected from
+the data alone (an older sidecar also answers `"translations": []`), so
+`GET /api/admin/v1/regions/{regionId}` lists it in `"features"`:
+`alerts_include_translations`, `translation_provenance` and `offset_paging`
+always; `survey_require_stop_id`, `study_delete`,
+`survey_delete_with_responses` and `question_edits_after_responses` with the
+surveys family; `region_pushes` with the push routes (a gorush URL);
+`test_devices` with push registrations; `live_activities` with Live
+Activities; and, once delivery history and the gateway probe ship,
+`push_deliveries` and `gateway` (a gorush URL).
+
+**Offset paging and totals.** The alarm and survey-response lists also take
+`?offset=N` (a non-negative integer; it skips N rows of the list's order and
+pairs with `limit`; combining it with `cursor` is a `400`), and answer
+`X-Total-Count: <rows matching, ignoring limit and offset>` in either mode.
+Alarms take `?order=desc` for newest created first (offset paging only). The
+newer lists -- `live_activities` (default 25, max 200), `push_registrations?test_device=true`
+(default 100, max 500) and `pushes` (default 10, max 100) -- page only by
+`limit` + `offset`, always send `X-Total-Count`, and refuse a `cursor`.
+
+**Live Activities.** `GET .../live_activities` answers
+`{"summary": {"active","stale","failing","sandbox","production"}, "items": [...]}`.
+The summary covers every unexpired row in the region (not just the page):
+`stale` is a row whose last push -- or, before its first push, its
+registration -- is more than two minutes old (the keepalive runs every
+minute, so that is two missed cycles; a row registered seconds ago is not
+stale yet), `failing` a row
+with a failure streak, `sandbox`/`production` its APNs environment. Items are
+the same rows, newest created first: `id`, `route_short_name`,
+`trip_headsign`, `stop_id`, `last_pushed_at` (null until the first push),
+`consecutive_failures`, `apns_sandbox`, `expires_at`, `created_at`. Neither
+the ActivityKit push token nor the activity id is ever included.
+
+**Test devices.** `GET .../push_registrations?test_device=true` lists `id`,
+`platform`, `description`, `locale`, `apns_sandbox`, `last_seen_at`,
+`created_at` and `token_suffix` -- the token's last eight characters, never the
+token. Without `test_device=true` it is a `400`: there is no full listing.
+
+**Alerts with translations.** `GET .../alerts?include=translations` fills each
+alert's `translations` exactly as `GET .../alerts/{id}` does, from one bulk
+read; without it the list's arrays stay empty. Every translation carries
+`status` (`"machine"` or `"edited"`) and `translated_at`, taken from the
+language's most recently translated field; both are `null` for a translation
+written before provenance was recorded. `PUT .../translations/{lang}` accepts
+both (`status` defaults to `"edited"`, `translated_at` -- RFC 3339 with an
+offset -- to now); anything else is a `400`. `sidecar-admin alert translate`
+records `edited`.
 
 #### Sending from `sidecar-admin`
 
@@ -375,6 +426,7 @@ cat > survey.json <<'EOF'
   "show_on_stops": true,
   "always_visible": false,
   "allows_multiple_responses": false,
+  "require_stop_id_in_response": false,
   "visible_stop_list": ["1_570", "1_578"],
   "visible_route_list": null,
   "questions": [
@@ -399,8 +451,17 @@ targeting list means "everywhere".
 
 `survey show <id>` prints the same document (plus `id`, `study`, timestamps),
 so `survey show 3 | sidecar-admin --db ./sidecar.db survey edit 3 --file -` is
-a round trip. Once a survey has responses its questions are frozen — edit only
-the name, dates, flags, and targeting — and it cannot be deleted.
+a round trip. Responses never freeze a survey: its questions can be added,
+edited, reordered and removed after riders have answered (each stored answer
+snapshots its question's label and type, so history stays readable), and
+deleting a survey — or its study — deletes its responses with it. The admin
+API logs every such delete as an audit line (`"audit": true`, the region,
+the row, how many surveys and responses went with it, and the caller);
+`sidecar-admin survey delete` refuses a survey that has responses unless
+given `--force`.
+`require_stop_id_in_response` is only valid with `show_on_stops: true` and
+`show_on_map: false`; when set, a rider create without a `stop_identifier` is a
+`422` ("Stop identifier can't be blank").
 
 An edit — `survey edit`, or `PUT /api/admin/v1/regions/{regionId}/surveys/{id}`
 — honours the `id` on each question in the document, since the apps persist

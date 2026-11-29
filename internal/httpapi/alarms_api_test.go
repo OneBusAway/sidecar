@@ -691,6 +691,12 @@ func (erroringAlarmsRepo) ListByRegion(context.Context, int64) ([]alarms.Alarm, 
 func (erroringAlarmsRepo) ListByRegionPage(context.Context, int64, int64, int) ([]alarms.Alarm, error) {
 	panic("erroringAlarmsRepo.ListByRegionPage: unused by these tests")
 }
+func (erroringAlarmsRepo) CountByRegion(context.Context, int64) (int64, error) {
+	panic("erroringAlarmsRepo.CountByRegion: unused by these tests")
+}
+func (erroringAlarmsRepo) ListByRegionOffset(context.Context, int64, int, int, bool) ([]alarms.Alarm, error) {
+	panic("erroringAlarmsRepo.ListByRegionOffset: unused by these tests")
+}
 func (erroringAlarmsRepo) GetInRegion(context.Context, int64, int64) (alarms.Alarm, error) {
 	panic("erroringAlarmsRepo.GetInRegion: unused by these tests")
 }

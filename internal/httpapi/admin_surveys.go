@@ -62,6 +62,7 @@ type adminSurveySummaryJSON struct {
 	ShowOnStops             bool     `json:"show_on_stops"`
 	AlwaysVisible           bool     `json:"always_visible"`
 	AllowsMultipleResponses bool     `json:"allows_multiple_responses"`
+	RequireStopIDInResponse bool     `json:"require_stop_id_in_response"`
 	VisibleStopList         []string `json:"visible_stop_list"`
 	VisibleRouteList        []string `json:"visible_route_list"`
 	ResponseCount           int64    `json:"response_count"`
@@ -76,6 +77,7 @@ func toAdminSurveySummaryJSON(s surveys.Survey, responseCount int64) adminSurvey
 		ID: s.ID, StudyID: s.StudyID, Name: s.Name, Available: s.Available,
 		ShowOnMap: s.ShowOnMap, ShowOnStops: s.ShowOnStops, AlwaysVisible: s.AlwaysVisible,
 		AllowsMultipleResponses: s.AllowsMultipleResponses,
+		RequireStopIDInResponse: s.RequireStopIDInResponse,
 		VisibleStopList:         s.VisibleStopList, VisibleRouteList: s.VisibleRouteList,
 		ResponseCount: responseCount,
 		CreatedAt:     surveys.FormatTime(s.CreatedAt), UpdatedAt: surveys.FormatTime(s.UpdatedAt),
@@ -232,6 +234,53 @@ func (h *adminSurveysHandler) patchStudy(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, h.deps.Logger, http.StatusOK, toAdminStudyJSON(updated))
 }
 
+// deleteStudy handles DELETE /api/admin/v1/regions/{regionId}/studies/{id}:
+// 204, cascading the study's surveys, their questions and their responses
+// (Postgres parity). The loader fences by region first, and the delete
+// repeats the region as a SQL condition.
+func (h *adminSurveysHandler) deleteStudy(w http.ResponseWriter, r *http.Request) {
+	region, ok := mustRegion(w, r, h.deps)
+	if !ok {
+		return
+	}
+	st, ok := loadStudy(w, r, h.deps)
+	if !ok {
+		return
+	}
+	// Counted before the delete for the audit line: once the cascade runs,
+	// nothing is left to say what went with it.
+	all, err := h.deps.Surveys.ListSurveys(r.Context(), region.ID)
+	if err != nil {
+		writeSurveyStoreError(w, h.deps.Logger, "list surveys for study delete", err)
+		return
+	}
+	var surveysDeleted, responsesDeleted int64
+	for _, s := range all {
+		if s.StudyID != st.ID {
+			continue
+		}
+		n, countErr := h.deps.Surveys.CountResponses(r.Context(), s.ID)
+		if countErr != nil {
+			writeSurveyStoreError(w, h.deps.Logger, "count responses for study delete", countErr)
+			return
+		}
+		surveysDeleted++
+		responsesDeleted += n
+	}
+	if err := h.deps.Surveys.DeleteStudy(r.Context(), region.ID, st.ID); err != nil {
+		if errors.Is(err, surveys.ErrNotFound) {
+			writeJSONError(w, h.deps.Logger, http.StatusNotFound, "study not found")
+			return
+		}
+		writeSurveyStoreError(w, h.deps.Logger, "delete study", err)
+		return
+	}
+	auditDelete(r, h.deps.Logger, "admin: study deleted",
+		slog.Int64("region_id", region.ID), slog.Int64("study_id", st.ID),
+		slog.Int64("surveys_deleted", surveysDeleted), slog.Int64("responses_deleted", responsesDeleted))
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // listSurveys handles GET /api/admin/v1/regions/{regionId}/surveys.
 func (h *adminSurveysHandler) listSurveys(w http.ResponseWriter, r *http.Request) {
 	region, ok := mustRegion(w, r, h.deps)
@@ -327,10 +376,8 @@ func (h *adminSurveysHandler) getSurvey(w http.ResponseWriter, r *http.Request) 
 // putSurvey handles PUT /api/admin/v1/regions/{regionId}/surveys/{id}. A
 // present study_id is refused rather than obeyed: PUT edits a survey in
 // place and must not move it to a different study (design spec section
-// 2.13). surveys.ErrQuestionsFrozen -- the question set changed on a
-// survey that already has responses -- is a 409 carrying the sentinel's own
-// text, not err.Error(), which would leak the store's "update survey 5 with
-// 3 responses" framing.
+// 2.13). Questions stay editable after responses exist (Postgres parity):
+// each stored answer snapshots its question's label and type.
 func (h *adminSurveysHandler) putSurvey(w http.ResponseWriter, r *http.Request) {
 	region, ok := mustRegion(w, r, h.deps)
 	if !ok {
@@ -368,19 +415,41 @@ func (h *adminSurveysHandler) putSurvey(w http.ResponseWriter, r *http.Request) 
 }
 
 // deleteSurvey handles DELETE /api/admin/v1/regions/{regionId}/surveys/{id}.
-// surveys.ErrHasResponses is a 409 carrying the sentinel's own text: responses
-// are retained indefinitely, so a survey that has any cannot be deleted
-// (design spec section 2.15).
+// A survey with responses deletes too, taking them with it (Postgres
+// parity).
 func (h *adminSurveysHandler) deleteSurvey(w http.ResponseWriter, r *http.Request) {
 	s, ok := loadSurvey(w, r, h.deps)
 	if !ok {
+		return
+	}
+	responses, err := h.deps.Surveys.CountResponses(r.Context(), s.ID)
+	if err != nil {
+		writeSurveyStoreError(w, h.deps.Logger, "count responses for survey delete", err)
 		return
 	}
 	if err := h.deps.Surveys.DeleteSurvey(r.Context(), s.ID); err != nil {
 		writeSurveyStoreError(w, h.deps.Logger, "delete survey", err)
 		return
 	}
+	auditDelete(r, h.deps.Logger, "admin: survey deleted",
+		slog.Int64("region_id", s.Study.RegionID), slog.Int64("study_id", s.StudyID), slog.Int64("survey_id", s.ID),
+		slog.Int64("responses_deleted", responses))
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// auditDelete logs one cascading delete of agency data with the caller who
+// asked for it: responses are rider data, and after the cascade this line is
+// the only record of what was removed. The principal renders through its
+// LogValue, which carries no secret.
+func auditDelete(r *http.Request, logger *slog.Logger, msg string, attrs ...slog.Attr) {
+	args := []any{slog.Bool("audit", true)}
+	if p, ok := principalFrom(r.Context()); ok {
+		args = append(args, slog.Any("caller", p))
+	}
+	for _, a := range attrs {
+		args = append(args, a)
+	}
+	logger.Info(msg, args...)
 }
 
 // writeSurveyStoreError maps a survey repository error onto a response. It
@@ -390,19 +459,14 @@ func (h *adminSurveysHandler) deleteSurvey(w http.ResponseWriter, r *http.Reques
 // rather than the ordinary tenancy 404 those loaders already answer with a
 // noun-specific body ("study not found" / "survey not found").
 //
-// ErrQuestionsFrozen, ErrHasResponses and ErrUnknownQuestion are reported
-// with the sentinel's own .Error() text, never err.Error(): the repository
-// wraps each in the failing SQL statement ("sqlite: update survey 5 with 3
-// responses: ..."), which is exactly the internal detail design spec
-// section 5 says a 4xx body must not carry.
+// ErrUnknownQuestion is reported with the sentinel's own .Error() text,
+// never err.Error(): the repository wraps it in the failing SQL statement,
+// which is exactly the internal detail design spec section 5 says a 4xx
+// body must not carry.
 func writeSurveyStoreError(w http.ResponseWriter, logger *slog.Logger, op string, err error) {
 	switch {
 	case errors.Is(err, surveys.ErrNotFound):
 		writeJSONError(w, logger, http.StatusNotFound, "not found")
-	case errors.Is(err, surveys.ErrQuestionsFrozen):
-		writeJSONError(w, logger, http.StatusConflict, surveys.ErrQuestionsFrozen.Error())
-	case errors.Is(err, surveys.ErrHasResponses):
-		writeJSONError(w, logger, http.StatusConflict, surveys.ErrHasResponses.Error())
 	case errors.Is(err, surveys.ErrUnknownQuestion):
 		// The document named an id that is not this survey's: a body
 		// fault, reported with the sentinel's own text (design spec

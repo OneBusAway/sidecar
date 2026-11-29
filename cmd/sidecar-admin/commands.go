@@ -854,6 +854,8 @@ func alertTranslate(ctx context.Context, store *sqlite.Store, now time.Time, arg
 			Field:        alerts.FieldHeader,
 			Text:         *header,
 			SourceSHA256: alerts.SourceHash(current.HeaderText),
+			Status:       alerts.TranslationEdited,
+			TranslatedAt: &now,
 		}
 		if upsertErr := store.Alerts().UpsertTranslation(ctx, id, t, now); upsertErr != nil {
 			return fmt.Errorf("alert translate: header: %w", upsertErr)
@@ -865,6 +867,8 @@ func alertTranslate(ctx context.Context, store *sqlite.Store, now time.Time, arg
 			Field:        alerts.FieldDescription,
 			Text:         *description,
 			SourceSHA256: alerts.SourceHash(current.DescriptionText),
+			Status:       alerts.TranslationEdited,
+			TranslatedAt: &now,
 		}
 		if upsertErr := store.Alerts().UpsertTranslation(ctx, id, t, now); upsertErr != nil {
 			return fmt.Errorf("alert translate: description: %w", upsertErr)

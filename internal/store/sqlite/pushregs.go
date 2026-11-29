@@ -167,3 +167,19 @@ func (r *pushRegRepo) CountAudience(ctx context.Context, regionID int64, testOnl
 	}
 	return c, nil
 }
+
+// ListTestDevices is one offset page of a region's test devices, most
+// recently seen first.
+func (r *pushRegRepo) ListTestDevices(ctx context.Context, regionID int64, limit, offset int) ([]pushreg.Registration, error) {
+	rows, err := r.q.ListTestDevices(ctx, gen.ListTestDevicesParams{
+		RegionID: regionID, MaxRows: int64(limit), SkipRows: int64(offset),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: list test devices (region %d): %w", regionID, err)
+	}
+	out := make([]pushreg.Registration, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, pushRegistrationFromRow(row))
+	}
+	return out, nil
+}

@@ -549,6 +549,9 @@ func adminRoutes(deps Deps) []adminRoute {
 			adminRoute{"GET /api/admin/v1/regions/{regionId}/alerts/{id}/pushes", pushesAdmin.list, operatorOrKey, scopeRegion},
 			adminRoute{"DELETE /api/admin/v1/regions/{regionId}/alerts/{id}/pushes/{pushId}", pushesAdmin.cancel, operatorOrPushKey, scopeRegion},
 			adminRoute{"GET /api/admin/v1/regions/{regionId}/alerts/{id}/push_audience", pushesAdmin.audience, operatorOrKey, scopeRegion},
+			// Every alert's sends at once, for OBACloud's console: a read,
+			// open to any region key like the per-alert list above.
+			adminRoute{"GET /api/admin/v1/regions/{regionId}/pushes", pushesAdmin.listRegion, operatorOrKey, scopeRegion},
 		)
 	}
 
@@ -564,6 +567,7 @@ func adminRoutes(deps Deps) []adminRoute {
 			adminRoute{"POST /api/admin/v1/regions/{regionId}/studies", surveysAdmin.createStudy, operatorOrKey, scopeRegion},
 			adminRoute{"GET /api/admin/v1/regions/{regionId}/studies/{id}", surveysAdmin.getStudy, operatorOrKey, scopeRegion},
 			adminRoute{"PATCH /api/admin/v1/regions/{regionId}/studies/{id}", surveysAdmin.patchStudy, operatorOrKey, scopeRegion},
+			adminRoute{"DELETE /api/admin/v1/regions/{regionId}/studies/{id}", surveysAdmin.deleteStudy, operatorOrKey, scopeRegion},
 			adminRoute{"GET /api/admin/v1/regions/{regionId}/surveys", surveysAdmin.listSurveys, operatorOrKey, scopeRegion},
 			adminRoute{"POST /api/admin/v1/regions/{regionId}/surveys", surveysAdmin.createSurvey, operatorOrKey, scopeRegion},
 			adminRoute{"GET /api/admin/v1/regions/{regionId}/surveys/{id}", surveysAdmin.getSurvey, operatorOrKey, scopeRegion},
@@ -625,6 +629,18 @@ func adminRoutes(deps Deps) []adminRoute {
 		pushRegsAdmin := &adminPushRegsHandler{deps: deps}
 		routes = append(routes,
 			adminRoute{"GET /api/admin/v1/regions/{regionId}/push_registrations/count", pushRegsAdmin.count, operatorOrKey, scopeRegion},
+			// The test-device list: a token suffix only, never a token.
+			adminRoute{"GET /api/admin/v1/regions/{regionId}/push_registrations", pushRegsAdmin.list, operatorOrKey, scopeRegion},
+		)
+	}
+
+	// The Live Activity snapshot (admin parity contract), gated on the same
+	// field as the rider-facing register/delete routes, whose block already
+	// guarantees Deps.Now and Deps.Regions. Read-only, never a push token.
+	if deps.LiveActivities != nil {
+		liveActivitiesAdmin := &adminLiveActivitiesHandler{deps: deps}
+		routes = append(routes,
+			adminRoute{"GET /api/admin/v1/regions/{regionId}/live_activities", liveActivitiesAdmin.list, operatorOrKey, scopeRegion},
 		)
 	}
 	return routes
@@ -683,12 +699,18 @@ func registerAdminRoutes(mux routeRegistrar, deps Deps) {
 // enabled here" from a 404. It is derived from the same Deps fields the
 // route table gates on, so the two cannot drift.
 func adminFeatures(deps Deps) []string {
-	features := []string{"alerts"}
+	// The admin-parity capabilities ride along with the family that serves
+	// them: OBACloud detects them here because old and new sidecars answer
+	// some of the requests with identical data (an empty translations array,
+	// a region with no surveys yet). offset_paging is the offset+X-Total-Count
+	// contract on every list that takes it.
+	features := []string{"alerts", "alerts_include_translations", "translation_provenance", "offset_paging"}
 	if alertPushRoutesEnabled(deps) {
-		features = append(features, "pushes")
+		features = append(features, "pushes", "region_pushes")
 	}
 	if deps.Surveys != nil {
-		features = append(features, "surveys")
+		features = append(features, "surveys", "survey_require_stop_id", "study_delete",
+			"survey_delete_with_responses", "question_edits_after_responses")
 	}
 	if deps.GhostBus != nil {
 		features = append(features, "ghost_bus_reports")
@@ -697,7 +719,10 @@ func adminFeatures(deps Deps) []string {
 		features = append(features, "alarms")
 	}
 	if deps.PushRegs != nil {
-		features = append(features, "push_registrations")
+		features = append(features, "push_registrations", "test_devices")
+	}
+	if deps.LiveActivities != nil {
+		features = append(features, "live_activities")
 	}
 	if deps.Donations != nil {
 		features = append(features, "donations")

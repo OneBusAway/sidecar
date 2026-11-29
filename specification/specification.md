@@ -724,7 +724,10 @@ apps that predate it.
 
 Targeting fields: `visible_stop_list` / `visible_route_list` are arrays of stop/route ids
 (or `null` = everywhere); `show_on_map` / `show_on_stops` say where the survey surfaces;
-`always_visible` pins it above the fold.
+`always_visible` pins it above the fold. `require_stop_id_in_response` (boolean, `false`
+unless set) says the create below refuses a response without a `stop_identifier`; it is
+only ever set on a `show_on_stops`, non-`show_on_map` survey. Clients that predate the
+key ignore it and learn of the requirement from the create's `422`.
 
 ### 7.2 Submitting and amending responses
 
@@ -736,8 +739,9 @@ POST|PUT|PATCH /api/v1/survey_responses/{id}     → 200, amends ({id} = public 
 Note these paths are **not region-scoped** — the survey id already identifies the region.
 
 Create fields: `survey_id`, `user_identifier` (device UUID), optional `stop_identifier` +
-`stop_latitude`/`stop_longitude` (required together; a survey can be configured to
-require the stop id), and `responses` — which is, by long-standing client contract, **a
+`stop_latitude`/`stop_longitude` (required together; a survey with
+`require_stop_id_in_response` refuses a create without a stop id with a `422`
+`{"errors": ["Stop identifier can't be blank"]}`), and `responses` — which is, by long-standing client contract, **a
 JSON-array-encoded *string***, not a nested JSON array:
 
 ```

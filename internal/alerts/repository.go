@@ -52,6 +52,9 @@ type Patch struct {
 // mean "region 0", not "all".
 type ListFilter struct {
 	RegionID *int64
+	// WithTranslations attaches every listed alert's translations, read in
+	// the same transaction as the alerts.
+	WithTranslations bool
 }
 
 // Repository stores alerts. Implementations must be safe for concurrent use.

@@ -18,6 +18,13 @@ UPDATE studies SET name = @name, description = @description, updated_at = @now
 WHERE id = @id AND region_id = @region_id
 RETURNING *;
 
+-- DeleteStudy takes the region as a condition, so a study addressed through
+-- another region deletes nothing. Surveys, questions and responses go with
+-- it through ON DELETE CASCADE (foreign_keys is ON in every store handle).
+
+-- name: DeleteStudy :execrows
+DELETE FROM studies WHERE id = @id AND region_id = @region_id;
+
 -- name: GetStudyInRegion :one
 SELECT * FROM studies WHERE id = @id AND region_id = @region_id;
 
@@ -25,11 +32,11 @@ SELECT * FROM studies WHERE id = @id AND region_id = @region_id;
 INSERT INTO surveys (
   study_id, name, available, start_time, end_time,
   show_on_map, show_on_stops, always_visible, allows_multiple_responses,
-  visible_stop_list, visible_route_list, created_at, updated_at
+  require_stop_id_in_response, visible_stop_list, visible_route_list, created_at, updated_at
 ) VALUES (
   @study_id, @name, @available, @start_time, @end_time,
   @show_on_map, @show_on_stops, @always_visible, @allows_multiple_responses,
-  @visible_stop_list, @visible_route_list, @now, @now
+  @require_stop_id_in_response, @visible_stop_list, @visible_route_list, @now, @now
 )
 RETURNING *;
 
@@ -58,6 +65,7 @@ UPDATE surveys SET
   name = @name, available = @available, start_time = @start_time, end_time = @end_time,
   show_on_map = @show_on_map, show_on_stops = @show_on_stops,
   always_visible = @always_visible, allows_multiple_responses = @allows_multiple_responses,
+  require_stop_id_in_response = @require_stop_id_in_response,
   visible_stop_list = @visible_stop_list, visible_route_list = @visible_route_list,
   updated_at = @now
 WHERE id = @id
@@ -131,3 +139,8 @@ WHERE survey_id = @survey_id
   AND (created_at > @after_created_at OR (created_at = @after_created_at AND id > @after_id))
 ORDER BY created_at ASC, id ASC
 LIMIT @max_rows;
+
+-- name: ListResponsesBySurveyOffset :many
+SELECT * FROM survey_responses WHERE survey_id = @survey_id
+ORDER BY created_at ASC, id ASC
+LIMIT @max_rows OFFSET @skip_rows;

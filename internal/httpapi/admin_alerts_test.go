@@ -17,6 +17,7 @@ import (
 	"github.com/OneBusAway/sidecar/internal/alerts"
 	"github.com/OneBusAway/sidecar/internal/apikey"
 	"github.com/OneBusAway/sidecar/internal/ghostbus"
+	"github.com/OneBusAway/sidecar/internal/liveactivities"
 	"github.com/OneBusAway/sidecar/internal/regions"
 	"github.com/OneBusAway/sidecar/internal/store/sqlite"
 	"github.com/OneBusAway/sidecar/internal/store/sqlitetest"
@@ -125,6 +126,7 @@ func newAdminFixtureWith(t *testing.T, full bool, mutate func(*Deps)) *adminFixt
 		deps.Surveys = store.Surveys()
 		deps.GhostBus = store.GhostBus()
 		deps.Alarms = store.Alarms()
+		deps.LiveActivities = store.LiveActivities()
 		// Alarm creation resolves a departure through OBA; a stub that
 		// always fails degrades every alarm to the generic message, which is
 		// the documented fallback and keeps these tests off the network.
@@ -342,7 +344,7 @@ var (
 		"cause", "effect", "severity", "start_time", "end_time",
 		"published", "is_test", "created_at", "updated_at", "translations",
 	}
-	translationJSONFields = []string{"language", "header", "description", "stale"}
+	translationJSONFields = []string{"language", "header", "description", "stale", "status", "translated_at"}
 )
 
 // translationsOf returns the translations array of a decoded alert.
@@ -408,8 +410,8 @@ func TestAdminRoutes_EveryRouteRequiresAPrincipal(t *testing.T) {
 	// route registered without requirePrincipal would ship open with every
 	// test in this file still green.
 	routes := adminRoutes(f.deps)
-	if want := 40; len(routes) != want {
-		t.Errorf("admin route table has %d routes, want %d (3 session + 9 alerts + 3 regions + 4 pushes + 3 api_keys + 9 surveys + 3 responses + 3 ghost bus reports + 2 alarms + 1 push registration count)",
+	if want := 44; len(routes) != want {
+		t.Errorf("admin route table has %d routes, want %d (3 session + 9 alerts + 3 regions + 5 pushes + 3 api_keys + 10 surveys + 3 responses + 3 ghost bus reports + 2 alarms + 2 push registrations + 1 live activities)",
 			len(routes), want)
 	}
 
@@ -1294,6 +1296,119 @@ func TestAdminAlerts_Delete(t *testing.T) {
 // translations
 // ---------------------------------------------------------------------------
 
+// TestAdminAlerts_ListIncludeTranslations: ?include=translations fills each
+// listed alert's translations in exactly the GET /alerts/{id} shape, in one
+// request; without it the array stays empty, as before; an unknown include
+// is a 400 rather than silently ignored.
+func TestAdminAlerts_ListIncludeTranslations(t *testing.T) {
+	t.Parallel()
+
+	f := newAdminFixture(t)
+	translated := f.createAlertIn(t, regionPuget, minimalAlertBody("one"))
+	bare := f.createAlertIn(t, regionPuget, minimalAlertBody("two"))
+	foreign := f.createAlertIn(t, regionTampa, minimalAlertBody("tampa"))
+	object(t, f.do(http.MethodPut, alertPath(regionPuget, translated, "/translations/es"),
+		`{"header":"Uno","status":"machine","translated_at":"2026-08-11T11:00:00Z"}`), http.StatusOK)
+	object(t, f.do(http.MethodPut, alertPath(regionPuget, translated, "/translations/fr"), `{"header":"Un"}`), http.StatusOK)
+	object(t, f.do(http.MethodPut, alertPath(regionTampa, foreign, "/translations/es"), `{"header":"Tampa"}`), http.StatusOK)
+
+	for _, item := range array(t, f.do(http.MethodGet, "/api/admin/v1/regions/1/alerts", ""), http.StatusOK) {
+		if tr := translationsOf(t, item); len(tr) != 0 {
+			t.Errorf("default list: alert %d carries %d translations, want none", jsonID(t, item), len(tr))
+		}
+	}
+
+	items := array(t, f.do(http.MethodGet, "/api/admin/v1/regions/1/alerts?include=translations", ""), http.StatusOK)
+	if len(items) != 2 {
+		t.Fatalf("items = %d, want 2", len(items))
+	}
+	for _, item := range items {
+		id := jsonID(t, item)
+		single := object(t, f.do(http.MethodGet, alertPath(regionPuget, id, ""), ""), http.StatusOK)
+		got, _ := json.Marshal(item["translations"])
+		want, _ := json.Marshal(single["translations"])
+		if string(got) != string(want) {
+			t.Errorf("alert %d: listed translations %s, GET shows %s", id, got, want)
+		}
+		switch id {
+		case translated:
+			if len(translationsOf(t, item)) != 2 {
+				t.Errorf("alert %d: translations = %s, want es and fr", id, got)
+			}
+		case bare:
+			if len(translationsOf(t, item)) != 0 {
+				t.Errorf("alert %d: translations = %s, want none", id, got)
+			}
+		}
+	}
+
+	if rec := f.do(http.MethodGet, "/api/admin/v1/regions/1/alerts?include=everything", ""); rec.Code != http.StatusBadRequest {
+		t.Errorf("unknown include: status = %d, want 400; body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestAdminAlerts_TranslationProvenance: PUT stores status (machine |
+// edited, default edited) and translated_at (default now); GET reports both
+// per language; a row written before provenance existed reads null for
+// both, so OBACloud can say "unknown" rather than guess.
+func TestAdminAlerts_TranslationProvenance(t *testing.T) {
+	t.Parallel()
+
+	f := newAdminFixture(t)
+	id := f.createAlertIn(t, regionPuget, `{"header":"English header","description":"English description","start_time":"2026-08-15T14:00:00-07:00"}`)
+	language := func(got map[string]any, lang string) map[string]any {
+		t.Helper()
+		for _, tr := range translationsOf(t, got) {
+			if tr["language"] == lang {
+				return tr
+			}
+		}
+		t.Fatalf("no %s translation in %v", lang, got["translations"])
+		return nil
+	}
+
+	machine := object(t, f.do(http.MethodPut, alertPath(regionPuget, id, "/translations/es"),
+		`{"header":"Encabezado","description":"Detalle","status":"machine","translated_at":"2026-08-11T04:00:00-07:00"}`), http.StatusOK)
+	if tr := language(machine, "es"); tr["status"] != "machine" || tr["translated_at"] != "2026-08-11T11:00:00Z" {
+		t.Errorf("machine translation provenance = %v / %v", tr["status"], tr["translated_at"])
+	}
+
+	edited := object(t, f.do(http.MethodPut, alertPath(regionPuget, id, "/translations/es"), `{"header":"Encabezado editado"}`), http.StatusOK)
+	if tr := language(edited, "es"); tr["status"] != "edited" || tr["translated_at"] != formatInstant(testNow) {
+		t.Errorf("defaulted provenance = %v / %v, want edited / %s", tr["status"], tr["translated_at"], formatInstant(testNow))
+	}
+	got := object(t, f.do(http.MethodGet, alertPath(regionPuget, id, ""), ""), http.StatusOK)
+	if tr := language(got, "es"); tr["status"] != "edited" {
+		t.Errorf("GET after a partial edit: status = %v, want edited (the latest write)", tr["status"])
+	}
+
+	// A legacy row: written with no provenance, as every pre-migration row is.
+	if err := f.store.Alerts().UpsertTranslation(context.Background(), id, alerts.Translation{
+		Language: "fr", Field: alerts.FieldHeader, Text: "En-tete", SourceSHA256: alerts.SourceHash("English header"),
+	}, testNow); err != nil {
+		t.Fatal(err)
+	}
+	got = object(t, f.do(http.MethodGet, alertPath(regionPuget, id, ""), ""), http.StatusOK)
+	if tr := language(got, "fr"); tr["status"] != nil || tr["translated_at"] != nil {
+		t.Errorf("legacy translation provenance = %v / %v, want null / null", tr["status"], tr["translated_at"])
+	}
+
+	for name, body := range map[string]string{
+		"unknown status":        `{"header":"x","status":"robot"}`,
+		"naive translated_at":   `{"header":"x","translated_at":"2026-08-11T11:00:00"}`,
+		"garbage translated_at": `{"header":"x","translated_at":"yesterday"}`,
+	} {
+		if rec := f.do(http.MethodPut, alertPath(regionPuget, id, "/translations/de"), body); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400; body = %s", name, rec.Code, rec.Body.String())
+		}
+	}
+	for _, tr := range f.storedAlert(t, id).Translations {
+		if tr.Language == "de" {
+			t.Errorf("a rejected PUT stored %+v", tr)
+		}
+	}
+}
+
 // TestAdminAlerts_Translations covers the per-field storage / per-language API
 // mapping, and the staleness hash that decides whether the feed will ever show
 // a translation to a rider.
@@ -1661,6 +1776,17 @@ func (scopedRegions) Get(_ context.Context, id int64) (regions.Region, error) {
 	}, nil
 }
 
+// failingLiveActivities fails every call the admin snapshot makes; the
+// rider-facing and updater methods are never reached by the sweep.
+type failingLiveActivities struct{ liveactivities.Repository }
+
+func (failingLiveActivities) Snapshot(context.Context, int64, time.Time, time.Time) (liveactivities.Snapshot, error) {
+	return liveactivities.Snapshot{}, errStoreBroken
+}
+func (failingLiveActivities) ListActive(context.Context, int64, time.Time, int, int) ([]liveactivities.LiveActivity, error) {
+	return nil, errStoreBroken
+}
+
 // failingSurveys fails every call, for the same reason failingAlerts does:
 // every method fails, so the sweep below cannot pass on a route by accident
 // because the one method it happened to reach still worked.
@@ -1678,6 +1804,7 @@ func (failingSurveys) ListStudies(context.Context, int64) ([]surveys.Study, erro
 func (failingSurveys) UpdateStudy(context.Context, int64, int64, string, string, time.Time) (surveys.Study, error) {
 	return surveys.Study{}, errStoreBroken
 }
+func (failingSurveys) DeleteStudy(context.Context, int64, int64) error { return errStoreBroken }
 func (failingSurveys) CreateSurvey(context.Context, int64, surveys.Definition, time.Time) (surveys.Survey, error) {
 	return surveys.Survey{}, errStoreBroken
 }
@@ -1716,6 +1843,9 @@ func (failingSurveys) ListResponses(context.Context, int64) ([]surveys.Response,
 	return nil, errStoreBroken
 }
 func (failingSurveys) ListResponsesPage(context.Context, int64, surveys.ResponseCursor, int) ([]surveys.Response, error) {
+	return nil, errStoreBroken
+}
+func (failingSurveys) ListResponsesOffset(context.Context, int64, int, int) ([]surveys.Response, error) {
 	return nil, errStoreBroken
 }
 func (failingSurveys) GetResponseInRegion(context.Context, int64, string) (surveys.Response, error) {
@@ -1786,6 +1916,10 @@ func (failingAlarms) ListByRegion(context.Context, int64) ([]alarms.Alarm, error
 	return nil, errStoreBroken
 }
 func (failingAlarms) ListByRegionPage(context.Context, int64, int64, int) ([]alarms.Alarm, error) {
+	return nil, errStoreBroken
+}
+func (failingAlarms) CountByRegion(context.Context, int64) (int64, error) { return 0, errStoreBroken }
+func (failingAlarms) ListByRegionOffset(context.Context, int64, int, int, bool) ([]alarms.Alarm, error) {
 	return nil, errStoreBroken
 }
 func (failingAlarms) GetInRegion(context.Context, int64, int64) (alarms.Alarm, error) {
@@ -1874,6 +2008,7 @@ func TestAdminAPI_StoreFailuresAre500(t *testing.T) {
 		GhostBus:       failingGhostBus{},
 		Alarms:         failingAlarms{},
 		APIKeys:        failingAPIKeys{},
+		LiveActivities: failingLiveActivities{},
 	}
 	h := NewRouter(deps)
 	cookie := adminLogin(t, h)
@@ -1889,6 +2024,9 @@ func TestAdminAPI_StoreFailuresAre500(t *testing.T) {
 			continue
 		}
 		method, target := concreteRoute(t, rt.pattern)
+		if strings.HasSuffix(target, "/push_registrations") {
+			target += "?test_device=true" // the only listing; anything else is a 400 before the store
+		}
 		body := ""
 		switch {
 		case method == http.MethodPost && strings.HasSuffix(target, "/alerts"):

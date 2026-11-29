@@ -560,6 +560,16 @@ func TestTranslateThenEditWithholdsStaleTranslation(t *testing.T) {
 	assertShowContains("before the English edit", "translation[es/header]: Original ES", "translation[es/description]: Detalle")
 
 	ctx := context.Background()
+	// A CLI translation is written by a person: provenance "edited", stamped.
+	stored, err := store.Alerts().Get(ctx, mustParseID(t, idStr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tr := range stored.Translations {
+		if tr.Status != alerts.TranslationEdited || tr.TranslatedAt == nil {
+			t.Errorf("CLI translation %s/%s provenance = %q %v, want edited with a time", tr.Language, tr.Field, tr.Status, tr.TranslatedAt)
+		}
+	}
 	feed, err := store.Alerts().Feed(ctx, 1, false, alerts.FeedLimit)
 	if err != nil {
 		t.Fatalf("Feed: %v", err)
@@ -584,6 +594,15 @@ func TestTranslateThenEditWithholdsStaleTranslation(t *testing.T) {
 
 	// Only the header changed, so only its translation is stale.
 	assertShowContains("after the English edit", "translation[es/header]: (stale; withheld from the feed) Original ES", "translation[es/description]: Detalle")
+}
+
+func mustParseID(t *testing.T, s string) int64 {
+	t.Helper()
+	id, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
 }
 
 // TestEditNoTestSpellings exercises all five --test/--no-test spellings

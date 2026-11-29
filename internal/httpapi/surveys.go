@@ -67,6 +67,7 @@ type surveyJSON struct {
 	ShowOnStops             bool           `json:"show_on_stops"`
 	AlwaysVisible           bool           `json:"always_visible"`
 	AllowsMultipleResponses bool           `json:"allows_multiple_responses"`
+	RequireStopIDInResponse bool           `json:"require_stop_id_in_response"`
 	VisibleStopList         []string       `json:"visible_stop_list"`
 	VisibleRouteList        []string       `json:"visible_route_list"`
 	Study                   studyJSON      `json:"study"`
@@ -79,6 +80,7 @@ func surveyToJSON(s surveys.Survey) surveyJSON {
 		CreatedAt: surveys.FormatTime(s.CreatedAt), UpdatedAt: surveys.FormatTime(s.UpdatedAt),
 		ShowOnMap: s.ShowOnMap, ShowOnStops: s.ShowOnStops, AlwaysVisible: s.AlwaysVisible,
 		AllowsMultipleResponses: s.AllowsMultipleResponses,
+		RequireStopIDInResponse: s.RequireStopIDInResponse,
 		VisibleStopList:         s.VisibleStopList, VisibleRouteList: s.VisibleRouteList, // nil -> null
 		Study:     studyJSON{ID: s.Study.ID, Name: s.Study.Name, Description: s.Study.Description},
 		Questions: make([]questionJSON, 0, len(s.Questions)),
@@ -209,6 +211,11 @@ func (h *surveysHandler) create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	in, msgs := validateResponseParams(p)
+	if survey.RequireStopIDInResponse && strings.TrimSpace(in.StopIdentifier) == "" {
+		// OBACloud's SurveyResponse validated stop_identifier presence on a
+		// survey that requires it; same message, same 422 shape.
+		msgs = append(msgs, "Stop identifier can't be blank")
+	}
 	if len(msgs) > 0 {
 		h.deps.Logger.Info("httpapi: rejected survey response", "survey_id", survey.ID, "messages", len(msgs))
 		writeErrors(w, h.deps.Logger, msgs)

@@ -70,6 +70,7 @@ func surveyFromRow(r gen.Survey) (surveys.Survey, error) {
 		StartTime: nullUnixToTime(r.StartTime), EndTime: nullUnixToTime(r.EndTime),
 		ShowOnMap: r.ShowOnMap, ShowOnStops: r.ShowOnStops, AlwaysVisible: r.AlwaysVisible,
 		AllowsMultipleResponses: r.AllowsMultipleResponses,
+		RequireStopIDInResponse: r.RequireStopIDInResponse,
 		VisibleStopList:         stops, VisibleRouteList: routes,
 		CreatedAt: unixToTime(r.CreatedAt), UpdatedAt: unixToTime(r.UpdatedAt),
 	}, nil
@@ -119,6 +120,19 @@ func (r *surveyRepo) UpdateStudy(ctx context.Context, regionID, id int64, name, 
 		return surveys.Study{}, fmt.Errorf("sqlite: update study %d (region %d): %w", id, regionID, err)
 	}
 	return studyFromRow(row), nil
+}
+
+// DeleteStudy removes the study and, through ON DELETE CASCADE, its
+// surveys, their questions and their responses (Postgres parity).
+func (r *surveyRepo) DeleteStudy(ctx context.Context, regionID, id int64) error {
+	n, err := r.q.DeleteStudy(ctx, gen.DeleteStudyParams{ID: id, RegionID: regionID})
+	if err != nil {
+		return fmt.Errorf("sqlite: delete study %d (region %d): %w", id, regionID, err)
+	}
+	if n == 0 {
+		return fmt.Errorf("sqlite: delete study %d (region %d): %w", id, regionID, surveys.ErrNotFound)
+	}
+	return nil
 }
 
 func (r *surveyRepo) ListStudies(ctx context.Context, regionID int64) ([]surveys.Study, error) {
@@ -293,6 +307,7 @@ func createSurveyTx(ctx context.Context, q *gen.Queries, studyID int64, def surv
 		StartTime: p.start, EndTime: p.end,
 		ShowOnMap: def.ShowOnMap, ShowOnStops: def.ShowOnStops, AlwaysVisible: def.AlwaysVisible,
 		AllowsMultipleResponses: def.AllowsMultipleResponses,
+		RequireStopIDInResponse: def.RequireStopIDInResponse,
 		VisibleStopList:         p.stops, VisibleRouteList: p.routes, Now: now.Unix(),
 	})
 	if err != nil {
@@ -440,10 +455,11 @@ func (r *surveyRepo) ListActiveSurveys(ctx context.Context, regionID int64, now 
 // UpdateSurvey rewrites the scalars unconditionally. Questions are replaced
 // wholesale only when they differ from the stored set; an edit whose
 // questions are unchanged never touches them, so ids survive a scalar-only
-// edit even with zero responses. Once responses exist, a document whose
-// questions differ is refused (design spec 2.13). The check and both
-// writes share one immediate transaction, so a response arriving between
-// the count and the delete cannot orphan its question ids.
+// edit. Responses do not freeze the questions (Postgres parity): each
+// stored answer snapshots its question's label and type, and a question the
+// document keeps by id is re-inserted under that id, so answers that
+// reference it still line up. The read and both writes share one immediate
+// transaction.
 func (r *surveyRepo) UpdateSurvey(ctx context.Context, id int64, def surveys.Definition, now time.Time) (surveys.Survey, error) {
 	p, err := paramsFromDefinition(def)
 	if err != nil {
@@ -464,18 +480,12 @@ func (r *surveyRepo) UpdateSurvey(ctx context.Context, id int64, def surveys.Def
 		}
 		return surveys.Survey{}, fmt.Errorf("sqlite: update survey %d: %w", id, err)
 	}
-	responses, err := q.CountResponsesForSurvey(ctx, id)
-	if err != nil {
-		return surveys.Survey{}, fmt.Errorf("sqlite: update survey %d: count responses: %w", id, err)
-	}
 	// The question set is replaced (delete all, insert in document order --
 	// a kept question is re-inserted under the id the document names,
 	// migration design spec §2.7) only when the document's questions differ
 	// from the stored set -- never when they are identical, so a
 	// scalar-only edit (or a document that happens to reproduce the same
-	// questions) never renumbers ids. When they do differ and the survey
-	// has responses, the edit is refused: those ids are what stored answers
-	// reference and what iOS uses to dedupe locally (design spec §2.13).
+	// questions) never renumbers ids.
 	stored, err := loadSurvey(ctx, q, current, newStudyLoader(q))
 	if err != nil {
 		return surveys.Survey{}, fmt.Errorf("sqlite: update survey: %w", err)
@@ -483,18 +493,13 @@ func (r *surveyRepo) UpdateSurvey(ctx context.Context, id int64, def surveys.Def
 	if err = checkQuestionIDs(stored.Questions, def.Questions); err != nil {
 		return surveys.Survey{}, fmt.Errorf("sqlite: update survey %d: %w", id, err)
 	}
-	replaceQuestions := false
-	if !surveys.QuestionsEqual(stored.Questions, def.Questions) {
-		if responses > 0 {
-			return surveys.Survey{}, fmt.Errorf("sqlite: update survey %d with %d responses: %w", id, responses, surveys.ErrQuestionsFrozen)
-		}
-		replaceQuestions = true
-	}
+	replaceQuestions := !surveys.QuestionsEqual(stored.Questions, def.Questions)
 	row, err := q.UpdateSurvey(ctx, gen.UpdateSurveyParams{
 		ID: id, Name: def.Name, Available: def.Available,
 		StartTime: p.start, EndTime: p.end,
 		ShowOnMap: def.ShowOnMap, ShowOnStops: def.ShowOnStops, AlwaysVisible: def.AlwaysVisible,
 		AllowsMultipleResponses: def.AllowsMultipleResponses,
+		RequireStopIDInResponse: def.RequireStopIDInResponse,
 		VisibleStopList:         p.stops, VisibleRouteList: p.routes, Now: now.Unix(),
 	})
 	if err != nil {
@@ -528,32 +533,15 @@ func (r *surveyRepo) UpdateSurvey(ctx context.Context, id int64, def surveys.Def
 	return s, nil
 }
 
-// DeleteSurvey refuses while responses exist: they are indefinite agency
-// data (spec §13, design spec 2.15). Count and delete share a transaction.
+// DeleteSurvey removes the survey with its questions and responses
+// (ON DELETE CASCADE; Postgres parity).
 func (r *surveyRepo) DeleteSurvey(ctx context.Context, id int64) error {
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("sqlite: delete survey %d: begin tx: %w", id, err)
-	}
-	//nolint:errcheck // rollback after a successful commit is a documented no-op; the error is expected and safe to ignore
-	defer func() { _ = tx.Rollback() }()
-	q := r.q.WithTx(tx)
-	n, err := q.CountResponsesForSurvey(ctx, id)
-	if err != nil {
-		return fmt.Errorf("sqlite: delete survey %d: count responses: %w", id, err)
-	}
-	if n > 0 {
-		return fmt.Errorf("sqlite: delete survey %d with %d responses: %w", id, n, surveys.ErrHasResponses)
-	}
-	affected, err := q.DeleteSurvey(ctx, id)
+	affected, err := r.q.DeleteSurvey(ctx, id)
 	if err != nil {
 		return fmt.Errorf("sqlite: delete survey %d: %w", id, err)
 	}
 	if affected == 0 {
 		return fmt.Errorf("sqlite: delete survey %d: %w", id, surveys.ErrNotFound)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("sqlite: delete survey %d: commit: %w", id, err)
 	}
 	return nil
 }
@@ -782,6 +770,25 @@ func (r *surveyRepo) ListResponses(ctx context.Context, surveyID int64) ([]surve
 		resp, err := responseFromRow(row)
 		if err != nil {
 			return nil, fmt.Errorf("sqlite: list responses for survey %d: %w", surveyID, err)
+		}
+		out = append(out, resp)
+	}
+	return out, nil
+}
+
+// ListResponsesOffset is one offset page in ListResponses' order.
+func (r *surveyRepo) ListResponsesOffset(ctx context.Context, surveyID int64, limit, offset int) ([]surveys.Response, error) {
+	rows, err := r.q.ListResponsesBySurveyOffset(ctx, gen.ListResponsesBySurveyOffsetParams{
+		SurveyID: surveyID, MaxRows: int64(limit), SkipRows: int64(offset),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: list responses offset page for survey %d: %w", surveyID, err)
+	}
+	out := make([]surveys.Response, 0, len(rows))
+	for _, row := range rows {
+		resp, err := responseFromRow(row)
+		if err != nil {
+			return nil, fmt.Errorf("sqlite: list responses offset page for survey %d: %w", surveyID, err)
 		}
 		out = append(out, resp)
 	}

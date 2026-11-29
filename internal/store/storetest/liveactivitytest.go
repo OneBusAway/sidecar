@@ -30,6 +30,80 @@ func RunLiveActivityRepository(t *testing.T, newStore newLiveActivityStoreFunc) 
 	t.Run("DeleteByIDRemovesExistingRow", func(t *testing.T) { testLADeleteByIDRemovesExistingRow(t, newStore) })
 	t.Run("DeleteByIDSkipsReRegisteredRow", func(t *testing.T) { testLADeleteByIDSkipsReRegisteredRow(t, newStore) })
 	t.Run("UsageCountsForRegistrationCaps", func(t *testing.T) { testLAUsage(t, newStore) })
+	t.Run("AdminSnapshotAndActiveList", func(t *testing.T) { testLAAdminSnapshot(t, newStore) })
+}
+
+// testLAAdminSnapshot pins the admin read: Snapshot counts one region's
+// unexpired rows (stale = never pushed or pushed before staleBefore;
+// failing = a failure streak; sandbox by APNs environment), and ListActive
+// pages the same rows newest created first.
+func testLAAdminSnapshot(t *testing.T, newStore newLiveActivityStoreFunc) {
+	repo, regionRepo := newStore(t)
+	ctx := context.Background()
+	putStoretestRegion(t, regionRepo, 1)
+	putStoretestRegion(t, regionRepo, 2)
+	now := base.Add(time.Hour)
+	add := func(token string, created time.Time, mutate func(*liveactivities.NewLiveActivity)) liveactivities.LiveActivity {
+		t.Helper()
+		in := fullLAIn(token, "act-"+token)
+		in.ExpiresAt = now.Add(time.Hour)
+		if mutate != nil {
+			mutate(&in)
+		}
+		la, err := repo.Upsert(ctx, in, created)
+		if err != nil {
+			t.Fatalf("Upsert %s: %v", token, err)
+		}
+		return la
+	}
+	// never pushed and registered long ago, sandbox: stale.
+	stale := add("stale", base, nil)
+	// never pushed but registered a moment ago: its first push is not due
+	// yet, so it is not stale (the age runs from registration).
+	newcomer := add("newcomer", now.Add(-30*time.Second), nil)
+	// pushed a minute ago, production, one failure: fresh but failing.
+	failing := add("failing", base.Add(time.Minute), func(in *liveactivities.NewLiveActivity) { in.APNSSandbox = false })
+	if err := repo.RecordPush(ctx, failing.ID, liveactivities.EmptyContentState(), now.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.RecordFailure(ctx, failing.ID); err != nil {
+		t.Fatal(err)
+	}
+	// pushed long ago: stale.
+	old := add("old", base.Add(2*time.Minute), nil)
+	if err := repo.RecordPush(ctx, old.ID, liveactivities.EmptyContentState(), now.Add(-10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	// expired, and another region's: never counted or listed.
+	add("expired", base.Add(3*time.Minute), func(in *liveactivities.NewLiveActivity) { in.ExpiresAt = now })
+	add("foreign", base.Add(4*time.Minute), func(in *liveactivities.NewLiveActivity) { in.RegionID = 2 })
+
+	snap, err := repo.Snapshot(ctx, 1, now, now.Add(-2*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := liveactivities.Snapshot{Active: 4, Stale: 2, Failing: 1, Sandbox: 3}
+	if snap != want {
+		t.Fatalf("Snapshot = %+v, want %+v", snap, want)
+	}
+	page, err := repo.ListActive(ctx, 1, now, 3, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page) != 3 || page[0].ID != newcomer.ID || page[1].ID != old.ID || page[2].ID != failing.ID {
+		t.Fatalf("first page = %+v, want [newcomer old failing]", page)
+	}
+	page = page[1:]
+	if page[1].LastPushedAt == nil || page[1].ConsecutiveFailures != 1 || page[1].APNSSandbox {
+		t.Errorf("failing row = %+v", page[1])
+	}
+	page, err = repo.ListActive(ctx, 1, now, 3, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page) != 1 || page[0].ID != stale.ID {
+		t.Fatalf("second page = %+v, want [stale]", page)
+	}
 }
 
 // testLAUsage pins the counts the registration caps read (SC-03).

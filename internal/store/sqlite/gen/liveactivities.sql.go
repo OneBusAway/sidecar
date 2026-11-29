@@ -132,6 +132,69 @@ func (q *Queries) InsertLiveActivity(ctx context.Context, arg InsertLiveActivity
 	return i, err
 }
 
+const listActiveLiveActivities = `-- name: ListActiveLiveActivities :many
+SELECT id, region_id, token, activity_id, push_token, apns_sandbox, stop_id, route_short_name, trip_headsign, trip_id, service_date, vehicle_id, stop_sequence, last_content_state, last_pushed_at, consecutive_failures, revision, expires_at, created_at, updated_at FROM live_activities
+WHERE region_id = ?1 AND expires_at > ?2
+ORDER BY created_at DESC, id DESC
+LIMIT ?4 OFFSET ?3
+`
+
+type ListActiveLiveActivitiesParams struct {
+	RegionID int64
+	Now      int64
+	SkipRows int64
+	MaxRows  int64
+}
+
+func (q *Queries) ListActiveLiveActivities(ctx context.Context, arg ListActiveLiveActivitiesParams) ([]LiveActivity, error) {
+	rows, err := q.db.QueryContext(ctx, listActiveLiveActivities,
+		arg.RegionID,
+		arg.Now,
+		arg.SkipRows,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LiveActivity{}
+	for rows.Next() {
+		var i LiveActivity
+		if err := rows.Scan(
+			&i.ID,
+			&i.RegionID,
+			&i.Token,
+			&i.ActivityID,
+			&i.PushToken,
+			&i.ApnsSandbox,
+			&i.StopID,
+			&i.RouteShortName,
+			&i.TripHeadsign,
+			&i.TripID,
+			&i.ServiceDate,
+			&i.VehicleID,
+			&i.StopSequence,
+			&i.LastContentState,
+			&i.LastPushedAt,
+			&i.ConsecutiveFailures,
+			&i.Revision,
+			&i.ExpiresAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLiveActivities = `-- name: ListLiveActivities :many
 SELECT id, region_id, token, activity_id, push_token, apns_sandbox, stop_id, route_short_name, trip_headsign, trip_id, service_date, vehicle_id, stop_sequence, last_content_state, last_pushed_at, consecutive_failures, revision, expires_at, created_at, updated_at FROM live_activities ORDER BY id
 `
@@ -178,6 +241,46 @@ func (q *Queries) ListLiveActivities(ctx context.Context) ([]LiveActivity, error
 		return nil, err
 	}
 	return items, nil
+}
+
+const liveActivitySnapshot = `-- name: LiveActivitySnapshot :one
+
+SELECT
+  COUNT(*) AS active,
+  CAST(COALESCE(SUM(CASE WHEN COALESCE(last_pushed_at, created_at) < ?1 THEN 1 ELSE 0 END), 0) AS INTEGER) AS stale,
+  CAST(COALESCE(SUM(CASE WHEN consecutive_failures > 0 THEN 1 ELSE 0 END), 0) AS INTEGER) AS failing,
+  CAST(COALESCE(SUM(CASE WHEN apns_sandbox THEN 1 ELSE 0 END), 0) AS INTEGER) AS sandbox
+FROM live_activities
+WHERE region_id = ?2 AND expires_at > ?3
+`
+
+type LiveActivitySnapshotParams struct {
+	StaleBefore sql.NullInt64
+	RegionID    int64
+	Now         int64
+}
+
+type LiveActivitySnapshotRow struct {
+	Active  int64
+	Stale   int64
+	Failing int64
+	Sandbox int64
+}
+
+// LiveActivitySnapshot counts one region's unexpired rows for the admin
+// console, in one statement so every split shares one snapshot. Stale is a
+// row whose last push -- or, before its first, its registration -- is older
+// than stale_before: a row registered seconds ago is not yet overdue.
+func (q *Queries) LiveActivitySnapshot(ctx context.Context, arg LiveActivitySnapshotParams) (LiveActivitySnapshotRow, error) {
+	row := q.db.QueryRowContext(ctx, liveActivitySnapshot, arg.StaleBefore, arg.RegionID, arg.Now)
+	var i LiveActivitySnapshotRow
+	err := row.Scan(
+		&i.Active,
+		&i.Stale,
+		&i.Failing,
+		&i.Sandbox,
+	)
+	return i, err
 }
 
 const liveActivityUsage = `-- name: LiveActivityUsage :one

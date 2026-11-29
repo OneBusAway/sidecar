@@ -128,13 +128,13 @@ const createSurvey = `-- name: CreateSurvey :one
 INSERT INTO surveys (
   study_id, name, available, start_time, end_time,
   show_on_map, show_on_stops, always_visible, allows_multiple_responses,
-  visible_stop_list, visible_route_list, created_at, updated_at
+  require_stop_id_in_response, visible_stop_list, visible_route_list, created_at, updated_at
 ) VALUES (
   ?1, ?2, ?3, ?4, ?5,
   ?6, ?7, ?8, ?9,
-  ?10, ?11, ?12, ?12
+  ?10, ?11, ?12, ?13, ?13
 )
-RETURNING id, study_id, name, available, start_time, end_time, show_on_map, show_on_stops, always_visible, allows_multiple_responses, visible_stop_list, visible_route_list, created_at, updated_at, imported_at
+RETURNING id, study_id, name, available, start_time, end_time, show_on_map, show_on_stops, always_visible, allows_multiple_responses, visible_stop_list, visible_route_list, created_at, updated_at, imported_at, require_stop_id_in_response
 `
 
 type CreateSurveyParams struct {
@@ -147,6 +147,7 @@ type CreateSurveyParams struct {
 	ShowOnStops             bool
 	AlwaysVisible           bool
 	AllowsMultipleResponses bool
+	RequireStopIDInResponse bool
 	VisibleStopList         sql.NullString
 	VisibleRouteList        sql.NullString
 	Now                     int64
@@ -163,6 +164,7 @@ func (q *Queries) CreateSurvey(ctx context.Context, arg CreateSurveyParams) (Sur
 		arg.ShowOnStops,
 		arg.AlwaysVisible,
 		arg.AllowsMultipleResponses,
+		arg.RequireStopIDInResponse,
 		arg.VisibleStopList,
 		arg.VisibleRouteList,
 		arg.Now,
@@ -184,6 +186,7 @@ func (q *Queries) CreateSurvey(ctx context.Context, arg CreateSurveyParams) (Sur
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ImportedAt,
+		&i.RequireStopIDInResponse,
 	)
 	return i, err
 }
@@ -195,6 +198,27 @@ DELETE FROM survey_questions WHERE survey_id = ?1
 func (q *Queries) DeleteQuestionsForSurvey(ctx context.Context, surveyID int64) error {
 	_, err := q.db.ExecContext(ctx, deleteQuestionsForSurvey, surveyID)
 	return err
+}
+
+const deleteStudy = `-- name: DeleteStudy :execrows
+
+DELETE FROM studies WHERE id = ?1 AND region_id = ?2
+`
+
+type DeleteStudyParams struct {
+	ID       int64
+	RegionID int64
+}
+
+// DeleteStudy takes the region as a condition, so a study addressed through
+// another region deletes nothing. Surveys, questions and responses go with
+// it through ON DELETE CASCADE (foreign_keys is ON in every store handle).
+func (q *Queries) DeleteStudy(ctx context.Context, arg DeleteStudyParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteStudy, arg.ID, arg.RegionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const deleteSurvey = `-- name: DeleteSurvey :execrows
@@ -306,7 +330,7 @@ func (q *Queries) GetStudyInRegion(ctx context.Context, arg GetStudyInRegionPara
 }
 
 const getSurvey = `-- name: GetSurvey :one
-SELECT id, study_id, name, available, start_time, end_time, show_on_map, show_on_stops, always_visible, allows_multiple_responses, visible_stop_list, visible_route_list, created_at, updated_at, imported_at FROM surveys WHERE id = ?1
+SELECT id, study_id, name, available, start_time, end_time, show_on_map, show_on_stops, always_visible, allows_multiple_responses, visible_stop_list, visible_route_list, created_at, updated_at, imported_at, require_stop_id_in_response FROM surveys WHERE id = ?1
 `
 
 func (q *Queries) GetSurvey(ctx context.Context, id int64) (Survey, error) {
@@ -328,6 +352,7 @@ func (q *Queries) GetSurvey(ctx context.Context, id int64) (Survey, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ImportedAt,
+		&i.RequireStopIDInResponse,
 	)
 	return i, err
 }
@@ -413,7 +438,7 @@ func (q *Queries) InsertQuestionWithID(ctx context.Context, arg InsertQuestionWi
 }
 
 const listActiveSurveysByRegion = `-- name: ListActiveSurveysByRegion :many
-SELECT surveys.id, surveys.study_id, surveys.name, surveys.available, surveys.start_time, surveys.end_time, surveys.show_on_map, surveys.show_on_stops, surveys.always_visible, surveys.allows_multiple_responses, surveys.visible_stop_list, surveys.visible_route_list, surveys.created_at, surveys.updated_at, surveys.imported_at FROM surveys
+SELECT surveys.id, surveys.study_id, surveys.name, surveys.available, surveys.start_time, surveys.end_time, surveys.show_on_map, surveys.show_on_stops, surveys.always_visible, surveys.allows_multiple_responses, surveys.visible_stop_list, surveys.visible_route_list, surveys.created_at, surveys.updated_at, surveys.imported_at, surveys.require_stop_id_in_response FROM surveys
 JOIN studies ON studies.id = surveys.study_id
 WHERE studies.region_id = ?1
   AND surveys.available = TRUE
@@ -454,6 +479,7 @@ func (q *Queries) ListActiveSurveysByRegion(ctx context.Context, arg ListActiveS
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.ImportedAt,
+			&i.RequireStopIDInResponse,
 		); err != nil {
 			return nil, err
 		}
@@ -512,6 +538,52 @@ ORDER BY created_at ASC, id ASC
 
 func (q *Queries) ListResponsesBySurvey(ctx context.Context, surveyID int64) ([]SurveyResponse, error) {
 	rows, err := q.db.QueryContext(ctx, listResponsesBySurvey, surveyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SurveyResponse{}
+	for rows.Next() {
+		var i SurveyResponse
+		if err := rows.Scan(
+			&i.ID,
+			&i.SurveyID,
+			&i.PublicID,
+			&i.UserIdentifier,
+			&i.StopIdentifier,
+			&i.StopLatitude,
+			&i.StopLongitude,
+			&i.Answers,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listResponsesBySurveyOffset = `-- name: ListResponsesBySurveyOffset :many
+SELECT id, survey_id, public_id, user_identifier, stop_identifier, stop_latitude, stop_longitude, answers, created_at, updated_at FROM survey_responses WHERE survey_id = ?1
+ORDER BY created_at ASC, id ASC
+LIMIT ?3 OFFSET ?2
+`
+
+type ListResponsesBySurveyOffsetParams struct {
+	SurveyID int64
+	SkipRows int64
+	MaxRows  int64
+}
+
+func (q *Queries) ListResponsesBySurveyOffset(ctx context.Context, arg ListResponsesBySurveyOffsetParams) ([]SurveyResponse, error) {
+	rows, err := q.db.QueryContext(ctx, listResponsesBySurveyOffset, arg.SurveyID, arg.SkipRows, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}
@@ -638,7 +710,7 @@ func (q *Queries) ListStudiesByRegion(ctx context.Context, regionID int64) ([]St
 }
 
 const listSurveysByRegion = `-- name: ListSurveysByRegion :many
-SELECT surveys.id, surveys.study_id, surveys.name, surveys.available, surveys.start_time, surveys.end_time, surveys.show_on_map, surveys.show_on_stops, surveys.always_visible, surveys.allows_multiple_responses, surveys.visible_stop_list, surveys.visible_route_list, surveys.created_at, surveys.updated_at, surveys.imported_at FROM surveys
+SELECT surveys.id, surveys.study_id, surveys.name, surveys.available, surveys.start_time, surveys.end_time, surveys.show_on_map, surveys.show_on_stops, surveys.always_visible, surveys.allows_multiple_responses, surveys.visible_stop_list, surveys.visible_route_list, surveys.created_at, surveys.updated_at, surveys.imported_at, surveys.require_stop_id_in_response FROM surveys
 JOIN studies ON studies.id = surveys.study_id
 WHERE studies.region_id = ?1
 ORDER BY surveys.id ASC
@@ -669,6 +741,7 @@ func (q *Queries) ListSurveysByRegion(ctx context.Context, regionID int64) ([]Su
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.ImportedAt,
+			&i.RequireStopIDInResponse,
 		); err != nil {
 			return nil, err
 		}
@@ -753,10 +826,11 @@ UPDATE surveys SET
   name = ?1, available = ?2, start_time = ?3, end_time = ?4,
   show_on_map = ?5, show_on_stops = ?6,
   always_visible = ?7, allows_multiple_responses = ?8,
-  visible_stop_list = ?9, visible_route_list = ?10,
-  updated_at = ?11
-WHERE id = ?12
-RETURNING id, study_id, name, available, start_time, end_time, show_on_map, show_on_stops, always_visible, allows_multiple_responses, visible_stop_list, visible_route_list, created_at, updated_at, imported_at
+  require_stop_id_in_response = ?9,
+  visible_stop_list = ?10, visible_route_list = ?11,
+  updated_at = ?12
+WHERE id = ?13
+RETURNING id, study_id, name, available, start_time, end_time, show_on_map, show_on_stops, always_visible, allows_multiple_responses, visible_stop_list, visible_route_list, created_at, updated_at, imported_at, require_stop_id_in_response
 `
 
 type UpdateSurveyParams struct {
@@ -768,6 +842,7 @@ type UpdateSurveyParams struct {
 	ShowOnStops             bool
 	AlwaysVisible           bool
 	AllowsMultipleResponses bool
+	RequireStopIDInResponse bool
 	VisibleStopList         sql.NullString
 	VisibleRouteList        sql.NullString
 	Now                     int64
@@ -784,6 +859,7 @@ func (q *Queries) UpdateSurvey(ctx context.Context, arg UpdateSurveyParams) (Sur
 		arg.ShowOnStops,
 		arg.AlwaysVisible,
 		arg.AllowsMultipleResponses,
+		arg.RequireStopIDInResponse,
 		arg.VisibleStopList,
 		arg.VisibleRouteList,
 		arg.Now,
@@ -806,6 +882,7 @@ func (q *Queries) UpdateSurvey(ctx context.Context, arg UpdateSurveyParams) (Sur
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ImportedAt,
+		&i.RequireStopIDInResponse,
 	)
 	return i, err
 }

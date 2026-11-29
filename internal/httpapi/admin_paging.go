@@ -23,9 +23,20 @@ const (
 	// nextCursorHeader is the opaque cursor to pass back as ?cursor= for
 	// the next page. Present exactly when truncatedHeader is.
 	nextCursorHeader = "X-Sidecar-Next-Cursor"
+	// totalCountHeader is the number of rows the list would return without
+	// limit or offset (admin parity contract).
+	totalCountHeader = "X-Total-Count"
 )
 
-var errBadPaging = errors.New("limit must be a positive integer and cursor a value from " + nextCursorHeader)
+var (
+	errBadPaging = errors.New("limit must be a positive integer and cursor a value from " + nextCursorHeader)
+	// errBadOffset rejects an offset that is not a non-negative integer.
+	errBadOffset = errors.New("offset must be a non-negative integer")
+	// errOffsetWithCursor rejects a request naming both paging modes.
+	errOffsetWithCursor = errors.New("offset and cursor cannot be combined; page with one or the other")
+	// errOffsetOnly rejects a cursor on a list that pages only by offset.
+	errOffsetOnly = errors.New("this list pages with limit and offset, not cursor")
+)
 
 // adminListCap is Deps.AdminListCap, defaulted.
 func (d Deps) adminListCap() int {
@@ -94,4 +105,53 @@ func trimPage[T any](w http.ResponseWriter, rows []T, limit int, cursorOf func(T
 	w.Header().Set(truncatedHeader, "true")
 	w.Header().Set(nextCursorHeader, cursorOf(rows[len(rows)-1]))
 	return rows
+}
+
+// Offset paging (admin parity contract): ?offset= skips that many rows of
+// the list's order and pairs with ?limit=; it never combines with ?cursor=.
+// Lists that take it also report X-Total-Count, the total matching rows
+// regardless of limit and offset, so a client can render "page N of M".
+
+// pageOffset reads ?offset=. set is false when the parameter is absent. A
+// request naming both offset and cursor is errOffsetWithCursor.
+func pageOffset(r *http.Request) (offset int, set bool, err error) {
+	q := r.URL.Query()
+	raw := q.Get("offset")
+	if raw == "" {
+		return 0, false, nil
+	}
+	if q.Get("cursor") != "" {
+		return 0, false, errOffsetWithCursor
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return 0, false, errBadOffset
+	}
+	return n, true, nil
+}
+
+// offsetPage reads ?limit= (default def, clamped to maxLimit) and ?offset=
+// for the lists that page only by offset; a ?cursor= there is a 400.
+func offsetPage(r *http.Request, def, maxLimit int) (limit, offset int, err error) {
+	if offset, _, err = pageOffset(r); err != nil {
+		return 0, 0, err
+	}
+	if r.URL.Query().Get("cursor") != "" {
+		return 0, 0, errOffsetOnly
+	}
+	limit = def
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		n, convErr := strconv.Atoi(raw)
+		if convErr != nil || n <= 0 {
+			return 0, 0, errBadPaging
+		}
+		limit = min(n, maxLimit)
+	}
+	return limit, offset, nil
+}
+
+// setTotalCount writes X-Total-Count. It must run before the body is
+// written.
+func setTotalCount(w http.ResponseWriter, n int64) {
+	w.Header().Set(totalCountHeader, strconv.FormatInt(n, 10))
 }
