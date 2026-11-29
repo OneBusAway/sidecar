@@ -19,6 +19,7 @@ import (
 	"github.com/OneBusAway/sidecar/internal/apikey"
 	"github.com/OneBusAway/sidecar/internal/auth"
 	"github.com/OneBusAway/sidecar/internal/deliveries"
+	"github.com/OneBusAway/sidecar/internal/gateway"
 	"github.com/OneBusAway/sidecar/internal/lease"
 	"github.com/OneBusAway/sidecar/internal/liveactivities"
 	"github.com/OneBusAway/sidecar/internal/pushreg"
@@ -898,4 +899,14 @@ func TestPushDeliveriesStoreNoToken(t *testing.T) {
 	if dump == "" || strings.Contains(dump, token) {
 		t.Fatalf("push_deliveries row = %q; must not contain the token", dump)
 	}
+}
+
+// TestGatewayRepository runs the shared gateway probe conformance suite
+// against the SQLite adapter (admin parity contract item 15).
+func TestGatewayRepository(t *testing.T) {
+	t.Parallel()
+	storetest.RunGatewayRepository(t, func(t *testing.T) gateway.Repository {
+		t.Helper()
+		return sqlitetest.Open(t).Gateway()
+	})
 }

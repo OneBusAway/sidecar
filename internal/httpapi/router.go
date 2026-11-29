@@ -24,6 +24,7 @@ import (
 	"github.com/OneBusAway/sidecar/internal/clientip"
 	"github.com/OneBusAway/sidecar/internal/deliveries"
 	"github.com/OneBusAway/sidecar/internal/donations"
+	"github.com/OneBusAway/sidecar/internal/gateway"
 	"github.com/OneBusAway/sidecar/internal/ghostbus"
 	"github.com/OneBusAway/sidecar/internal/liveactivities"
 	"github.com/OneBusAway/sidecar/internal/obaapi"
@@ -112,6 +113,10 @@ type Deps struct {
 	// admin console routes read it. Nil means neither happens. main always
 	// sets it.
 	Deliveries deliveries.Repository
+	// Gateway backs GET /api/admin/v1/gateway, the push gateway's health
+	// as the prober last recorded it. Nil means the route is not
+	// registered; main sets it only when a gorush URL is configured.
+	Gateway gateway.Repository
 
 	// FeedbackSecret, when non-empty, is the bearer token /webhooks/gorush
 	// requires. Empty keeps the endpoint open, because a deployment whose
@@ -638,6 +643,15 @@ func adminRoutes(deps Deps) []adminRoute {
 			adminRoute{"GET /api/admin/v1/regions/{regionId}/push_registrations/count", pushRegsAdmin.count, operatorOrKey, scopeRegion},
 			// The test-device list: a token suffix only, never a token.
 			adminRoute{"GET /api/admin/v1/regions/{regionId}/push_registrations", pushRegsAdmin.list, operatorOrKey, scopeRegion},
+		)
+	}
+
+	// The push gateway's health (admin parity contract item 15): shared
+	// infrastructure, so not region-scoped and readable by any credential.
+	if deps.Gateway != nil {
+		gatewayAdmin := &adminGatewayHandler{deps: deps}
+		routes = append(routes,
+			adminRoute{"GET /api/admin/v1/gateway", gatewayAdmin.get, anyCredential, scopeNone},
 		)
 	}
 

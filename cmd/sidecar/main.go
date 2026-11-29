@@ -30,9 +30,11 @@ import (
 	"github.com/OneBusAway/sidecar/internal/auth"
 	"github.com/OneBusAway/sidecar/internal/cache"
 	"github.com/OneBusAway/sidecar/internal/clientip"
+	"github.com/OneBusAway/sidecar/internal/deliveries"
 	"github.com/OneBusAway/sidecar/internal/donations"
 	"github.com/OneBusAway/sidecar/internal/dotenv"
 	"github.com/OneBusAway/sidecar/internal/errreport"
+	"github.com/OneBusAway/sidecar/internal/gateway"
 	"github.com/OneBusAway/sidecar/internal/ghostbus"
 	"github.com/OneBusAway/sidecar/internal/httpapi"
 	"github.com/OneBusAway/sidecar/internal/httpapi/adminui"
@@ -298,8 +300,15 @@ func run(stdout, stderr io.Writer, args []string) (err error) {
 		}
 	}})
 
+	// One delivery row per push attempt feeds the admin push console
+	// (admin parity contract section C). Recording never fails or stalls a
+	// send; rows older than deliveries.Retention go on the daily
+	// maintenance tick below.
+	recorder := deliveries.NewRecorder(store.Deliveries(), time.Now, logger)
+
 	loops.Go(ctx, lease.Loop{Name: "pushreg-prune", Interval: pushRegPruneEvery, Tick: func(ctx context.Context) {
 		pushreg.Prune(ctx, store.PushRegs(), pushRegMaxAge, time.Now, logger)
+		recorder.Prune(ctx)
 	}})
 
 	// The scheduler always runs, even with no push transport: its Expire
@@ -338,12 +347,13 @@ func run(stdout, stderr io.Writer, args []string) (err error) {
 	// operator can read -- rather than left queued forever. Only the admin
 	// routes are gated on a transport, via Deps.AlertPushWaker below.
 	dispatcher := &alertpush.Dispatcher{
-		Repo:     store.AlertPushes(),
-		Alerts:   store.Alerts(),
-		PushRegs: store.PushRegs(),
-		Sender:   batchSender,
-		Now:      time.Now,
-		Logger:   logger,
+		Repo:       store.AlertPushes(),
+		Alerts:     store.Alerts(),
+		PushRegs:   store.PushRegs(),
+		Sender:     batchSender,
+		Deliveries: recorder,
+		Now:        time.Now,
+		Logger:     logger,
 	}
 	loops.Go(ctx, lease.Loop{Name: "alert-pushes", Interval: alertPushInterval, Wake: dispatcher.WakeC(), Tick: dispatcher.RunOnce})
 
@@ -360,6 +370,15 @@ func run(stdout, stderr io.Writer, args []string) (err error) {
 	// shares the same obaapi.Client that vehicle search uses, rather than
 	// constructing a second one.
 	deps := buildDeps(store, logger, *obaAPIKey, *pirateKey, *webhookSecret, waker)
+	deps.Deliveries = store.Deliveries()
+	if *gorushURL != "" {
+		// The gateway's health (admin parity contract item 15): probed once
+		// a minute under a lease, 48 hours kept, served to the admin API.
+		// Without a transport there is no gateway, and no route.
+		prober := gateway.NewProber(*gorushURL, http.DefaultClient, store.Gateway(), time.Now, logger)
+		loops.Go(ctx, lease.Loop{Name: "gateway-probe", Interval: gateway.Interval, Tick: prober.RunOnce})
+		deps.Gateway = store.Gateway()
+	}
 	deps.ClientIP = resolveClientIP
 	deps.SessionLifetime, deps.SessionIdleTimeout = sessionTTL, sessionIdleTTL
 	deps.Donations, err = newDonations(logger, *stripeKey, *stripeTestKey, *stripeProduct, *stripeTestProduct)
@@ -373,12 +392,13 @@ func run(stdout, stderr io.Writer, args []string) (err error) {
 	}
 
 	sched := &alarms.Scheduler{
-		Repo:    store.Alarms(),
-		Regions: store.Regions(),
-		OBA:     deps.OBA,
-		Sender:  sender,
-		Now:     time.Now,
-		Logger:  logger,
+		Repo:       store.Alarms(),
+		Regions:    store.Regions(),
+		OBA:        deps.OBA,
+		Sender:     sender,
+		Deliveries: recorder,
+		Now:        time.Now,
+		Logger:     logger,
 	}
 	loops.Go(ctx, lease.Loop{Name: "alarms", Interval: alarmCheckInterval, Tick: sched.CheckAll})
 
@@ -386,6 +406,7 @@ func run(stdout, stderr io.Writer, args []string) (err error) {
 	// and the same store-only rule: without a sender, rows still expire and
 	// reap (design spec §2.5).
 	updater := liveactivities.NewUpdater(store.LiveActivities(), store.Regions(), deps.OBA, laSender, time.Now, logger)
+	updater.Deliveries = recorder
 	loops.Go(ctx, lease.Loop{Name: "live-activities", Interval: alarmCheckInterval, Tick: updater.CheckAll})
 
 	// Always runs, mirroring the alarm scheduler above: a region that

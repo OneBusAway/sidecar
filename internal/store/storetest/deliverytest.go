@@ -107,9 +107,9 @@ func testDeliveryRecordListFilter(t *testing.T, newStore newDeliveryStoreFunc) {
 		{"until", deliveries.Filter{Until: ptr(base)}, []string{"n-1"}},
 	} {
 		tc.f.RegionID = 1
-		rows, err := repo.List(ctx, tc.f, 10, 0)
-		if err != nil {
-			t.Fatalf("%s: %v", tc.name, err)
+		rows, listErr := repo.List(ctx, tc.f, 10, 0)
+		if listErr != nil {
+			t.Fatalf("%s: %v", tc.name, listErr)
 		}
 		var ids []string
 		for _, r := range rows {
@@ -118,9 +118,9 @@ func testDeliveryRecordListFilter(t *testing.T, newStore newDeliveryStoreFunc) {
 		if fmt.Sprint(ids) != fmt.Sprint(tc.want) {
 			t.Errorf("%s: List = %v, want %v", tc.name, ids, tc.want)
 		}
-		n, err := repo.Count(ctx, tc.f)
-		if err != nil || n != int64(len(tc.want)) {
-			t.Errorf("%s: Count = %d, %v; want %d", tc.name, n, err, len(tc.want))
+		n, countErr := repo.Count(ctx, tc.f)
+		if countErr != nil || n != int64(len(tc.want)) {
+			t.Errorf("%s: Count = %d, %v; want %d", tc.name, n, countErr, len(tc.want))
 		}
 	}
 
@@ -143,14 +143,14 @@ func testDeliveryMarkFailedByNotifID(t *testing.T, newStore newDeliveryStoreFunc
 	if err != nil || !ok {
 		t.Fatalf("MarkFailedByNotifID(sub) = %v, %v; want true", ok, err)
 	}
-	if ok, _ = repo.MarkFailedByNotifID(ctx, "sub", "Again", base.Add(2*time.Minute)); ok {
-		t.Error("a second bounce overwrote a row already failed")
-	}
-	if ok, _ = repo.MarkFailedByNotifID(ctx, "err", "Unregistered", base.Add(time.Minute)); ok {
-		t.Error("feedback overwrote an errored row")
-	}
-	if ok, _ = repo.MarkFailedByNotifID(ctx, "unknown", "x", base); ok {
-		t.Error("an unknown notif_id matched a row")
+	for _, tc := range []struct{ notif, why string }{
+		{"sub", "a second bounce overwrote a row already failed"},
+		{"err", "feedback overwrote an errored row"},
+		{"unknown", "an unknown notif_id matched a row"},
+	} {
+		if again, markErr := repo.MarkFailedByNotifID(ctx, tc.notif, "Again", base.Add(2*time.Minute)); markErr != nil || again {
+			t.Errorf("%s (matched=%v, err=%v)", tc.why, again, markErr)
+		}
 	}
 	rows, err := repo.List(ctx, deliveries.Filter{RegionID: 1}, 10, 0)
 	if err != nil {
@@ -205,14 +205,14 @@ func testDeliveryMarkFailedByAlertToken(t *testing.T, newStore newDeliveryStoreF
 	if rows[0].AlertPushID == nil || *rows[0].AlertPushID != p.ID || !rows[0].CreatedAt.Equal(base.Add(time.Minute)) || rows[0].ErrorMessage != "BadDeviceToken" {
 		t.Errorf("flipped %+v, want the newest row of push %d", rows[0], p.ID)
 	}
-	if ok, _ := st.Deliveries.MarkFailedByAlertToken(ctx, p.ID, deliveries.TokenHash("never-sent"), "x", base); ok {
-		t.Error("a token the push never sent matched a row")
+	if matched, markErr := st.Deliveries.MarkFailedByAlertToken(ctx, p.ID, deliveries.TokenHash("never-sent"), "x", base); markErr != nil || matched {
+		t.Errorf("a token the push never sent matched a row (err=%v)", markErr)
 	}
 
 	// Deleting the alert cascades its pushes; the delivery history stays,
 	// unlinked.
-	if err := st.Alerts.Delete(ctx, a.ID); err != nil {
-		t.Fatal(err)
+	if delErr := st.Alerts.Delete(ctx, a.ID); delErr != nil {
+		t.Fatal(delErr)
 	}
 	n, err := st.Deliveries.Count(ctx, deliveries.Filter{RegionID: 1})
 	if err != nil || n != 4 {
@@ -240,8 +240,8 @@ func testDeliveryPrune(t *testing.T, newStore newDeliveryStoreFunc) {
 	if err != nil || n != 1 {
 		t.Fatalf("Prune = %d, %v; want 1", n, err)
 	}
-	if left, _ := st.Deliveries.Count(ctx, deliveries.Filter{RegionID: 1}); left != 1 {
-		t.Errorf("rows left = %d, want 1", left)
+	if left, countErr := st.Deliveries.Count(ctx, deliveries.Filter{RegionID: 1}); countErr != nil || left != 1 {
+		t.Errorf("rows left = %d, %v; want 1", left, countErr)
 	}
 }
 
@@ -293,8 +293,8 @@ func testDeliveryBucketsAndReasons(t *testing.T, newStore newDeliveryStoreFunc) 
 	if want := []deliveries.ReasonCount{{Reason: "BadDeviceToken", Count: 3}, {Reason: "errored", Count: 1}}; !reflect.DeepEqual(reasons, want) {
 		t.Errorf("TopReasons = %+v, want %+v", reasons, want)
 	}
-	if one, _ := repo.TopReasons(ctx, 1, since, until, false, 1); len(one) != 1 {
-		t.Errorf("TopReasons(limit 1) = %+v", one)
+	if one, oneErr := repo.TopReasons(ctx, 1, since, until, false, 1); oneErr != nil || len(one) != 1 {
+		t.Errorf("TopReasons(limit 1) = %+v, %v", one, oneErr)
 	}
 	live, err := repo.TopReasons(ctx, 1, since, until, true, 8)
 	if err != nil {

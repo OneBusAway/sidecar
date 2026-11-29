@@ -782,13 +782,13 @@ func TestFeedbackFlipsDeliveryRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	pushID := p.ID
-	if err := store.Deliveries().Record(ctx, []deliveries.Delivery{
+	if recErr := store.Deliveries().Record(ctx, []deliveries.Delivery{
 		{RegionID: 1, Kind: deliveries.KindAlarm, Platform: deliveries.PlatformIOS, Status: deliveries.StatusSubmitted, NotifID: "delivery:alarm:a1"},
 		{RegionID: 1, Kind: deliveries.KindLiveActivityUpdate, Platform: deliveries.PlatformIOS, Status: deliveries.StatusSubmitted, NotifID: "delivery:live_activity_update:l1"},
 		{RegionID: 1, Kind: deliveries.KindAlert, Platform: deliveries.PlatformIOS, Status: deliveries.StatusSubmitted,
 			AlertPushID: &pushID, TokenHash: deliveries.TokenHash("alert-token-1")},
-	}, base); err != nil {
-		t.Fatal(err)
+	}, base); recErr != nil {
+		t.Fatal(recErr)
 	}
 
 	h := httpapi.NewRouter(httpapi.Deps{

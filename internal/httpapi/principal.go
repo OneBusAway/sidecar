@@ -67,7 +67,7 @@ func (s principalSet) admits(p principal) bool {
 	return p.kind == principalRegionKey && p.scopes.Has(apikey.ScopePush) && s.has(principalPushKey)
 }
 
-// The four allow-lists every admin route draws from (design spec section
+// The five allow-lists every admin route draws from (design spec section
 // 4.5). They are named values rather than inline literals so the route table
 // reads as policy and a fifth combination has to be introduced deliberately.
 var (
@@ -76,8 +76,8 @@ var (
 	operatorOnly = principalSet{principalOperator}
 	// operatorOrKey is the ordinary region-scoped authoring surface.
 	operatorOrKey = principalSet{principalOperator, principalRegionKey}
-	// operatorOrService is the key-management family, and the only place
-	// principalService appears at all.
+	// operatorOrService is the key-management family, the only place
+	// principalService is granted anything beyond anyCredential's read.
 	operatorOrService = principalSet{principalOperator, principalService}
 	// operatorOrPushKey is the two push writes (send, cancel): an operator,
 	// or a region key that was minted with the push scope. An unscoped
@@ -85,6 +85,11 @@ var (
 	// every device in its region (keys design spec section 2.1, amended by
 	// migration design spec section 0.2).
 	operatorOrPushKey = principalSet{principalOperator, principalPushKey}
+	// anyCredential is for the one route that describes shared
+	// infrastructure rather than any region -- the push gateway's health --
+	// which every credential's holder needs and none can misuse: it is a
+	// read of process-wide facts, with no region to fence.
+	anyCredential = principalSet{principalOperator, principalRegionKey, principalService}
 )
 
 // principal is who is making an admin request.
