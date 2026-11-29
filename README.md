@@ -271,6 +271,17 @@ rows there are (a ghost bus export's `trip_report_count` is counted across
 the whole export in SQL first). A consumer that must see every row of a
 very large region follows the cursor until the header is absent.
 
+**Capability strings.** Some admin-parity behaviour cannot be detected from
+the data alone (an older sidecar also answers `"translations": []`), so
+`GET /api/admin/v1/regions/{regionId}` lists it in `"features"`:
+`alerts_include_translations`, `translation_provenance` and `offset_paging`
+always; `survey_require_stop_id`, `study_delete`,
+`survey_delete_with_responses` and `question_edits_after_responses` with the
+surveys family; `region_pushes` with the push routes (a gorush URL);
+`test_devices` with push registrations; `live_activities` with Live
+Activities; and, once delivery history and the gateway probe ship,
+`push_deliveries` and `gateway` (a gorush URL).
+
 **Offset paging and totals.** The alarm and survey-response lists also take
 `?offset=N` (a non-negative integer; it skips N rows of the list's order and
 pairs with `limit`; combining it with `cursor` is a `400`), and answer

@@ -699,12 +699,18 @@ func registerAdminRoutes(mux routeRegistrar, deps Deps) {
 // enabled here" from a 404. It is derived from the same Deps fields the
 // route table gates on, so the two cannot drift.
 func adminFeatures(deps Deps) []string {
-	features := []string{"alerts"}
+	// The admin-parity capabilities ride along with the family that serves
+	// them: OBACloud detects them here because old and new sidecars answer
+	// some of the requests with identical data (an empty translations array,
+	// a region with no surveys yet). offset_paging is the offset+X-Total-Count
+	// contract on every list that takes it.
+	features := []string{"alerts", "alerts_include_translations", "translation_provenance", "offset_paging"}
 	if alertPushRoutesEnabled(deps) {
-		features = append(features, "pushes")
+		features = append(features, "pushes", "region_pushes")
 	}
 	if deps.Surveys != nil {
-		features = append(features, "surveys")
+		features = append(features, "surveys", "survey_require_stop_id", "study_delete",
+			"survey_delete_with_responses", "question_edits_after_responses")
 	}
 	if deps.GhostBus != nil {
 		features = append(features, "ghost_bus_reports")
@@ -713,7 +719,7 @@ func adminFeatures(deps Deps) []string {
 		features = append(features, "alarms")
 	}
 	if deps.PushRegs != nil {
-		features = append(features, "push_registrations")
+		features = append(features, "push_registrations", "test_devices")
 	}
 	if deps.LiveActivities != nil {
 		features = append(features, "live_activities")

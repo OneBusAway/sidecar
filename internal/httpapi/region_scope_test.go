@@ -405,6 +405,43 @@ func TestGetRegion_FeaturesFollowTheWiring(t *testing.T) {
 	}
 }
 
+// adminParityFeatures are the capability strings OBACloud feature-detects
+// the admin-parity behaviour by: old and new sidecars answer some of these
+// requests with identical data, so the list is the only reliable signal.
+var adminParityFeatures = []string{
+	"alerts_include_translations", "translation_provenance", "offset_paging",
+	"survey_require_stop_id", "study_delete", "survey_delete_with_responses", "question_edits_after_responses",
+	"region_pushes", "test_devices", "live_activities",
+}
+
+// TestGetRegion_AdvertisesAdminParityFeatures: a fully wired deployment
+// advertises every admin-parity capability; without a push transport the
+// region push list is not registered and not advertised.
+func TestGetRegion_AdvertisesAdminParityFeatures(t *testing.T) {
+	t.Parallel()
+
+	full := newFullAdminFixture(t)
+	features := stringSet(t, object(t, full.do(http.MethodGet, "/api/admin/v1/regions/1", ""), http.StatusOK)["features"])
+	for _, want := range adminParityFeatures {
+		if !features[want] {
+			t.Errorf("features %v missing %q", features, want)
+		}
+	}
+
+	bare := newAdminFixtureWithDeps(t, func(d *Deps) { d.AlertPushWaker = nil; d.PushRegs = nil })
+	features = stringSet(t, object(t, bare.do(http.MethodGet, "/api/admin/v1/regions/1", ""), http.StatusOK)["features"])
+	for _, absent := range []string{"region_pushes", "test_devices", "survey_require_stop_id", "study_delete", "live_activities"} {
+		if features[absent] {
+			t.Errorf("features %v advertises %q with no dependency wired", features, absent)
+		}
+	}
+	for _, always := range []string{"alerts_include_translations", "translation_provenance", "offset_paging"} {
+		if !features[always] {
+			t.Errorf("features %v missing %q, which the always-registered alert routes serve", features, always)
+		}
+	}
+}
+
 // ---------------------------------------------------------------------------
 // the route table's scope column
 // ---------------------------------------------------------------------------
