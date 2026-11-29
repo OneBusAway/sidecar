@@ -408,8 +408,8 @@ func TestAdminRoutes_EveryRouteRequiresAPrincipal(t *testing.T) {
 	// route registered without requirePrincipal would ship open with every
 	// test in this file still green.
 	routes := adminRoutes(f.deps)
-	if want := 40; len(routes) != want {
-		t.Errorf("admin route table has %d routes, want %d (3 session + 9 alerts + 3 regions + 4 pushes + 3 api_keys + 9 surveys + 3 responses + 3 ghost bus reports + 2 alarms + 1 push registration count)",
+	if want := 41; len(routes) != want {
+		t.Errorf("admin route table has %d routes, want %d (3 session + 9 alerts + 3 regions + 4 pushes + 3 api_keys + 10 surveys + 3 responses + 3 ghost bus reports + 2 alarms + 1 push registration count)",
 			len(routes), want)
 	}
 
@@ -1678,6 +1678,7 @@ func (failingSurveys) ListStudies(context.Context, int64) ([]surveys.Study, erro
 func (failingSurveys) UpdateStudy(context.Context, int64, int64, string, string, time.Time) (surveys.Study, error) {
 	return surveys.Study{}, errStoreBroken
 }
+func (failingSurveys) DeleteStudy(context.Context, int64, int64) error { return errStoreBroken }
 func (failingSurveys) CreateSurvey(context.Context, int64, surveys.Definition, time.Time) (surveys.Survey, error) {
 	return surveys.Survey{}, errStoreBroken
 }

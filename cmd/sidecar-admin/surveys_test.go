@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -271,7 +272,10 @@ func assertSurveyRoundTrips(t *testing.T, before, after surveys.Survey) {
 	}
 }
 
-func TestSurveyEditFrozenAndDelete(t *testing.T) {
+// TestSurveyEditAndDeleteAfterResponses: responses no longer freeze a
+// survey's questions or block its deletion (Postgres parity); a delete
+// takes the responses with it.
+func TestSurveyEditAndDeleteAfterResponses(t *testing.T) {
 	t.Parallel()
 	dbPath, store := newDB(t)
 	seedRegion(t, store.Regions(), 1)
@@ -284,23 +288,16 @@ func TestSurveyEditFrozenAndDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	changed := strings.Replace(surveyDoc, `"Great", "Bad"`, `"Great", "Meh"`, 1)
-	_, _, err := cli(t, dbPath, "survey", "edit", itoa(id), "--file", writeDoc(t, changed))
-	if err == nil || !strings.Contains(err.Error(), "frozen") {
-		t.Fatalf("edit of answered survey's questions: err = %v, want frozen refusal", err)
+	if _, _, err := cli(t, dbPath, "survey", "edit", itoa(id), "--file", writeDoc(t, changed)); err != nil {
+		t.Fatalf("edit of answered survey's questions: %v", err)
 	}
-	renamed := strings.Replace(surveyDoc, `"Rider satisfaction"`, `"Renamed"`, 1)
-	if _, _, err = cli(t, dbPath, "survey", "edit", itoa(id), "--file", writeDoc(t, renamed)); err != nil {
-		t.Fatalf("scalar edit of answered survey: %v", err)
+	if _, _, err := cli(t, dbPath, "survey", "delete", itoa(id)); err != nil {
+		t.Fatalf("delete with responses: %v", err)
 	}
-	_, _, err = cli(t, dbPath, "survey", "delete", itoa(id))
-	if err == nil || !strings.Contains(err.Error(), "1 response") {
-		t.Fatalf("delete with responses: err = %v, want refusal naming the count", err)
+	if _, err := store.Surveys().GetResponse(context.Background(), "p1"); !errors.Is(err, surveys.ErrNotFound) {
+		t.Fatalf("response outlived its survey: %v", err)
 	}
-	empty := createSurvey(t, dbPath, st, `{"name":"empty"}`)
-	if _, _, err := cli(t, dbPath, "survey", "delete", itoa(empty)); err != nil {
-		t.Fatalf("delete without responses: %v", err)
-	}
-	if _, _, err := cli(t, dbPath, "survey", "delete", itoa(empty)); err == nil {
+	if _, _, err := cli(t, dbPath, "survey", "delete", itoa(id)); err == nil {
 		t.Fatal("second delete succeeded")
 	}
 }

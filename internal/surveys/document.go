@@ -14,6 +14,7 @@ type Document struct {
 	ShowOnStops             bool               `json:"show_on_stops"`
 	AlwaysVisible           bool               `json:"always_visible"`
 	AllowsMultipleResponses bool               `json:"allows_multiple_responses"`
+	RequireStopIDInResponse bool               `json:"require_stop_id_in_response"`
 	VisibleStopList         []string           `json:"visible_stop_list"`
 	VisibleRouteList        []string           `json:"visible_route_list"`
 	Questions               []QuestionDocument `json:"questions"`
@@ -47,6 +48,7 @@ func DocumentFromSurvey(s Survey) Document {
 		ID: &s.ID, Name: s.Name, Available: &available,
 		ShowOnMap: s.ShowOnMap, ShowOnStops: s.ShowOnStops, AlwaysVisible: s.AlwaysVisible,
 		AllowsMultipleResponses: s.AllowsMultipleResponses,
+		RequireStopIDInResponse: s.RequireStopIDInResponse,
 		VisibleStopList:         s.VisibleStopList, VisibleRouteList: s.VisibleRouteList,
 		Questions: make([]QuestionDocument, 0, len(s.Questions)),
 		Study:     &StudyDocument{ID: s.Study.ID, Name: s.Study.Name, Description: s.Study.Description},

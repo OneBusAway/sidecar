@@ -57,6 +57,15 @@ func TestDefinitionValidate(t *testing.T) {
 		{"end before start", func(d *surveys.Definition) { d.StartTime = &t1; d.EndTime = &t0 }, "end_date must be after"},
 		{"end equals start", func(d *surveys.Definition) { d.StartTime = &t0; d.EndTime = &t0 }, "end_date must be after"},
 		{"bad question", func(d *surveys.Definition) { d.Questions[0].Content.Options = nil }, "question 1: radio question needs"},
+		// OBACloud's SurveyData#require_stop_id_sensibility, verbatim in
+		// meaning: the requirement only makes sense on a stop-attached,
+		// non-map survey.
+		{"require stop id without show_on_stops", func(d *surveys.Definition) {
+			d.RequireStopIDInResponse = true
+		}, "require_stop_id_in_response is only valid if show_on_stops is true"},
+		{"require stop id with show_on_map", func(d *surveys.Definition) {
+			d.RequireStopIDInResponse, d.ShowOnStops, d.ShowOnMap = true, true, true
+		}, "require_stop_id_in_response is only valid if show_on_map is false"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -73,6 +82,14 @@ func TestDefinitionValidate(t *testing.T) {
 		t.Parallel()
 		d := validDefinition()
 		d.Questions = nil
+		if err := d.Validate(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("require stop id on a stops-only survey is valid", func(t *testing.T) {
+		t.Parallel()
+		d := validDefinition()
+		d.RequireStopIDInResponse, d.ShowOnStops = true, true
 		if err := d.Validate(); err != nil {
 			t.Fatal(err)
 		}

@@ -53,6 +53,14 @@ func (d *Definition) Validate() error {
 	if err := ValidateWindow(d.StartTime, d.EndTime); err != nil {
 		return err
 	}
+	// OBACloud's SurveyData#require_stop_id_sensibility: a stop id can only
+	// be required of a survey riders reach from a stop, never from the map.
+	if d.RequireStopIDInResponse && !d.ShowOnStops {
+		return errors.New("require_stop_id_in_response is only valid if show_on_stops is true")
+	}
+	if d.RequireStopIDInResponse && d.ShowOnMap {
+		return errors.New("require_stop_id_in_response is only valid if show_on_map is false")
+	}
 	d.VisibleStopList = NormalizeList(d.VisibleStopList)
 	d.VisibleRouteList = NormalizeList(d.VisibleRouteList)
 	for i := range d.Questions {

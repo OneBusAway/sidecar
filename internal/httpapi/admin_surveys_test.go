@@ -166,9 +166,12 @@ func TestAdminSurveys_RoundTrip(t *testing.T) {
 	// asserts the shape, not a blind round trip.
 	assertKeys(t, "survey", shown, []string{
 		"id", "name", "available", "start_date", "end_date", "show_on_map", "show_on_stops",
-		"always_visible", "allows_multiple_responses", "visible_stop_list", "visible_route_list",
-		"questions", "study", "created_at", "updated_at",
+		"always_visible", "allows_multiple_responses", "require_stop_id_in_response",
+		"visible_stop_list", "visible_route_list", "questions", "study", "created_at", "updated_at",
 	})
+	if shown["require_stop_id_in_response"] != false {
+		t.Errorf("require_stop_id_in_response default = %v, want false", shown["require_stop_id_in_response"])
+	}
 
 	updated := object(t, f.do(http.MethodPut, fmt.Sprintf("/api/admin/v1/regions/1/surveys/%d", id),
 		fmt.Sprintf(`{"name":"q2",%s}`, minimalQuestionsJSON)), http.StatusOK)
@@ -182,68 +185,157 @@ func TestAdminSurveys_RoundTrip(t *testing.T) {
 	}
 }
 
-// TestAdminSurveys_ConflictCodes: both repository refusals are 409, carrying
-// the sentinel's own text.
-//
-// The brief's stub says "add a response through the rider API"; this uses
-// store.Surveys().CreateResponse directly instead. The rider create endpoint
-// is form-encoded and throttled and has its own extensive coverage in
-// surveys_test.go -- what this test needs is a response *row*, not a second
-// exercise of that endpoint, and the repository call is what every other
-// survey test in this package (and the CLI's own tests) already uses to get
-// one.
-func TestAdminSurveys_ConflictCodes(t *testing.T) {
+// TestAdminSurveys_RequireStopID: require_stop_id_in_response is accepted on
+// POST and PUT, round-trips in the survey document and the list summary
+// (next to the other display flags), and is validated exactly as
+// OBACloud's SurveyData was: only on a show_on_stops, non-map survey.
+func TestAdminSurveys_RequireStopID(t *testing.T) {
 	t.Parallel()
 
 	f := newFullAdminFixture(t)
 	studyID := jsonID(t, object(t, f.do(http.MethodPost, "/api/admin/v1/regions/1/studies", `{"name":"s"}`), http.StatusCreated))
-	id := jsonID(t, object(t, f.do(http.MethodPost, "/api/admin/v1/regions/1/surveys",
-		fmt.Sprintf(`{"study_id":%d,"name":"q",%s}`, studyID, minimalQuestionsJSON)), http.StatusCreated))
+	created := object(t, f.do(http.MethodPost, "/api/admin/v1/regions/1/surveys",
+		fmt.Sprintf(`{"study_id":%d,"name":"q","show_on_stops":true,"require_stop_id_in_response":true,%s}`,
+			studyID, minimalQuestionsJSON)), http.StatusCreated)
+	if created["require_stop_id_in_response"] != true {
+		t.Fatalf("POST body require_stop_id_in_response = %v, want true", created["require_stop_id_in_response"])
+	}
+	id := jsonID(t, created)
+	path := fmt.Sprintf("/api/admin/v1/regions/1/surveys/%d", id)
+	if got := object(t, f.do(http.MethodGet, path, ""), http.StatusOK); got["require_stop_id_in_response"] != true {
+		t.Errorf("GET require_stop_id_in_response = %v, want true", got["require_stop_id_in_response"])
+	}
+	list := array(t, f.do(http.MethodGet, "/api/admin/v1/regions/1/surveys", ""), http.StatusOK)
+	if len(list) != 1 || list[0]["require_stop_id_in_response"] != true {
+		t.Errorf("list = %v, want require_stop_id_in_response true", list)
+	}
 
+	// PUT without the key clears it (PUT is a replace, like every other flag).
+	updated := object(t, f.do(http.MethodPut, path, fmt.Sprintf(`{"name":"q","show_on_stops":true,%s}`, minimalQuestionsJSON)), http.StatusOK)
+	if updated["require_stop_id_in_response"] != false {
+		t.Errorf("PUT without the key: require_stop_id_in_response = %v, want false", updated["require_stop_id_in_response"])
+	}
+
+	for name, body := range map[string]string{
+		"without show_on_stops": `{"name":"q","require_stop_id_in_response":true}`,
+		"with show_on_map":      `{"name":"q","show_on_stops":true,"show_on_map":true,"require_stop_id_in_response":true}`,
+	} {
+		rec := f.do(http.MethodPut, path, body)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s: status = %d, want 422; body = %s", name, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// seedAnsweredSurvey creates a study and a one-question survey in region 1
+// through the API and files one response against it directly in the store
+// (the rider endpoint is form-encoded and throttled, and has its own
+// coverage in surveys_test.go; these tests need a response row, not a
+// second exercise of that endpoint).
+func (f *adminFixture) seedAnsweredSurvey(t *testing.T, publicID string) (studyID, surveyID int64) {
+	t.Helper()
+	studyID = jsonID(t, object(t, f.do(http.MethodPost, "/api/admin/v1/regions/1/studies", `{"name":"s"}`), http.StatusCreated))
+	surveyID = jsonID(t, object(t, f.do(http.MethodPost, "/api/admin/v1/regions/1/surveys",
+		fmt.Sprintf(`{"study_id":%d,"name":"q",%s}`, studyID, minimalQuestionsJSON)), http.StatusCreated))
 	ctx := context.Background()
-	s, err := f.store.Surveys().GetSurvey(ctx, id)
+	s, err := f.store.Surveys().GetSurvey(ctx, surveyID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.store.Surveys().CreateResponse(ctx, surveys.NewResponse{
-		SurveyID: id, PublicID: "p1", UserIdentifier: "dev-1",
-		Answers: []surveys.Answer{{QuestionID: s.Questions[0].ID, Answer: "x"}},
+		SurveyID: surveyID, PublicID: publicID, UserIdentifier: "dev-1",
+		Answers: []surveys.Answer{{QuestionID: s.Questions[0].ID, QuestionType: "label", QuestionLabel: "q", Answer: "x"}},
 	}, testNow); err != nil {
 		t.Fatal(err)
 	}
+	return studyID, surveyID
+}
 
-	// PUT with a different question set on a survey that has responses:
-	// 409 ErrQuestionsFrozen, not the wrapped store statement.
-	changed := `{"name":"q2","questions":[{"content":{"type":"text","label_text":"different"}}]}`
-	rec := f.do(http.MethodPut, fmt.Sprintf("/api/admin/v1/regions/1/surveys/%d", id), changed)
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("PUT with different questions: status = %d, want 409; body = %s", rec.Code, rec.Body.String())
-	}
-	if got, want := bodyText(rec), fmt.Sprintf(`{"error":%q}`, surveys.ErrQuestionsFrozen.Error()); got != want {
-		t.Errorf("body = %q, want %q", got, want)
-	}
+// TestAdminSurveys_ResponsesDoNotBlockEdits: Postgres parity. Questions can
+// be added, edited, reordered and removed after responses exist, and a
+// survey with responses deletes (cascading them) with 204.
+func TestAdminSurveys_ResponsesDoNotBlockEdits(t *testing.T) {
+	t.Parallel()
 
-	// DELETE on a survey that has responses: 409 ErrHasResponses.
-	rec = f.do(http.MethodDelete, fmt.Sprintf("/api/admin/v1/regions/1/surveys/%d", id), "")
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("DELETE with responses: status = %d, want 409; body = %s", rec.Code, rec.Body.String())
-	}
-	if got, want := bodyText(rec), fmt.Sprintf(`{"error":%q}`, surveys.ErrHasResponses.Error()); got != want {
-		t.Errorf("body = %q, want %q", got, want)
-	}
-	if _, err := f.store.Surveys().GetSurvey(ctx, id); err != nil {
-		t.Errorf("the refused DELETE removed the survey: %v", err)
+	f := newFullAdminFixture(t)
+	_, id := f.seedAnsweredSurvey(t, "p1")
+	ctx := context.Background()
+	before, err := f.store.Surveys().GetSurvey(ctx, id)
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	// A survey with no responses DELETEs with 204.
-	empty := jsonID(t, object(t, f.do(http.MethodPost, "/api/admin/v1/regions/1/surveys",
-		fmt.Sprintf(`{"study_id":%d,"name":"empty"}`, studyID)), http.StatusCreated))
-	rec = f.do(http.MethodDelete, fmt.Sprintf("/api/admin/v1/regions/1/surveys/%d", empty), "")
+	// Keep the answered question (by id), add one ahead of it.
+	changed := fmt.Sprintf(`{"name":"q2","questions":[{"content":{"type":"text","label_text":"new"}},`+
+		`{"id":%d,"content":{"type":"label","label_text":"q (edited)"}}]}`, before.Questions[0].ID)
+	got := object(t, f.do(http.MethodPut, fmt.Sprintf("/api/admin/v1/regions/1/surveys/%d", id), changed), http.StatusOK)
+	questions, ok := got["questions"].([]any)
+	if !ok || len(questions) != 2 {
+		t.Fatalf("questions = %v", got["questions"])
+	}
+	keptID, _ := questions[1].(map[string]any)["id"].(float64)
+	if int64(keptID) != before.Questions[0].ID {
+		t.Errorf("kept question id = %v, want %d", keptID, before.Questions[0].ID)
+	}
+	resp, err := f.store.Surveys().GetResponse(ctx, "p1")
+	if err != nil || len(resp.Answers) != 1 || resp.Answers[0].QuestionLabel != "q" {
+		t.Errorf("stored response changed by a question edit: %+v, %v", resp, err)
+	}
+
+	// Removing every question is allowed too.
+	if rec := f.do(http.MethodPut, fmt.Sprintf("/api/admin/v1/regions/1/surveys/%d", id), `{"name":"q3"}`); rec.Code != http.StatusOK {
+		t.Fatalf("PUT removing every question: status = %d; body = %s", rec.Code, rec.Body.String())
+	}
+
+	// DELETE on a survey that has responses: 204, responses gone with it.
+	rec := f.do(http.MethodDelete, fmt.Sprintf("/api/admin/v1/regions/1/surveys/%d", id), "")
 	if rec.Code != http.StatusNoContent {
-		t.Fatalf("DELETE without responses: status = %d, want 204; body = %s", rec.Code, rec.Body.String())
+		t.Fatalf("DELETE with responses: status = %d, want 204; body = %s", rec.Code, rec.Body.String())
 	}
-	if _, err := f.store.Surveys().GetSurvey(ctx, empty); !errors.Is(err, surveys.ErrNotFound) {
+	if _, err := f.store.Surveys().GetSurvey(ctx, id); !errors.Is(err, surveys.ErrNotFound) {
 		t.Errorf("the survey still exists after a 204 delete: %v", err)
+	}
+	if _, err := f.store.Surveys().GetResponse(ctx, "p1"); !errors.Is(err, surveys.ErrNotFound) {
+		t.Errorf("the survey's response outlived it: %v", err)
+	}
+}
+
+// TestAdminStudies_Delete: DELETE /studies/{id} is 204 and cascades the
+// study's surveys, questions and responses; another region's study is a
+// 404 that deletes nothing; a second delete is a 404.
+func TestAdminStudies_Delete(t *testing.T) {
+	t.Parallel()
+
+	f := newFullAdminFixture(t)
+	studyID, surveyID := f.seedAnsweredSurvey(t, "p1")
+	ctx := context.Background()
+	path := fmt.Sprintf("/api/admin/v1/regions/1/studies/%d", studyID)
+
+	if rec := f.do(http.MethodDelete, fmt.Sprintf("/api/admin/v1/regions/0/studies/%d", studyID), ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("cross-region DELETE: status = %d, want 404; body = %s", rec.Code, rec.Body.String())
+	}
+	if _, err := f.store.Surveys().GetStudy(ctx, studyID); err != nil {
+		t.Fatalf("cross-region DELETE removed the study: %v", err)
+	}
+
+	rec := f.do(http.MethodDelete, path, "")
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("DELETE: status = %d, want 204; body = %s", rec.Code, rec.Body.String())
+	}
+	if rec.Body.Len() != 0 {
+		t.Errorf("204 carried a body: %q", rec.Body.String())
+	}
+	if _, err := f.store.Surveys().GetStudy(ctx, studyID); !errors.Is(err, surveys.ErrNotFound) {
+		t.Errorf("study after delete: %v", err)
+	}
+	if _, err := f.store.Surveys().GetSurvey(ctx, surveyID); !errors.Is(err, surveys.ErrNotFound) {
+		t.Errorf("survey after its study was deleted: %v", err)
+	}
+	if _, err := f.store.Surveys().GetResponse(ctx, "p1"); !errors.Is(err, surveys.ErrNotFound) {
+		t.Errorf("response after its study was deleted: %v", err)
+	}
+	if got := errorText(t, f.do(http.MethodDelete, path, ""), http.StatusNotFound); got != "study not found" {
+		t.Errorf("second DELETE body = %q", got)
 	}
 }
 

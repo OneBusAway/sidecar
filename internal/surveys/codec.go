@@ -22,6 +22,7 @@ func DefinitionFromDocument(doc Document, parse InstantParser) (Definition, erro
 		Name: doc.Name, Available: true,
 		ShowOnMap: doc.ShowOnMap, ShowOnStops: doc.ShowOnStops, AlwaysVisible: doc.AlwaysVisible,
 		AllowsMultipleResponses: doc.AllowsMultipleResponses,
+		RequireStopIDInResponse: doc.RequireStopIDInResponse,
 		VisibleStopList:         doc.VisibleStopList, VisibleRouteList: doc.VisibleRouteList,
 	}
 	if doc.Available != nil {

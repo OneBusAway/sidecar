@@ -528,6 +528,9 @@ var tenancyFixtures = map[string]tenancySpec{
 
 	"GET /api/admin/v1/regions/{regionId}/studies/{id}":   {},
 	"PATCH /api/admin/v1/regions/{regionId}/studies/{id}": {bodyFor: func(tenancyFixtureIDs) string { return `{"name":"hijacked"}` }},
+	// assertRegionBIntact re-reads the study and its survey, so a cascade
+	// that escaped the fence fails there even if the status were right.
+	"DELETE /api/admin/v1/regions/{regionId}/studies/{id}": {},
 
 	"GET /api/admin/v1/regions/{regionId}/surveys": {wantEmptyList: true},
 	// The interesting one: study_id arrives in the BODY, not the path, so the

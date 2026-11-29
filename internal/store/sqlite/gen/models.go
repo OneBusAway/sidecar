@@ -231,6 +231,7 @@ type Survey struct {
 	CreatedAt               int64
 	UpdatedAt               int64
 	ImportedAt              sql.NullInt64
+	RequireStopIDInResponse bool
 }
 
 type SurveyQuestion struct {

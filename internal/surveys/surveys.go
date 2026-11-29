@@ -18,13 +18,6 @@ var (
 	// Callers know which entity they asked for; the HTTP layer maps it to
 	// the entity-specific 404 body (design spec §2.7).
 	ErrNotFound = errors.New("not found")
-	// ErrHasResponses blocks DeleteSurvey: responses are indefinite agency
-	// data (spec §13; design spec §2.15).
-	ErrHasResponses = errors.New("survey has responses")
-	// ErrQuestionsFrozen blocks an UpdateSurvey that would change the
-	// question set once responses exist, since stored answers reference
-	// question ids (design spec §2.13).
-	ErrQuestionsFrozen = errors.New("survey questions are frozen")
 	// ErrUnknownQuestion blocks a write whose document names a question id
 	// that is not this survey's (or names one twice, or names any on
 	// create): ids are server-owned, and a wrong one would silently rebind
@@ -66,6 +59,9 @@ type Survey struct {
 	ShowOnStops             bool
 	AlwaysVisible           bool
 	AllowsMultipleResponses bool
+	// RequireStopIDInResponse makes the rider create refuse a response
+	// without a stop_identifier (OBACloud parity).
+	RequireStopIDInResponse bool
 	VisibleStopList         []string // nil = everywhere; never empty (design spec §2.11)
 	VisibleRouteList        []string
 	Questions               []Question
@@ -157,6 +153,7 @@ type Definition struct {
 	ShowOnStops             bool
 	AlwaysVisible           bool
 	AllowsMultipleResponses bool
+	RequireStopIDInResponse bool
 	VisibleStopList         []string
 	VisibleRouteList        []string
 	Questions               []QuestionDefinition
@@ -173,6 +170,10 @@ type Repository interface {
 	// study in another region is ErrNotFound and nothing is written
 	// (design spec section 3.2).
 	UpdateStudy(ctx context.Context, regionID, id int64, name, description string, now time.Time) (Study, error)
+	// DeleteStudy removes a study with its surveys, their questions and
+	// their responses (Postgres parity). The region is a query condition,
+	// so a study in another region is ErrNotFound and nothing is deleted.
+	DeleteStudy(ctx context.Context, regionID, id int64) error
 
 	// CreateSurvey refuses a definition whose questions carry ids with
 	// ErrUnknownQuestion: question ids are server-owned and there is
@@ -190,9 +191,12 @@ type Repository interface {
 	// stored one. A question the document names by id keeps that id; one
 	// without an id is new; a stored question the document omits is
 	// deleted; positions follow document order. An id that is not this
-	// survey's -- or named twice -- is ErrUnknownQuestion.
-	UpdateSurvey(ctx context.Context, id int64, def Definition, now time.Time) (Survey, error) // ErrNotFound, ErrQuestionsFrozen, ErrUnknownQuestion
-	DeleteSurvey(ctx context.Context, id int64) error                                          // ErrNotFound, ErrHasResponses
+	// survey's -- or named twice -- is ErrUnknownQuestion. Responses do not
+	// freeze the questions (Postgres parity): each stored answer snapshots
+	// its question's label and type.
+	UpdateSurvey(ctx context.Context, id int64, def Definition, now time.Time) (Survey, error) // ErrNotFound, ErrUnknownQuestion
+	// DeleteSurvey removes the survey with its questions and responses.
+	DeleteSurvey(ctx context.Context, id int64) error // ErrNotFound
 	CountResponses(ctx context.Context, surveyID int64) (int64, error)
 	// CountResponsesByUser counts one rider's responses to one survey (the
 	// per-rider cap on creates).
