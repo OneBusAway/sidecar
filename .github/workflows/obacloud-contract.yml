@@ -61,12 +61,12 @@ jobs:
 
     steps:
     - name: Check out the sidecar under test
-      uses: actions/checkout@v4
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       with:
         path: sidecar
 
     - name: Check out OneBusAway/obacloud (develop)
-      uses: actions/checkout@v4
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       with:
         repository: OneBusAway/obacloud
         ref: develop
@@ -75,7 +75,7 @@ jobs:
         token: ${{ secrets.OBACLOUD_READ_TOKEN }}
 
     - name: Set up Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
       with:
         go-version-file: sidecar/go.mod
         cache-dependency-path: sidecar/go.sum
@@ -84,19 +84,19 @@ jobs:
       run: sudo apt-get -yqq install libpq-dev
 
     - name: Set up Ruby
-      uses: ruby/setup-ruby@v1
+      uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1
       with:
         working-directory: obacloud
         bundler-cache: true
 
     - name: Set up Node
-      uses: actions/setup-node@v4
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
       with:
         node-version-file: obacloud/.node-version
 
     - name: Install JS dependencies
       working-directory: obacloud
-      run: npm ci
+      run: npm ci --ignore-scripts
 
     - name: Setup Database
       working-directory: obacloud
