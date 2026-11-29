@@ -58,11 +58,11 @@ LIMIT sqlc.arg(max_rows);
 -- LIKE metacharacters in q are literal).
 SELECT * FROM push_deliveries
 WHERE region_id = sqlc.arg(region_id)
-  AND (CAST(sqlc.arg(status_filter) AS TEXT) = '' OR status = CAST(sqlc.arg(status_filter) AS TEXT)
+  AND (length(CAST(sqlc.arg(status_filter) AS TEXT)) = 0 OR status = CAST(sqlc.arg(status_filter) AS TEXT)
        OR (CAST(sqlc.arg(status_filter) AS TEXT) = 'undelivered' AND (status = 'failed' OR status = 'errored')))
-  AND (CAST(sqlc.arg(platform) AS TEXT) = '' OR platform = CAST(sqlc.arg(platform) AS TEXT))
-  AND (CAST(sqlc.arg(kind) AS TEXT) = '' OR kind = CAST(sqlc.arg(kind) AS TEXT))
-  AND (CAST(sqlc.arg(q) AS TEXT) = '' OR instr(lower(error_message), lower(CAST(sqlc.arg(q) AS TEXT))) > 0
+  AND (length(CAST(sqlc.arg(platform) AS TEXT)) = 0 OR platform = CAST(sqlc.arg(platform) AS TEXT))
+  AND (length(CAST(sqlc.arg(kind) AS TEXT)) = 0 OR kind = CAST(sqlc.arg(kind) AS TEXT))
+  AND (length(CAST(sqlc.arg(q) AS TEXT)) = 0 OR instr(lower(error_message), lower(CAST(sqlc.arg(q) AS TEXT))) > 0
        OR instr(lower(token_suffix), lower(CAST(sqlc.arg(q) AS TEXT))) > 0)
   AND created_at >= sqlc.arg(since) AND created_at <= sqlc.arg(until)
 ORDER BY created_at DESC, id DESC
@@ -71,10 +71,10 @@ LIMIT sqlc.arg(max_rows) OFFSET sqlc.arg(skip_rows);
 -- name: CountPushDeliveries :one
 SELECT COUNT(*) FROM push_deliveries
 WHERE region_id = sqlc.arg(region_id)
-  AND (CAST(sqlc.arg(status_filter) AS TEXT) = '' OR status = CAST(sqlc.arg(status_filter) AS TEXT)
+  AND (length(CAST(sqlc.arg(status_filter) AS TEXT)) = 0 OR status = CAST(sqlc.arg(status_filter) AS TEXT)
        OR (CAST(sqlc.arg(status_filter) AS TEXT) = 'undelivered' AND (status = 'failed' OR status = 'errored')))
-  AND (CAST(sqlc.arg(platform) AS TEXT) = '' OR platform = CAST(sqlc.arg(platform) AS TEXT))
-  AND (CAST(sqlc.arg(kind) AS TEXT) = '' OR kind = CAST(sqlc.arg(kind) AS TEXT))
-  AND (CAST(sqlc.arg(q) AS TEXT) = '' OR instr(lower(error_message), lower(CAST(sqlc.arg(q) AS TEXT))) > 0
+  AND (length(CAST(sqlc.arg(platform) AS TEXT)) = 0 OR platform = CAST(sqlc.arg(platform) AS TEXT))
+  AND (length(CAST(sqlc.arg(kind) AS TEXT)) = 0 OR kind = CAST(sqlc.arg(kind) AS TEXT))
+  AND (length(CAST(sqlc.arg(q) AS TEXT)) = 0 OR instr(lower(error_message), lower(CAST(sqlc.arg(q) AS TEXT))) > 0
        OR instr(lower(token_suffix), lower(CAST(sqlc.arg(q) AS TEXT))) > 0)
   AND created_at >= sqlc.arg(since) AND created_at <= sqlc.arg(until);

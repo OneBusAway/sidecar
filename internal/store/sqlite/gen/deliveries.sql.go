@@ -13,11 +13,11 @@ import (
 const countPushDeliveries = `-- name: CountPushDeliveries :one
 SELECT COUNT(*) FROM push_deliveries
 WHERE region_id = ?1
-  AND (CAST(?2 AS TEXT) = '' OR status = CAST(?2 AS TEXT)
+  AND (length(CAST(?2 AS TEXT)) = 0 OR status = CAST(?2 AS TEXT)
        OR (CAST(?2 AS TEXT) = 'undelivered' AND (status = 'failed' OR status = 'errored')))
-  AND (CAST(?3 AS TEXT) = '' OR platform = CAST(?3 AS TEXT))
-  AND (CAST(?4 AS TEXT) = '' OR kind = CAST(?4 AS TEXT))
-  AND (CAST(?5 AS TEXT) = '' OR instr(lower(error_message), lower(CAST(?5 AS TEXT))) > 0
+  AND (length(CAST(?3 AS TEXT)) = 0 OR platform = CAST(?3 AS TEXT))
+  AND (length(CAST(?4 AS TEXT)) = 0 OR kind = CAST(?4 AS TEXT))
+  AND (length(CAST(?5 AS TEXT)) = 0 OR instr(lower(error_message), lower(CAST(?5 AS TEXT))) > 0
        OR instr(lower(token_suffix), lower(CAST(?5 AS TEXT))) > 0)
   AND created_at >= ?6 AND created_at <= ?7
 `
@@ -93,11 +93,11 @@ func (q *Queries) InsertPushDelivery(ctx context.Context, arg InsertPushDelivery
 const listPushDeliveries = `-- name: ListPushDeliveries :many
 SELECT id, region_id, kind, platform, status, error_message, notif_id, alert_push_id, token_suffix, token_sha256, created_at, updated_at FROM push_deliveries
 WHERE region_id = ?1
-  AND (CAST(?2 AS TEXT) = '' OR status = CAST(?2 AS TEXT)
+  AND (length(CAST(?2 AS TEXT)) = 0 OR status = CAST(?2 AS TEXT)
        OR (CAST(?2 AS TEXT) = 'undelivered' AND (status = 'failed' OR status = 'errored')))
-  AND (CAST(?3 AS TEXT) = '' OR platform = CAST(?3 AS TEXT))
-  AND (CAST(?4 AS TEXT) = '' OR kind = CAST(?4 AS TEXT))
-  AND (CAST(?5 AS TEXT) = '' OR instr(lower(error_message), lower(CAST(?5 AS TEXT))) > 0
+  AND (length(CAST(?3 AS TEXT)) = 0 OR platform = CAST(?3 AS TEXT))
+  AND (length(CAST(?4 AS TEXT)) = 0 OR kind = CAST(?4 AS TEXT))
+  AND (length(CAST(?5 AS TEXT)) = 0 OR instr(lower(error_message), lower(CAST(?5 AS TEXT))) > 0
        OR instr(lower(token_suffix), lower(CAST(?5 AS TEXT))) > 0)
   AND created_at >= ?6 AND created_at <= ?7
 ORDER BY created_at DESC, id DESC

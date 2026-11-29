@@ -16,6 +16,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -86,10 +87,11 @@ func NewProber(baseURL string, client *http.Client, repo Repository, now func() 
 	}
 	c := httpx.NoRedirectClient(client)
 	c.Timeout = probeTimeout
-	if !strings.Contains(baseURL, "://") {
-		baseURL = "http://" + baseURL
-	}
 	base := strings.TrimRight(baseURL, "/")
+	if !strings.Contains(base, "://") {
+		// gorush is reached over Render's private network, which has no TLS.
+		base = (&url.URL{Scheme: "http", Host: base}).String()
+	}
 	if logger == nil {
 		logger = slog.Default()
 	}
