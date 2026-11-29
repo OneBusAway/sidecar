@@ -31,6 +31,69 @@ func (r *scriptRepo) Acquire(_ context.Context, _, _ string, _ time.Time, _ time
 
 func (r *scriptRepo) Release(context.Context, string, string) error { return nil }
 
+// renewHarness drives (*loopState).renew in isolation with a scripted
+// Repository and a synthetic clock; no Run loop, no real ticker fires.
+type renewHarness struct {
+	st     *loopState
+	logs   *bytes.Buffer
+	ticks  *atomic.Int64
+	ticked chan struct{}
+	now    time.Time
+	base   time.Time
+}
+
+func newRenewHarness(t *testing.T, results []acquireResult) *renewHarness {
+	t.Helper()
+	base := time.Unix(1_700_000_000, 0)
+	h := &renewHarness{
+		logs:   &bytes.Buffer{},
+		ticks:  &atomic.Int64{},
+		ticked: make(chan struct{}, 16),
+		now:    base,
+		base:   base,
+	}
+	ticker := time.NewTicker(time.Hour)
+	t.Cleanup(ticker.Stop)
+	h.st = &loopState{
+		r: &Runner{
+			Repo:   &scriptRepo{results: results},
+			Holder: "me",
+			Now:    func() time.Time { return h.now },
+			Logger: slog.New(slog.NewTextHandler(h.logs, nil)),
+		},
+		l:        Loop{Name: "alarms", Tick: func(context.Context) { h.ticks.Add(1); h.ticked <- struct{}{} }},
+		interval: time.Minute,
+		ttl:      time.Minute,
+		ticker:   ticker,
+	}
+	return h
+}
+
+// renew runs one renewal at the synthetic instant at.
+func (h *renewHarness) renew(at time.Time) {
+	h.now = at
+	h.st.renew(context.Background())
+}
+
+// acquiredCount is how many times "lease: acquired" has been logged.
+func (h *renewHarness) acquiredCount() int { return strings.Count(h.logs.String(), "lease: acquired") }
+
+// acquireFirstTick renews once at the base instant, waits for the
+// acquisition tick, and drains it.
+func (h *renewHarness) acquireFirstTick(t *testing.T) {
+	t.Helper()
+	h.renew(h.base)
+	select {
+	case <-h.ticked:
+	case <-time.After(time.Second):
+		t.Fatal("no tick on acquisition")
+	}
+	if h.st.running != nil {
+		<-h.st.running
+	}
+	h.st.tickDone()
+}
+
 // TestRenewTransientAcquireErrorDoesNotReacquire pins that a transient
 // Acquire error inside the TTL does not reset holding: recovery must not
 // re-log "lease: acquired", start a fresh tick, or reset the interval
@@ -40,73 +103,38 @@ func (r *scriptRepo) Release(context.Context, string, string) error { return nil
 // next success.
 func TestRenewTransientAcquireErrorDoesNotReacquire(t *testing.T) {
 	t.Parallel()
-
-	base := time.Unix(1_700_000_000, 0)
-	var now time.Time = base
-	repo := &scriptRepo{results: []acquireResult{
+	h := newRenewHarness(t, []acquireResult{
 		{ok: true}, // renew 1: acquire
 		{ok: false, err: errors.New("store blip")}, // renew 2: transient error, inside TTL
 		{ok: true}, // renew 3: recovered renewal
-	}}
-	var logs bytes.Buffer
-	r := &Runner{
-		Repo:   repo,
-		Holder: "me",
-		Now:    func() time.Time { return now },
-		Logger: slog.New(slog.NewTextHandler(&logs, nil)),
-	}
-	ticker := time.NewTicker(time.Hour)
-	defer ticker.Stop()
-
-	var ticks atomic.Int64
-	ticked := make(chan struct{}, 16)
-	st := &loopState{
-		r:        r,
-		l:        Loop{Name: "alarms", Tick: func(context.Context) { ticks.Add(1); ticked <- struct{}{} }},
-		interval: time.Minute,
-		ttl:      time.Minute,
-		ticker:   ticker,
-	}
-	ctx := context.Background()
+	})
 
 	// renew 1: fresh acquisition ticks once and starts the interval.
-	now = base
-	st.renew(ctx)
-	select {
-	case <-ticked:
-	case <-time.After(time.Second):
-		t.Fatal("no tick on acquisition")
-	}
-	if st.running != nil {
-		<-st.running
-	}
-	st.tickDone()
-	if got := strings.Count(logs.String(), "lease: acquired"); got != 1 {
+	h.acquireFirstTick(t)
+	if got := h.acquiredCount(); got != 1 {
 		t.Fatalf("lease: acquired logged %d times after acquisition, want 1", got)
 	}
 
 	// renew 2: transient Acquire error within the TTL. Nothing ticks; the
 	// in-flight window is not cancelled; holding is paused, not reset.
-	now = base.Add(time.Second)
-	st.renew(ctx)
+	h.renew(h.base.Add(time.Second))
 
 	// renew 3: store answers again; we still hold the lease. This is a
 	// renewal, not a re-acquisition.
-	now = base.Add(2 * time.Second)
-	st.renew(ctx)
+	h.renew(h.base.Add(2 * time.Second))
 
 	select {
-	case <-ticked:
+	case <-h.ticked:
 		t.Fatal("recovery from a transient Acquire error started an extra tick")
 	case <-time.After(50 * time.Millisecond):
 	}
-	if got := strings.Count(logs.String(), "lease: acquired"); got != 1 {
-		t.Fatalf("lease: acquired logged %d times, want 1 (transient error must not trigger re-acquisition); logs:\n%s", got, logs.String())
+	if got := h.acquiredCount(); got != 1 {
+		t.Fatalf("lease: acquired logged %d times, want 1 (transient error must not trigger re-acquisition); logs:\n%s", got, h.logs.String())
 	}
-	if n := ticks.Load(); n != 1 {
-		t.Fatalf("ticked %d times, want 1 (recovery must not re-tick); logs:\n%s", n, logs.String())
+	if n := h.ticks.Load(); n != 1 {
+		t.Fatalf("ticked %d times, want 1 (recovery must not re-tick); logs:\n%s", n, h.logs.String())
 	}
-	if !st.holding {
+	if !h.st.holding {
 		t.Fatal("not holding after a recovered renewal")
 	}
 }
@@ -119,57 +147,26 @@ func TestRenewTransientAcquireErrorDoesNotReacquire(t *testing.T) {
 // the interval ticker reset).
 func TestRenewOutageBeyondTTLReacquires(t *testing.T) {
 	t.Parallel()
-
-	base := time.Unix(1_700_000_000, 0)
-	var now time.Time = base
-	repo := &scriptRepo{results: []acquireResult{
+	h := newRenewHarness(t, []acquireResult{
 		{ok: true}, // renew 1: acquire
 		{ok: false, err: errors.New("store down")}, // renew 2: error; TTL lapses
 		{ok: true}, // renew 3: recovered, lease re-acquired
-	}}
-	var logs bytes.Buffer
-	r := &Runner{
-		Repo:   repo,
-		Holder: "me",
-		Now:    func() time.Time { return now },
-		Logger: slog.New(slog.NewTextHandler(&logs, nil)),
-	}
-	ticker := time.NewTicker(time.Hour)
-	defer ticker.Stop()
+	})
 
-	var ticks atomic.Int64
-	ticked := make(chan struct{}, 16)
-	st := &loopState{
-		r:        r,
-		l:        Loop{Name: "alarms", Tick: func(context.Context) { ticks.Add(1); ticked <- struct{}{} }},
-		interval: time.Minute,
-		ttl:      time.Minute,
-		ticker:   ticker,
-	}
-	ctx := context.Background()
-
-	now = base
-	st.renew(ctx)
-	<-ticked
-	if st.running != nil {
-		<-st.running
-	}
-	st.tickDone()
+	h.acquireFirstTick(t)
 
 	// Error renewal two minutes later: past the one-minute TTL since the
 	// last successful renewal, so the in-flight window is closed and the
 	// lease no longer counts as held.
-	now = base.Add(2 * time.Minute)
-	st.renew(ctx)
+	h.renew(h.base.Add(2 * time.Minute))
 
-	now = base.Add(3 * time.Minute)
-	st.renew(ctx)
+	h.renew(h.base.Add(3 * time.Minute))
 
-	<-ticked // fresh-acquisition tick
-	if got := strings.Count(logs.String(), "lease: acquired"); got != 2 {
-		t.Fatalf("lease: acquired logged %d times, want 2 (re-acquisition after the TTL lapsed); logs:\n%s", got, logs.String())
+	<-h.ticked // fresh-acquisition tick
+	if got := h.acquiredCount(); got != 2 {
+		t.Fatalf("lease: acquired logged %d times, want 2 (re-acquisition after the TTL lapsed); logs:\n%s", got, h.logs.String())
 	}
-	if n := ticks.Load(); n != 2 {
+	if n := h.ticks.Load(); n != 2 {
 		t.Fatalf("ticked %d times, want 2 (fresh acquisition ticks at once)", n)
 	}
 }
