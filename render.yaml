@@ -22,13 +22,18 @@ envVarGroups:
 services:
   - type: web
     name: sidecar
-    # Prebuilt by .github/workflows/image.yml. `main` is a moving tag; to
-    # roll back, point this at an immutable `sha-<short>` tag (Dashboard ->
-    # sidecar -> Settings -> Image URL) and deploy. The GHCR package must be
-    # public, or Render needs a registry credential attached here.
+    # Prebuilt by .github/workflows/image.yml. Production (render.yaml) runs an
+    # immutable `sha-<short>` tag, never the moving `main` tag: any redeploy or
+    # restart on `main` would pick up code no one chose to deploy. Moving the
+    # tag forward is a deliberate deploy step (Dashboard -> sidecar -> Settings
+    # -> Image URL, then deploy); rolling back is the same step with an older
+    # tag. Re-syncing a Blueprint resets the image to the value below, so keep
+    # render.yaml equal to what production runs. Staging (render.staging.yaml)
+    # tracks `main`. The GHCR package must be public, or Render needs a
+    # registry credential attached here.
     runtime: image
     image:
-      url: ghcr.io/onebusaway/sidecar:main
+      url: ghcr.io/onebusaway/sidecar:sha-a09a15f
     plan: starter
     region: oregon
     healthCheckPath: /healthz

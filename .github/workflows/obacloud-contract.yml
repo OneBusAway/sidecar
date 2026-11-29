@@ -1,0 +1,129 @@
+name: OBACloud contract
+
+# Runs OBACloud's contract spec (spec/contract) against the sidecar code in
+# this checkout, so a change that breaks what OBACloud depends on is caught
+# before it reaches main. OBACloud no longer pins a sidecar commit; this job
+# is where the pairing is checked. It tracks OBACloud's `develop` branch.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: obacloud-contract-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  POSTGRES_PASSWORD: mysecretpassword
+
+jobs:
+  # obacloud is a private repository, so checking it out needs a read token
+  # (repository secret OBACLOUD_READ_TOKEN: a fine-grained PAT or GitHub App
+  # token with Contents: read on OneBusAway/obacloud). Secrets are withheld
+  # from fork pull requests, so without one the contract job is skipped with
+  # a warning rather than failing every PR.
+  token:
+    runs-on: ubuntu-latest
+    outputs:
+      present: ${{ steps.check.outputs.present }}
+    steps:
+    - id: check
+      env:
+        OBACLOUD_READ_TOKEN: ${{ secrets.OBACLOUD_READ_TOKEN }}
+      run: |
+        if [ -n "$OBACLOUD_READ_TOKEN" ]; then
+          echo "present=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "present=false" >> "$GITHUB_OUTPUT"
+          echo "::warning title=OBACloud contract skipped::OBACLOUD_READ_TOKEN is not available (unset, or a fork pull request); the contract spec did not run."
+        fi
+
+  contract:
+    needs: token
+    if: needs.token.outputs.present == 'true'
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_PASSWORD: ${{ env.POSTGRES_PASSWORD }}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+    - name: Check out the sidecar under test
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      with:
+        path: sidecar
+
+    - name: Check out OneBusAway/obacloud (develop)
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      with:
+        repository: OneBusAway/obacloud
+        ref: develop
+        path: obacloud
+        # obacloud is private; GITHUB_TOKEN only reaches this repository.
+        token: ${{ secrets.OBACLOUD_READ_TOKEN }}
+
+    - name: Set up Go
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      with:
+        go-version-file: sidecar/go.mod
+        cache-dependency-path: sidecar/go.sum
+
+    - name: Install PostgreSQL dev libs
+      run: sudo apt-get -yqq install libpq-dev
+
+    - name: Set up Ruby
+      uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1
+      with:
+        working-directory: obacloud
+        bundler-cache: true
+
+    - name: Set up Node
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      with:
+        node-version-file: obacloud/.node-version
+
+    - name: Install JS dependencies
+      working-directory: obacloud
+      run: npm ci --ignore-scripts
+
+    - name: Setup Database
+      working-directory: obacloud
+      env:
+        RAILS_ENV: test
+        PGHOST: localhost
+        PGUSER: postgres
+        PGPASSWORD: ${{ env.POSTGRES_PASSWORD }}
+      run: |
+        bin/rails db:setup
+        bin/rails db:schema:load
+
+    - name: Precompile assets
+      working-directory: obacloud
+      env:
+        RAILS_ENV: test
+        SECRET_KEY_BASE_DUMMY: "1"
+      run: bin/rails assets:precompile
+
+    - name: Run the OBACloud contract spec against this sidecar
+      working-directory: obacloud
+      env:
+        RAILS_ENV: test
+        PGHOST: localhost
+        PGUSER: postgres
+        PGPASSWORD: ${{ env.POSTGRES_PASSWORD }}
+        VITE_RUBY_AUTO_BUILD: "false"
+        SIDECAR_CONTRACT: "1"
+        SIDECAR_SRC: ${{ github.workspace }}/sidecar
+      run: bundle exec rspec spec/contract
