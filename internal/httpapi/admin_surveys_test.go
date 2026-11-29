@@ -1,9 +1,12 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -464,5 +467,49 @@ func TestAdminSurveys_ButtonLabel(t *testing.T) {
 	}
 	if !strings.Contains(bodyText(rec), "button_label") {
 		t.Errorf("body = %q, want it to name button_label", bodyText(rec))
+	}
+}
+
+// TestAdminSurveys_CascadingDeletesAreAudited: a delete that takes rider
+// responses with it leaves an audit line naming the region, the row, what
+// went with it and who asked -- the only record once the rows are gone.
+func TestAdminSurveys_CascadingDeletesAreAudited(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	f := newAdminFixtureWith(t, true, func(d *Deps) { d.Logger = slog.New(slog.NewJSONHandler(&logs, nil)) })
+
+	_, surveyID := f.seedAnsweredSurvey(t, "p1")
+	if rec := f.do(http.MethodDelete, fmt.Sprintf("/api/admin/v1/regions/1/surveys/%d", surveyID), ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("survey delete: status = %d", rec.Code)
+	}
+	studyID, _ := f.seedAnsweredSurvey(t, "p2")
+	if rec := f.do(http.MethodDelete, fmt.Sprintf("/api/admin/v1/regions/1/studies/%d", studyID), ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("study delete: status = %d", rec.Code)
+	}
+
+	var audits []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var entry map[string]any
+		if json.Unmarshal([]byte(line), &entry) == nil && entry["audit"] == true {
+			audits = append(audits, entry)
+		}
+	}
+	if len(audits) != 2 {
+		t.Fatalf("audit lines = %v, want two; logs:\n%s", audits, logs.String())
+	}
+	survey, study := audits[0], audits[1]
+	if survey["msg"] != "admin: survey deleted" || survey["region_id"] != float64(1) || survey["survey_id"] != float64(surveyID) ||
+		survey["responses_deleted"] != float64(1) {
+		t.Errorf("survey audit = %v", survey)
+	}
+	if study["msg"] != "admin: study deleted" || study["study_id"] != float64(studyID) ||
+		study["surveys_deleted"] != float64(1) || study["responses_deleted"] != float64(1) {
+		t.Errorf("study audit = %v", study)
+	}
+	for _, a := range audits {
+		caller, _ := a["caller"].(map[string]any)
+		if caller["kind"] != "operator" || caller["username"] != "admin" {
+			t.Errorf("audit caller = %v, want the operator", a["caller"])
+		}
 	}
 }

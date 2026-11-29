@@ -8,7 +8,9 @@ import (
 )
 
 // liveActivityStaleAfter is when an active subscription counts as stale on
-// the admin console: liveactivities.KeepaliveInterval is 55s and the updater
+// the admin console, measured from its last push or, before the first, from
+// its registration (a row registered seconds ago is not overdue yet):
+// liveactivities.KeepaliveInterval is 55s and the updater
 // runs once a minute, so a row not pushed in over two minutes has missed at
 // least two cycles -- the keepalive is wedged, not jittering. It is the
 // threshold OBACloud's push console used (Dashboards::PushConsole

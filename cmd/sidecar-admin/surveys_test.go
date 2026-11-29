@@ -291,14 +291,28 @@ func TestSurveyEditAndDeleteAfterResponses(t *testing.T) {
 	if _, _, err := cli(t, dbPath, "survey", "edit", itoa(id), "--file", writeDoc(t, changed)); err != nil {
 		t.Fatalf("edit of answered survey's questions: %v", err)
 	}
-	if _, _, err := cli(t, dbPath, "survey", "delete", itoa(id)); err != nil {
-		t.Fatalf("delete with responses: %v", err)
+	// A delete that would take responses with it needs --force, and the
+	// refusal names the count; nothing is deleted without it.
+	_, _, err := cli(t, dbPath, "survey", "delete", itoa(id))
+	if err == nil || !strings.Contains(err.Error(), "1 response") || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("delete with responses and no --force: err = %v, want a refusal naming the count and --force", err)
+	}
+	if _, getErr := store.Surveys().GetResponse(context.Background(), "p1"); getErr != nil {
+		t.Fatalf("refused delete removed the response: %v", getErr)
+	}
+	if _, _, err := cli(t, dbPath, "survey", "delete", itoa(id), "--force"); err != nil {
+		t.Fatalf("delete with responses and --force: %v", err)
 	}
 	if _, err := store.Surveys().GetResponse(context.Background(), "p1"); !errors.Is(err, surveys.ErrNotFound) {
 		t.Fatalf("response outlived its survey: %v", err)
 	}
-	if _, _, err := cli(t, dbPath, "survey", "delete", itoa(id)); err == nil {
+	if _, _, err := cli(t, dbPath, "survey", "delete", itoa(id), "--force"); err == nil {
 		t.Fatal("second delete succeeded")
+	}
+	// A survey with no responses needs no --force.
+	empty := createSurvey(t, dbPath, st, `{"name":"empty"}`)
+	if _, _, err := cli(t, dbPath, "survey", "delete", itoa(empty)); err != nil {
+		t.Fatalf("delete without responses: %v", err)
 	}
 }
 

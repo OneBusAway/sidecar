@@ -290,7 +290,21 @@ func surveyDelete(ctx context.Context, store *sqlite.Store, args []string) error
 	if err != nil {
 		return err
 	}
-	// Responses go with the survey (ON DELETE CASCADE; Postgres parity).
+	fs := flag.NewFlagSet("survey delete", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	force := fs.Bool("force", false, "delete the survey even though it has responses (they are deleted with it)")
+	if err = fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	// Responses go with the survey (ON DELETE CASCADE; Postgres parity), so
+	// deleting rider data takes an explicit --force.
+	n, err := store.Surveys().CountResponses(ctx, id)
+	if err != nil {
+		return wrapSurveyErr("survey delete", id, err)
+	}
+	if n > 0 && !*force {
+		return fmt.Errorf("survey delete %d: survey has %d response(s), which would be deleted with it; pass --force to delete anyway", id, n)
+	}
 	if err := store.Surveys().DeleteSurvey(ctx, id); err != nil {
 		return wrapSurveyErr("survey delete", id, err)
 	}
