@@ -21,7 +21,30 @@ env:
   POSTGRES_PASSWORD: mysecretpassword
 
 jobs:
+  # obacloud is a private repository, so checking it out needs a read token
+  # (repository secret OBACLOUD_READ_TOKEN: a fine-grained PAT or GitHub App
+  # token with Contents: read on OneBusAway/obacloud). Secrets are withheld
+  # from fork pull requests, so without one the contract job is skipped with
+  # a warning rather than failing every PR.
+  token:
+    runs-on: ubuntu-latest
+    outputs:
+      present: ${{ steps.check.outputs.present }}
+    steps:
+    - id: check
+      env:
+        OBACLOUD_READ_TOKEN: ${{ secrets.OBACLOUD_READ_TOKEN }}
+      run: |
+        if [ -n "$OBACLOUD_READ_TOKEN" ]; then
+          echo "present=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "present=false" >> "$GITHUB_OUTPUT"
+          echo "::warning title=OBACloud contract skipped::OBACLOUD_READ_TOKEN is not available (unset, or a fork pull request); the contract spec did not run."
+        fi
+
   contract:
+    needs: token
+    if: needs.token.outputs.present == 'true'
     runs-on: ubuntu-latest
 
     services:
@@ -48,6 +71,8 @@ jobs:
         repository: OneBusAway/obacloud
         ref: develop
         path: obacloud
+        # obacloud is private; GITHUB_TOKEN only reaches this repository.
+        token: ${{ secrets.OBACLOUD_READ_TOKEN }}
 
     - name: Set up Go
       uses: actions/setup-go@v5

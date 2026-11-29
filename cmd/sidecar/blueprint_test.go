@@ -2,9 +2,15 @@ package main
 
 import (
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
+
+// sidecarImageURL matches the sidecar service's image line. Production pins
+// an immutable sha- tag and staging tracks main, so the tag is the one
+// difference the mirror check ignores.
+var sidecarImageURL = regexp.MustCompile(`(?m)^      url: ghcr\.io/onebusaway/sidecar:\S+$`)
 
 // TestStagingBlueprintMirrorsProduction pins render.staging.yaml to
 // render.yaml: the staging file must be the production one with exactly
@@ -29,7 +35,7 @@ func TestStagingBlueprintMirrorsProduction(t *testing.T) {
 		if i < 0 {
 			t.Fatal("Blueprint has no envVarGroups section")
 		}
-		return s[i:]
+		return sidecarImageURL.ReplaceAllString(s[i:], "      url: ghcr.io/onebusaway/sidecar:<tag>")
 	}
 	want := body(prod)
 	for _, sub := range [][2]string{
