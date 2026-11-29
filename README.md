@@ -1383,11 +1383,10 @@ command as of v2.5.0), which creates `sidecar`, `gorush`, and the
 hand-derived gorush values exactly as *Render*'s first-deploy list above
 describes; production additionally takes the Stripe keys,
 `SIDECAR_TRUSTED_PROXY_SECRET`, `SIDECAR_SENTRY_DSN`, and the Litestream
-`SIDECAR_BACKUP_*` values (*Backups*). Then add `SIDECAR_REGIONS_URL` =
-`https://regions.onebusaway.org/regions-v3.json` by hand: `render.yaml`
-does not declare it (only `render.staging.yaml` does), and although that
-URL is also the binary's compiled-in default, setting it explicitly means
-a later change to that default cannot move production. Add the custom
+`SIDECAR_BACKUP_*` values (*Backups*); `SIDECAR_REGIONS_URL` is already
+set to `https://regions.onebusaway.org/regions-v3.json` in `render.yaml`
+(matching the binary's compiled-in default so a later change to that
+default cannot move production). Add the custom
 domain `sidecar2.onebusaway.org` to the `sidecar` service; in Cloudflare,
 create the proxied CNAME to the `*.onrender.com` host, the Transform Rule
 that sets `X-Sidecar-Proxy-Secret` to the value of
