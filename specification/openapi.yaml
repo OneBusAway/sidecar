@@ -1268,6 +1268,12 @@ components:
           description: Pins the survey above the fold instead of behind a dismissible prompt.
         allows_multiple_responses:
           type: boolean
+        require_stop_id_in_response:
+          type: boolean
+          description: >
+            When true, a create without `stop_identifier` is refused with a
+            422. Only set on a `show_on_stops`, non-`show_on_map` survey.
+            Clients must tolerate its absence (false).
         visible_stop_list:
           type: [array, "null"]
           items:
