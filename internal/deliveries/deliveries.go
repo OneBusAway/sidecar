@@ -99,6 +99,18 @@ type Delivery struct {
 	// TokenHash (alert rows only) lets the feedback webhook find the row a
 	// bounce describes. Never on the wire.
 	TokenHash string
+	// At is when the attempt was recorded (the row's created_at); zero means
+	// the instant the store writes it.
+	At time.Time
+}
+
+// TokenOutcome is the result for one token of an alert batch, found by the
+// token's hash: the newest submitted row of the push for that hash takes
+// Status and Reason.
+type TokenOutcome struct {
+	Hash   string
+	Status Status
+	Reason string
 }
 
 // Row is a stored delivery.
@@ -147,16 +159,20 @@ const MaxReasons = 8
 // Repository persists deliveries. Implementations are safe for concurrent
 // use.
 type Repository interface {
-	// Record inserts rows in one transaction, stamped now.
+	// Record inserts rows in one transaction; a row's At (or now, when
+	// zero) is its created_at.
 	Record(ctx context.Context, ds []Delivery, now time.Time) error
-	// MarkFailedByNotifID flips the submitted row carrying notifID to
-	// failed with reason; false when no submitted row matched.
-	MarkFailedByNotifID(ctx context.Context, notifID, reason string, now time.Time) (bool, error)
-	// MarkFailedByAlertToken flips the newest submitted alert row for the
-	// push and token hash to failed with reason.
-	MarkFailedByAlertToken(ctx context.Context, alertPushID int64, tokenHash, reason string, now time.Time) (bool, error)
-	// Prune deletes rows created before cutoff, returning the count.
-	Prune(ctx context.Context, cutoff time.Time) (int64, error)
+	// MarkByNotifID moves the submitted row carrying notifID to status with
+	// reason; false when no submitted row matched. A row that already left
+	// submitted is never overwritten.
+	MarkByNotifID(ctx context.Context, notifID string, status Status, reason string, now time.Time) (bool, error)
+	// MarkAlertTokens applies each outcome to the newest submitted row of
+	// the push with that token hash, in one transaction, returning how many
+	// rows moved.
+	MarkAlertTokens(ctx context.Context, alertPushID int64, outcomes []TokenOutcome, now time.Time) (int64, error)
+	// PruneBatch deletes at most limit rows created before cutoff,
+	// returning the count; the caller repeats until a short batch.
+	PruneBatch(ctx context.Context, cutoff time.Time, limit int) (int64, error)
 	// Buckets groups one region's rows created within [since, until] by
 	// step-second bucket, platform, kind and status.
 	Buckets(ctx context.Context, regionID int64, since, until time.Time, step time.Duration) ([]BucketCount, error)

@@ -108,11 +108,14 @@ type Deps struct {
 	// letting an operator queue a push that can only fail.
 	AlertPushWaker alertpush.Waker
 
-	// Deliveries backs the push delivery history (admin parity contract
-	// section C): the feedback webhook flips a bounced row to failed, and the
-	// admin console routes read it. Nil means neither happens. main always
+	// Deliveries backs the push delivery console routes (admin parity
+	// contract section C). Nil means they are not registered. main always
 	// sets it.
 	Deliveries deliveries.Repository
+	// DeliveryRecorder is the process's one delivery writer, shared with the
+	// senders: the feedback webhook enqueues its flips there so they apply
+	// after the rows they describe. Nil means feedback flips nothing.
+	DeliveryRecorder *deliveries.Recorder
 	// Gateway backs GET /api/admin/v1/gateway, the push gateway's health
 	// as the prober last recorded it. Nil means the route is not
 	// registered; main sets it only when a gorush URL is configured.

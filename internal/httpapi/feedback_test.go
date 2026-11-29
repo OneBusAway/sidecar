@@ -791,18 +791,23 @@ func TestFeedbackFlipsDeliveryRows(t *testing.T) {
 		t.Fatal(recErr)
 	}
 
+	rec := deliveries.NewRecorder(store.Deliveries(), func() time.Time { return base.Add(time.Minute) }, nil)
+	rec.Start()
+	t.Cleanup(func() { rec.Close(context.Background()) })
 	h := httpapi.NewRouter(httpapi.Deps{
-		PushRegs:    store.PushRegs(),
-		AlertPushes: store.AlertPushes(),
-		Deliveries:  store.Deliveries(),
-		Regions:     store.Regions(),
-		Now:         func() time.Time { return base.Add(time.Minute) },
-		Logger:      slog.New(slog.DiscardHandler),
+		PushRegs:         store.PushRegs(),
+		AlertPushes:      store.AlertPushes(),
+		Deliveries:       store.Deliveries(),
+		DeliveryRecorder: rec,
+		Regions:          store.Regions(),
+		Now:              func() time.Time { return base.Add(time.Minute) },
+		Logger:           slog.New(slog.DiscardHandler),
 	})
 	feedbackOK(t, h, "alarm bounce", `{"type":"failed-push","platform":"ios","token":"alarm-token","error":"Unregistered","notif_id":"delivery:alarm:a1"}`)
 	feedbackOK(t, h, "live activity bounce", `{"type":"failed-push","platform":"ios","token":"la-token","error":"TooManyRequests","notif_id":"delivery:live_activity_update:l1"}`)
 	feedbackOK(t, h, "alert bounce", fmt.Sprintf(`{"type":"failed-push","platform":"ios","token":"alert-token-1","error":"BadDeviceToken","notif_id":%q}`, alertpush.NotifID(p.ID)))
 
+	rec.Flush()
 	rows, err := store.Deliveries().List(ctx, deliveries.Filter{RegionID: 1}, 10, 0)
 	if err != nil {
 		t.Fatal(err)

@@ -931,7 +931,7 @@ func TestFireRecordsDelivery(t *testing.T) {
 		mem := &deliveriestest.Memory{}
 		sender := &fakeSender{}
 		s := newScheduler(newFakeAlarmRepo(testAlarm(1, 600)), fireNow(), sender)
-		s.Deliveries = mem.Recorder()
+		s.Deliveries = mem.Recorder(t)
 		s.CheckAll(context.Background())
 		rows := mem.Rows()
 		if len(rows) != 1 {
@@ -954,7 +954,7 @@ func TestFireRecordsDelivery(t *testing.T) {
 		mem := &deliveriestest.Memory{}
 		repo := newFakeAlarmRepo(testAlarm(1, 600))
 		s := newScheduler(repo, fireNow(), &fakeSender{err: errors.New("push: gorush request failed: timed out")})
-		s.Deliveries = mem.Recorder()
+		s.Deliveries = mem.Recorder(t)
 		s.CheckAll(context.Background())
 		rows := mem.Rows()
 		if len(rows) != 1 || rows[0].Status != deliveries.StatusErrored || rows[0].ErrorMessage != "push: gorush request failed: timed out" {
@@ -970,7 +970,7 @@ func TestFireRecordsDelivery(t *testing.T) {
 		alarm := testAlarm(1, 600)
 		alarm.OperatingSystem = pushreg.OSAndroid
 		s := newScheduler(newFakeAlarmRepo(alarm), fireNow(), &fakeSender{})
-		s.Deliveries = mem.Recorder()
+		s.Deliveries = mem.Recorder(t)
 		s.CheckAll(context.Background())
 		if rows := mem.Rows(); len(rows) != 1 || rows[0].Platform != deliveries.PlatformAndroid {
 			t.Fatalf("rows = %+v, want one android row", rows)
@@ -982,7 +982,7 @@ func TestFireRecordsDelivery(t *testing.T) {
 		repo := newFakeAlarmRepo(testAlarm(1, 600))
 		sender := &batchSender{rejected: map[string]string{"device-push-token": "BadDeviceToken"}}
 		s := newScheduler(repo, fireNow(), sender)
-		s.Deliveries = mem.Recorder()
+		s.Deliveries = mem.Recorder(t)
 		s.CheckAll(context.Background())
 		rows := mem.Rows()
 		if len(rows) != 1 || rows[0].Status != deliveries.StatusFailed || rows[0].ErrorMessage != "BadDeviceToken" {
@@ -1001,7 +1001,7 @@ func TestFireRecordsDelivery(t *testing.T) {
 		repo := newFakeAlarmRepo(testAlarm(1, 600))
 		sender := &fakeSender{}
 		s := newScheduler(repo, fireNow(), sender)
-		s.Deliveries = mem.Recorder()
+		s.Deliveries = mem.Recorder(t)
 		s.CheckAll(context.Background())
 		if sender.count() != 1 {
 			t.Fatalf("sent = %d, want 1", sender.count())
@@ -1010,4 +1010,33 @@ func TestFireRecordsDelivery(t *testing.T) {
 			t.Error("alarm not deleted after a successful send whose recording failed")
 		}
 	})
+}
+
+// callbackSender is gorush calling the feedback webhook before Send has even
+// returned: it reports the push it was handed as bounced, on the shared
+// Recorder, from inside Send.
+type callbackSender struct {
+	fakeSender
+	rec *deliveries.Recorder
+}
+
+func (c *callbackSender) Send(ctx context.Context, n push.Notification) error {
+	c.rec.MarkFailed(n.NotifID, "Unregistered")
+	return c.fakeSender.Send(ctx, n)
+}
+
+// TestFeedbackBeforeSendReturnsIsKept: the row is queued before the push
+// goes out, so a bounce that arrives while Send is still in flight finds it
+// and the failure is not lost.
+func TestFeedbackBeforeSendReturnsIsKept(t *testing.T) {
+	t.Parallel()
+	mem := &deliveriestest.Memory{}
+	rec := mem.Recorder(t)
+	s := newScheduler(newFakeAlarmRepo(testAlarm(1, 600)), fireNow(), &callbackSender{rec: rec})
+	s.Deliveries = rec
+	s.CheckAll(context.Background())
+	rows := mem.Rows()
+	if len(rows) != 1 || rows[0].Status != deliveries.StatusFailed || rows[0].ErrorMessage != "Unregistered" {
+		t.Fatalf("rows = %+v, want the bounce applied to the pre-recorded row", rows)
+	}
 }

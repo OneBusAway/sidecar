@@ -258,35 +258,35 @@ func (s *Scheduler) check(ctx context.Context, alarm Alarm, lookup regionLookup)
 	}
 }
 
-// send pushes one alarm and records the attempt. A sender that also speaks
-// the batch interface (gorush) is asked through it, so a core.sync inline
-// rejection is recorded as failed with its reason; either way the returned
-// error is exactly the send's, and recording can never change it.
+// send pushes one alarm and records the attempt: the row is queued as
+// submitted, under the notif_id the request carries, before the push goes
+// out (so a bounce that beats Send's return still finds it), and moved to
+// errored or failed afterwards. A sender that also speaks the batch
+// interface (gorush) is asked through it, so a core.sync inline rejection is
+// recorded as failed with its reason. The returned error is exactly the
+// send's; recording only ever enqueues (deliveries.Recorder).
 func (s *Scheduler) send(ctx context.Context, alarm Alarm, n push.Notification) error {
-	d := deliveries.Delivery{
+	attempt := s.Deliveries.Begin(deliveries.Delivery{
 		RegionID: alarm.RegionID, Kind: deliveries.KindAlarm,
-		Platform: deliveries.PlatformFor(alarm.OperatingSystem), Status: deliveries.StatusSubmitted,
+		Platform:    deliveries.PlatformFor(alarm.OperatingSystem),
 		TokenSuffix: deliveries.TokenSuffix(alarm.UserPushID),
-	}
-	if s.Deliveries != nil {
-		if id, idErr := deliveries.NewNotifID(deliveries.KindAlarm); idErr == nil {
-			n.NotifID, d.NotifID = id, id
-		}
-	}
+	})
+	n.NotifID = attempt.NotifID()
 	var err error
+	status, reason := deliveries.StatusSubmitted, ""
 	if batch, ok := s.Sender.(push.BatchSender); ok {
 		var res push.BatchResult
 		res, err = batch.SendBatch(ctx, n, n.NotifID)
 		if err == nil && len(res.Rejected) > 0 {
-			d.Status, d.ErrorMessage = deliveries.StatusFailed, res.Rejected[0].Reason
+			status, reason = deliveries.StatusFailed, res.Rejected[0].Reason
 		}
 	} else {
 		err = s.Sender.Send(ctx, n)
 	}
 	if err != nil {
-		d.Status, d.ErrorMessage = deliveries.StatusErrored, err.Error()
+		status, reason = deliveries.StatusErrored, err.Error()
 	}
-	s.Deliveries.Record(ctx, d)
+	attempt.Finish(status, reason)
 	return err
 }
 

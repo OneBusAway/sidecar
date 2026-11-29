@@ -69,7 +69,7 @@ type InsertPushDeliveryParams struct {
 	AlertPushID  sql.NullInt64
 	TokenSuffix  string
 	TokenSha256  string
-	Now          int64
+	CreatedAt    int64
 }
 
 // Comments in this file must stay ASCII-only (see pushregs.sql). Filters
@@ -85,7 +85,7 @@ func (q *Queries) InsertPushDelivery(ctx context.Context, arg InsertPushDelivery
 		arg.AlertPushID,
 		arg.TokenSuffix,
 		arg.TokenSha256,
-		arg.Now,
+		arg.CreatedAt,
 	)
 	return err
 }
@@ -165,17 +165,18 @@ func (q *Queries) ListPushDeliveries(ctx context.Context, arg ListPushDeliveries
 	return items, nil
 }
 
-const markPushDeliveryFailedByAlertToken = `-- name: MarkPushDeliveryFailedByAlertToken :execrows
-UPDATE push_deliveries SET status = 'failed', error_message = ?1, updated_at = ?2
+const markPushDeliveryByAlertToken = `-- name: MarkPushDeliveryByAlertToken :execrows
+UPDATE push_deliveries SET status = CAST(?1 AS TEXT), error_message = ?2, updated_at = ?3
 WHERE id = (
   SELECT d.id FROM push_deliveries AS d
-  WHERE d.alert_push_id = ?3 AND d.token_sha256 = ?4
+  WHERE d.alert_push_id = ?4 AND d.token_sha256 = ?5
     AND d.status = 'submitted'
   ORDER BY d.id DESC LIMIT 1
 )
 `
 
-type MarkPushDeliveryFailedByAlertTokenParams struct {
+type MarkPushDeliveryByAlertTokenParams struct {
+	Status      string
 	Reason      string
 	Now         int64
 	AlertPushID sql.NullInt64
@@ -183,9 +184,10 @@ type MarkPushDeliveryFailedByAlertTokenParams struct {
 }
 
 // The newest submitted row for the push and token: a resumed page can send
-// one token twice, and one bounce describes one send.
-func (q *Queries) MarkPushDeliveryFailedByAlertToken(ctx context.Context, arg MarkPushDeliveryFailedByAlertTokenParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, markPushDeliveryFailedByAlertToken,
+// one token twice, and one outcome describes one send.
+func (q *Queries) MarkPushDeliveryByAlertToken(ctx context.Context, arg MarkPushDeliveryByAlertTokenParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markPushDeliveryByAlertToken,
+		arg.Status,
 		arg.Reason,
 		arg.Now,
 		arg.AlertPushID,
@@ -197,33 +199,48 @@ func (q *Queries) MarkPushDeliveryFailedByAlertToken(ctx context.Context, arg Ma
 	return result.RowsAffected()
 }
 
-const markPushDeliveryFailedByNotifID = `-- name: MarkPushDeliveryFailedByNotifID :execrows
-UPDATE push_deliveries SET status = 'failed', error_message = ?1, updated_at = ?2
-WHERE notif_id = ?3 AND status = 'submitted'
+const markPushDeliveryByNotifID = `-- name: MarkPushDeliveryByNotifID :execrows
+UPDATE push_deliveries SET status = CAST(?1 AS TEXT), error_message = ?2, updated_at = ?3
+WHERE notif_id = ?4 AND status = 'submitted'
 `
 
-type MarkPushDeliveryFailedByNotifIDParams struct {
+type MarkPushDeliveryByNotifIDParams struct {
+	Status  string
 	Reason  string
 	Now     int64
 	NotifID sql.NullString
 }
 
-// Only a submitted row flips: a late or repeated bounce never overwrites a
+// Only a submitted row moves: a late or repeated bounce never overwrites a
 // row that already failed, and an errored send was never accepted.
-func (q *Queries) MarkPushDeliveryFailedByNotifID(ctx context.Context, arg MarkPushDeliveryFailedByNotifIDParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, markPushDeliveryFailedByNotifID, arg.Reason, arg.Now, arg.NotifID)
+func (q *Queries) MarkPushDeliveryByNotifID(ctx context.Context, arg MarkPushDeliveryByNotifIDParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markPushDeliveryByNotifID,
+		arg.Status,
+		arg.Reason,
+		arg.Now,
+		arg.NotifID,
+	)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected()
 }
 
-const prunePushDeliveries = `-- name: PrunePushDeliveries :execrows
-DELETE FROM push_deliveries WHERE created_at < ?1
+const prunePushDeliveriesBatch = `-- name: PrunePushDeliveriesBatch :execrows
+DELETE FROM push_deliveries WHERE id IN (
+  SELECT p.id FROM push_deliveries AS p WHERE p.created_at < ?1 LIMIT ?2
+)
 `
 
-func (q *Queries) PrunePushDeliveries(ctx context.Context, cutoff int64) (int64, error) {
-	result, err := q.db.ExecContext(ctx, prunePushDeliveries, cutoff)
+type PrunePushDeliveriesBatchParams struct {
+	Cutoff  int64
+	MaxRows int64
+}
+
+// One bounded batch of retention: the caller repeats, pausing between
+// batches, so no single DELETE holds the write lock for long.
+func (q *Queries) PrunePushDeliveriesBatch(ctx context.Context, arg PrunePushDeliveriesBatchParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, prunePushDeliveriesBatch, arg.Cutoff, arg.MaxRows)
 	if err != nil {
 		return 0, err
 	}

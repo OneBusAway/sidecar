@@ -550,7 +550,7 @@ func TestPushesRecordDeliveries(t *testing.T) {
 		mem := &deliveriestest.Memory{}
 		s := &fakeSender{}
 		h := newHarness(t, s, activity(1, "1_570"))
-		h.u.Deliveries = mem.Recorder()
+		h.u.Deliveries = mem.Recorder(t)
 		h.cycle()
 		rows := mem.Rows()
 		if len(rows) != 1 {
@@ -568,7 +568,7 @@ func TestPushesRecordDeliveries(t *testing.T) {
 	t.Run("update errored", func(t *testing.T) {
 		mem := &deliveriestest.Memory{}
 		h := newHarness(t, &fakeSender{err: errors.New("gorush down")}, activity(1, "1_570"))
-		h.u.Deliveries = mem.Recorder()
+		h.u.Deliveries = mem.Recorder(t)
 		h.cycle()
 		if rows := mem.Rows(); len(rows) != 1 || rows[0].Status != deliveries.StatusErrored || rows[0].ErrorMessage != "gorush down" {
 			t.Fatalf("rows = %+v, want one errored update", rows)
@@ -579,7 +579,7 @@ func TestPushesRecordDeliveries(t *testing.T) {
 		la := activity(1, "1_570")
 		la.ExpiresAt = base
 		h := newHarness(t, &fakeSender{}, la)
-		h.u.Deliveries = mem.Recorder()
+		h.u.Deliveries = mem.Recorder(t)
 		h.cycle()
 		if rows := mem.Rows(); len(rows) != 1 || rows[0].Kind != deliveries.KindLiveActivityEnd || rows[0].Status != deliveries.StatusSubmitted {
 			t.Fatalf("rows = %+v, want one submitted end", rows)
@@ -590,7 +590,7 @@ func TestPushesRecordDeliveries(t *testing.T) {
 		la := activity(1, "1_570")
 		la.ExpiresAt = base
 		h := newHarness(t, &fakeSender{err: errors.New("gorush down")}, la)
-		h.u.Deliveries = mem.Recorder()
+		h.u.Deliveries = mem.Recorder(t)
 		h.cycle()
 		if rows := mem.Rows(); len(rows) != 1 || rows[0].Kind != deliveries.KindLiveActivityEnd || rows[0].Status != deliveries.StatusErrored {
 			t.Fatalf("rows = %+v, want one errored end", rows)
@@ -602,7 +602,7 @@ func TestPushesRecordDeliveries(t *testing.T) {
 	t.Run("a failing store changes nothing", func(t *testing.T) {
 		mem := &deliveriestest.Memory{Err: errors.New("database is locked")}
 		h := newHarness(t, &fakeSender{}, activity(1, "1_570"))
-		h.u.Deliveries = mem.Recorder()
+		h.u.Deliveries = mem.Recorder(t)
 		h.cycle()
 		if row, _ := h.repo.get(1); row.LastPushedAt == nil {
 			t.Error("the push was not recorded as pushed after a failed delivery write")

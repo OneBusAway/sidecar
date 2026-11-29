@@ -3,9 +3,11 @@ package deliveries_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -137,82 +139,221 @@ func TestBuildSummaryEmpty(t *testing.T) {
 	}
 }
 
-// fakeRepo records what the Recorder hands it, failing on demand.
+// fakeRepo applies what the Recorder's writer hands it to an in-memory
+// table, optionally blocking or failing every write.
 type fakeRepo struct {
 	deliveries.Repository
-	recorded []deliveries.Delivery
-	marked   []string
-	err      error
-	// ctxErr and hadDeadline describe the context Record ran on, read at
-	// call time (it is cancelled once Record returns).
-	ctxErr      error
-	hadDeadline bool
+
+	mu     sync.Mutex
+	rows   []deliveries.Delivery
+	calls  []string
+	err    error
+	block  chan struct{} // when set, Record waits on it
+	pruned []int64       // PruneBatch results to hand back, in order
 }
 
-func (f *fakeRepo) Record(ctx context.Context, ds []deliveries.Delivery, _ time.Time) error {
-	f.ctxErr = ctx.Err()
-	_, f.hadDeadline = ctx.Deadline()
+func (f *fakeRepo) Record(_ context.Context, ds []deliveries.Delivery, _ time.Time) error {
+	if f.block != nil {
+		<-f.block
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, fmt.Sprintf("record:%d", len(ds)))
 	if f.err != nil {
 		return f.err
 	}
-	f.recorded = append(f.recorded, ds...)
+	f.rows = append(f.rows, ds...)
 	return nil
 }
 
-func (f *fakeRepo) MarkFailedByNotifID(_ context.Context, notifID, reason string, _ time.Time) (bool, error) {
-	f.marked = append(f.marked, notifID+"="+reason)
-	return true, f.err
+func (f *fakeRepo) MarkByNotifID(_ context.Context, notifID string, status deliveries.Status, reason string, _ time.Time) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "mark:"+notifID)
+	for i := range f.rows {
+		if f.rows[i].NotifID == notifID && f.rows[i].Status == deliveries.StatusSubmitted {
+			f.rows[i].Status, f.rows[i].ErrorMessage = status, reason
+			return true, f.err
+		}
+	}
+	return false, f.err
 }
 
-func (f *fakeRepo) MarkFailedByAlertToken(_ context.Context, pushID int64, hash, reason string, _ time.Time) (bool, error) {
-	f.marked = append(f.marked, "alert="+reason)
-	return true, f.err
+func (f *fakeRepo) MarkAlertTokens(_ context.Context, pushID int64, outcomes []deliveries.TokenOutcome, _ time.Time) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, fmt.Sprintf("alert:%d:%d", pushID, len(outcomes)))
+	return int64(len(outcomes)), f.err
 }
 
-// TestRecorderNeverFails: a store error is logged and swallowed; a nil
-// Recorder is a no-op; a cancelled caller context still records (the send
-// already happened), under the Recorder's own deadline.
-func TestRecorderNeverFails(t *testing.T) {
+func (f *fakeRepo) PruneBatch(_ context.Context, _ time.Time, limit int) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, fmt.Sprintf("prune:%d", limit))
+	if len(f.pruned) == 0 {
+		return 0, f.err
+	}
+	n := f.pruned[0]
+	f.pruned = f.pruned[1:]
+	return n, f.err
+}
+
+func (f *fakeRepo) snapshot() ([]deliveries.Delivery, []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]deliveries.Delivery(nil), f.rows...), append([]string(nil), f.calls...)
+}
+
+func newStarted(t *testing.T, repo deliveries.Repository, logger *slog.Logger, buffer int) *deliveries.Recorder {
+	t.Helper()
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	r := deliveries.NewRecorderWithBuffer(repo, func() time.Time { return t0 }, logger, buffer)
+	r.Start()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		r.Close(ctx)
+	})
+	return r
+}
+
+// TestRecorderNeverBlocksASender: with the store wedged (every write
+// blocks), recording returns at once; once the buffer is full further rows
+// are dropped, counted and logged -- the sender never waits on SQLite.
+func TestRecorderNeverBlocksASender(t *testing.T) {
+	t.Parallel()
+	repo := &fakeRepo{block: make(chan struct{})}
+	var logged lockedBuilder
+	r := newStarted(t, repo, slog.New(slog.NewTextHandler(&logged, nil)), 4)
+	done := make(chan struct{})
+	go func() {
+		for range 100 {
+			r.Record(deliveries.Delivery{RegionID: 1, Kind: deliveries.KindAlarm})
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Record blocked behind a wedged store")
+	}
+	if r.Dropped() == 0 {
+		t.Error("no rows dropped with the buffer full")
+	}
+	if !strings.Contains(logged.String(), "dropped") {
+		t.Errorf("drops not logged: %q", logged.String())
+	}
+	close(repo.block)
+}
+
+// TestRecorderLogsStoreErrors: a store error is logged and swallowed; a nil
+// Recorder is a no-op everywhere.
+func TestRecorderLogsStoreErrors(t *testing.T) {
 	t.Parallel()
 	var nilRecorder *deliveries.Recorder
-	nilRecorder.Record(context.Background(), deliveries.Delivery{RegionID: 1})
-	nilRecorder.MarkFailed(context.Background(), "x", "reason")
-	nilRecorder.MarkAlertFailed(context.Background(), 1, "tok", "reason")
+	nilRecorder.Record(deliveries.Delivery{RegionID: 1})
+	nilRecorder.MarkFailed("x", "reason")
+	nilRecorder.MarkAlertFailed(1, "tok", "reason")
+	nilRecorder.Begin(deliveries.Delivery{Kind: deliveries.KindAlarm}).Finish(deliveries.StatusErrored, "x")
+	nilRecorder.Flush()
 
 	repo := &fakeRepo{err: errors.New("disk full")}
-	var logged strings.Builder
-	r := deliveries.NewRecorder(repo, func() time.Time { return t0 }, slog.New(slog.NewTextHandler(&logged, nil)))
-	r.Record(context.Background(), deliveries.Delivery{RegionID: 1, Kind: deliveries.KindAlarm})
+	var logged lockedBuilder
+	r := newStarted(t, repo, slog.New(slog.NewTextHandler(&logged, nil)), 16)
+	r.Record(deliveries.Delivery{RegionID: 1, Kind: deliveries.KindAlarm})
+	r.Flush()
 	if !strings.Contains(logged.String(), "disk full") {
 		t.Errorf("store error not logged: %q", logged.String())
 	}
+}
 
-	repo.err = nil
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	r.Record(ctx, deliveries.Delivery{RegionID: 1, Kind: deliveries.KindAlarm})
-	if len(repo.recorded) != 1 {
-		t.Fatalf("recorded = %d rows after a cancelled caller context, want 1", len(repo.recorded))
+// TestRecorderAppliesInEnqueueOrder: one writer applies every operation in
+// the order it was enqueued, so a row recorded before its push went out is
+// always in the table before the feedback that push provoked -- however
+// fast gorush calls back.
+func TestRecorderAppliesInEnqueueOrder(t *testing.T) {
+	t.Parallel()
+	repo := &fakeRepo{}
+	r := newStarted(t, repo, nil, 64)
+	a := r.Begin(deliveries.Delivery{RegionID: 1, Kind: deliveries.KindAlarm, Platform: deliveries.PlatformIOS})
+	if !strings.HasPrefix(a.NotifID(), "delivery:alarm:") {
+		t.Fatalf("NotifID = %q", a.NotifID())
 	}
-	if repo.ctxErr != nil {
-		t.Errorf("Record ran on the caller's cancelled context: %v", repo.ctxErr)
+	r.MarkFailed(a.NotifID(), "Unregistered") // the feedback, before the send even returned
+	a.Finish(deliveries.StatusSubmitted, "")
+	r.Flush()
+	rows, calls := repo.snapshot()
+	if len(rows) != 1 || rows[0].Status != deliveries.StatusFailed || rows[0].ErrorMessage != "Unregistered" {
+		t.Fatalf("rows = %+v, want the pre-recorded row flipped to failed", rows)
 	}
-	if !repo.hadDeadline {
-		t.Error("Record has no deadline of its own")
+	if calls[0] != "record:1" {
+		t.Errorf("calls = %v, want the insert first", calls)
+	}
+	if rows[0].At.IsZero() {
+		t.Error("row carries no enqueue instant")
+	}
+
+	// An errored send updates the pre-recorded row; a submitted one leaves it.
+	b := r.Begin(deliveries.Delivery{RegionID: 1, Kind: deliveries.KindLiveActivityUpdate, Platform: deliveries.PlatformIOS})
+	b.Finish(deliveries.StatusErrored, "push: gorush request failed: timed out")
+	r.Flush()
+	if rows, _ = repo.snapshot(); rows[1].Status != deliveries.StatusErrored || rows[1].NotifID != b.NotifID() {
+		t.Errorf("errored attempt = %+v", rows[1])
 	}
 }
 
-// TestRecorderMarkFailed: a notif_id flips its own row; an alert bounce
-// flips by push and token hash; a blank notif_id or token is skipped.
-func TestRecorderMarkFailed(t *testing.T) {
+// TestRecorderCloseDrains: rows buffered at shutdown are written before
+// Close returns, and nothing is accepted afterwards.
+func TestRecorderCloseDrains(t *testing.T) {
 	t.Parallel()
 	repo := &fakeRepo{}
-	r := deliveries.NewRecorder(repo, func() time.Time { return t0 }, slog.New(slog.DiscardHandler))
-	r.MarkAlertFailed(context.Background(), 7, "tok", "BadDeviceToken")
-	r.MarkFailed(context.Background(), "delivery:alarm:abc", "Unregistered")
-	r.MarkFailed(context.Background(), "", "Unregistered")
-	r.MarkAlertFailed(context.Background(), 7, "", "Unregistered")
-	if want := []string{"alert=BadDeviceToken", "delivery:alarm:abc=Unregistered"}; !reflect.DeepEqual(repo.marked, want) {
-		t.Errorf("marked = %v, want %v", repo.marked, want)
+	r := deliveries.NewRecorderWithBuffer(repo, func() time.Time { return t0 }, slog.New(slog.DiscardHandler), 64)
+	r.Start()
+	for range 10 {
+		r.Record(deliveries.Delivery{RegionID: 1, Kind: deliveries.KindAlarm})
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	r.Close(ctx)
+	if rows, _ := repo.snapshot(); len(rows) != 10 {
+		t.Fatalf("rows after Close = %d, want 10", len(rows))
+	}
+	r.Record(deliveries.Delivery{RegionID: 1, Kind: deliveries.KindAlarm})
+	if rows, _ := repo.snapshot(); len(rows) != 10 {
+		t.Error("a row was accepted after Close")
+	}
+}
+
+// TestRecorderPrunesInBatches: retention deletes in bounded batches until a
+// short one, so no single statement holds the write lock for long.
+func TestRecorderPrunesInBatches(t *testing.T) {
+	t.Parallel()
+	repo := &fakeRepo{pruned: []int64{deliveries.PruneBatchSize, deliveries.PruneBatchSize, 7}}
+	r := deliveries.NewRecorder(repo, func() time.Time { return t0 }, slog.New(slog.DiscardHandler))
+	r.Prune(context.Background())
+	_, calls := repo.snapshot()
+	want := fmt.Sprintf("prune:%d", deliveries.PruneBatchSize)
+	if len(calls) != 3 || calls[0] != want || calls[2] != want {
+		t.Fatalf("calls = %v, want three batches of %d", calls, deliveries.PruneBatchSize)
+	}
+}
+
+// lockedBuilder is a strings.Builder safe for the writer goroutine's logs.
+type lockedBuilder struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lockedBuilder) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuilder) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }

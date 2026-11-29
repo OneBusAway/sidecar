@@ -882,9 +882,10 @@ func TestPushDeliveriesStoreNoToken(t *testing.T) {
 	if err := store.Regions().UpsertFromDirectory(ctx, []regions.Region{{ID: 1, Name: "R", OBABaseURL: "https://r.example/"}}, time.Unix(0, 0)); err != nil {
 		t.Fatal(err)
 	}
-	rec := deliveries.NewRecorder(store.Deliveries(), func() time.Time { return time.Unix(100, 0) }, nil)
-	rec.Record(ctx, deliveries.Delivery{RegionID: 1, Kind: deliveries.KindAlert, Platform: deliveries.PlatformIOS,
-		Status: deliveries.StatusSubmitted, TokenSuffix: deliveries.TokenSuffix(token), TokenHash: deliveries.TokenHash(token)})
+	if err := store.Deliveries().Record(ctx, []deliveries.Delivery{{RegionID: 1, Kind: deliveries.KindAlert, Platform: deliveries.PlatformIOS,
+		Status: deliveries.StatusSubmitted, TokenSuffix: deliveries.TokenSuffix(token), TokenHash: deliveries.TokenHash(token)}}, time.Unix(100, 0)); err != nil {
+		t.Fatal(err)
+	}
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)

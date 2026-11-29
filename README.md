@@ -314,14 +314,25 @@ token. Without `test_device=true` it is a `400`: there is no full listing.
 
 **Push delivery history.** Every push attempt -- an alarm, a Live Activity
 update or end, each device of an alert push -- writes one `push_deliveries`
-row once gorush answers: `submitted` when accepted, `failed` on a per-device
-rejection (with gorush's reason), `errored` when the request to gorush
-failed. The feedback webhook later flips a submitted row to `failed` with the
-bounce reason (by the push's own `notif_id`; for alert rows by push and token
-hash). Recording can never fail or delay a send: errors are logged, and each
-write is bounded to half a second. Rows hold the token's last eight
-characters, never the token; they are pruned after 30 days on the daily
-maintenance tick.
+row. The row is queued as `submitted` before the push goes out (alarm and
+Live Activity pushes carry their own `notif_id`) and moved once gorush
+answers: `failed` on a per-device rejection (with gorush's reason),
+`errored` when the request to gorush failed. The feedback webhook later
+flips a submitted row to `failed` with the bounce reason (by `notif_id`; for
+alert rows by push and token hash). Senders and the webhook only enqueue:
+one writer goroutine owns the table and applies operations in order, so a
+bounce can never overtake the row it describes, and a send never waits on
+SQLite. When the queue is full a row is dropped, counted and logged (at
+most once a minute) -- the push is unaffected. Rows hold the token's last
+eight characters, never the token; they are pruned after 30 days, in
+batches of 5000, on the daily maintenance tick.
+
+gorush must run with `log.hide_token` off (`GORUSH_LOG_HIDE_TOKEN=false`,
+as the manifests set): with masked tokens dead tokens are never pruned and
+an alert rejection cannot name its device. The recorder copes -- each
+masked rejection fails one otherwise-accepted row of the batch, so the
+totals still match the push's `submitted_count` -- but which devices failed
+is then unknown.
 
 `GET .../push_deliveries/summary?since=&until=&step_seconds=` (RFC 3339
 instants with an offset; defaults: the last 24 hours in 300-second buckets;
@@ -347,7 +358,8 @@ Any field is `null` when unknown -- before the first probe, when gorush did
 not report stats, or (except `checked_at` and `uptime_24h`) when the last
 probe is more than five minutes old, which means the prober stopped. The
 totals are gorush's process-wide counters across every region this server
-serves.
+serves, so only an operator or the service principal sees them; a region
+key gets `"totals": null`.
 
 **Alerts with translations.** `GET .../alerts?include=translations` fills each
 alert's `translations` exactly as `GET .../alerts/{id}` does, from one bulk

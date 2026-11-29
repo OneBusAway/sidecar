@@ -509,7 +509,9 @@ func TestDispatcherRecordsDeliveries(t *testing.T) {
 	sender := &fakeSender{rejectTokens: map[string]string{"ios-token-bad-00002": "BadDeviceToken"}, failOn: 2}
 	d := newDispatcher(f, sender, &now)
 	d.Deliveries = deliveries.NewRecorder(f.store.Deliveries(), func() time.Time { return now }, nil)
+	d.Deliveries.Start()
 	d.RunOnce(context.Background())
+	d.Deliveries.Flush()
 
 	rows, err := f.store.Deliveries().List(context.Background(), deliveries.Filter{RegionID: 1}, 10, 0)
 	if err != nil {
@@ -544,4 +546,81 @@ func TestDispatcherRecordsDeliveries(t *testing.T) {
 			t.Errorf("row %s = %+v, want %+v", suffix, r, want)
 		}
 	}
+}
+
+// TestBatchOutcomes pins what a batch's gorush answer means per token,
+// including rejections whose token gorush masked (log.hide_token): each
+// still fails one otherwise-accepted token, so the delivery rows agree with
+// the push's submitted_count.
+func TestBatchOutcomes(t *testing.T) {
+	tokens := []string{"tok-a", "tok-b", "tok-c", "tok-d"}
+	failed := func(outs []deliveries.TokenOutcome) map[string]string {
+		got := map[string]string{}
+		for _, o := range outs {
+			got[o.Hash] = string(o.Status) + ":" + o.Reason
+		}
+		return got
+	}
+	h := deliveries.TokenHash
+	if got := failed(alertpush.BatchOutcomes(tokens, push.BatchResult{}, nil)); len(got) != 0 {
+		t.Errorf("accepted batch outcomes = %v, want none", got)
+	}
+	if got := failed(alertpush.BatchOutcomes(tokens, push.BatchResult{}, errors.New("gorush: 502"))); len(got) != 4 || got[h("tok-c")] != "errored:gorush: 502" {
+		t.Errorf("failed request outcomes = %v, want every token errored", got)
+	}
+	res := push.BatchResult{Rejected: []push.Rejection{
+		{Token: "tok-c", Reason: "BadDeviceToken"},
+		{Token: "tok-*******-x", Reason: "Unregistered"},
+		{Token: "**********", Reason: "Unregistered"},
+	}}
+	got := failed(alertpush.BatchOutcomes(tokens, res, nil))
+	want := map[string]string{
+		h("tok-c"): "failed:BadDeviceToken",
+		h("tok-a"): "failed:Unregistered", // masked: first otherwise-accepted token
+		h("tok-b"): "failed:Unregistered", // masked: the next one
+	}
+	if len(got) != len(want) {
+		t.Fatalf("outcomes = %v, want %v", got, want)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("outcome %s = %q, want %q", k, got[k], v)
+		}
+	}
+}
+
+// TestDispatcherMaskedRejectionsStillCount: with gorush masking tokens, the
+// recorded rows' failures equal the push's own failure accounting.
+func TestDispatcherMaskedRejectionsStillCount(t *testing.T) {
+	f := newFixture(t)
+	a := f.alert(t, true, false)
+	f.register(t, "tok-one", false)
+	f.register(t, "tok-two", false)
+	p, err := f.enq.Enqueue(context.Background(), a.ID, alertpush.AudienceAll, nil, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := base
+	d := newDispatcher(f, &maskingSender{}, &now)
+	d.Deliveries = deliveries.NewRecorder(f.store.Deliveries(), func() time.Time { return now }, nil)
+	d.Deliveries.Start()
+	d.RunOnce(context.Background())
+	d.Deliveries.Flush()
+	final, _ := f.store.AlertPushes().Get(context.Background(), p.ID)
+	failedRows, err := f.store.Deliveries().Count(context.Background(), deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusFailed)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	submittedRows, _ := f.store.Deliveries().Count(context.Background(), deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusSubmitted)})
+	if final.SubmittedCount != 1 || submittedRows != final.SubmittedCount || failedRows != 1 {
+		t.Errorf("push submitted %d; rows submitted %d failed %d -- want them to agree (1/1)", final.SubmittedCount, submittedRows, failedRows)
+	}
+}
+
+// maskingSender rejects one token per batch, reporting it masked the way
+// gorush's log.hide_token does.
+type maskingSender struct{}
+
+func (maskingSender) SendBatch(_ context.Context, n push.Notification, _ string) (push.BatchResult, error) {
+	return push.BatchResult{Rejected: []push.Rejection{{Token: "**********" + n.Tokens[0][len(n.Tokens[0])-2:], Reason: "BadDeviceToken"}}}, nil
 }

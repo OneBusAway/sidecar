@@ -284,6 +284,13 @@ func run(stdout, stderr io.Writer, args []string) (err error) {
 	// the server starts serving from whatever rows already exist while,
 	// for example, the first directory fetch is still in flight.
 	loops := &lease.Runner{Repo: store.Leases(), Holder: leaseHolder(logger), Now: time.Now, Logger: logger}
+	// One delivery row per push attempt feeds the admin push console
+	// (admin parity contract section C). Senders and the feedback webhook
+	// only enqueue; the recorder's one writer goroutine owns the store, so
+	// recording never fails or stalls a send. Rows older than
+	// deliveries.Retention go in batches on the daily maintenance tick.
+	recorder := deliveries.NewRecorder(store.Deliveries(), time.Now, logger)
+	recorder.Start()
 	// Registered after store.Close's defer, so it runs first: every loop
 	// must have released its lease before the store it releases through
 	// is closed. stop() is what ends the loops; on a signal the context
@@ -291,6 +298,11 @@ func run(stdout, stderr io.Writer, args []string) (err error) {
 	defer func() {
 		stop()
 		loops.Wait()
+		// Every sender has stopped: write what they queued before the
+		// store closes (its defer runs after this one).
+		drainCtx, cancelDrain := context.WithTimeout(context.Background(), 5*time.Second)
+		recorder.Close(drainCtx)
+		cancelDrain()
 	}()
 
 	client := regions.NewClient(*regionsURL, regions.DefaultClientOptions())
@@ -299,12 +311,6 @@ func run(stdout, stderr io.Writer, args []string) (err error) {
 			logger.Error("regions: sync failed", "error", syncErr)
 		}
 	}})
-
-	// One delivery row per push attempt feeds the admin push console
-	// (admin parity contract section C). Recording never fails or stalls a
-	// send; rows older than deliveries.Retention go on the daily
-	// maintenance tick below.
-	recorder := deliveries.NewRecorder(store.Deliveries(), time.Now, logger)
 
 	loops.Go(ctx, lease.Loop{Name: "pushreg-prune", Interval: pushRegPruneEvery, Tick: func(ctx context.Context) {
 		pushreg.Prune(ctx, store.PushRegs(), pushRegMaxAge, time.Now, logger)
@@ -371,6 +377,7 @@ func run(stdout, stderr io.Writer, args []string) (err error) {
 	// constructing a second one.
 	deps := buildDeps(store, logger, *obaAPIKey, *pirateKey, *webhookSecret, waker)
 	deps.Deliveries = store.Deliveries()
+	deps.DeliveryRecorder = recorder
 	if *gorushURL != "" {
 		// The gateway's health (admin parity contract item 15): probed once
 		// a minute under a lease, 48 hours kept, served to the admin API.

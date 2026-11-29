@@ -56,10 +56,14 @@ func (r *deliveryRepo) Record(ctx context.Context, ds []deliveries.Delivery, now
 		if d.AlertPushID != nil {
 			pushID = sql.NullInt64{Int64: *d.AlertPushID, Valid: true}
 		}
+		at := now
+		if !d.At.IsZero() {
+			at = d.At
+		}
 		if err := q.InsertPushDelivery(ctx, gen.InsertPushDeliveryParams{
 			RegionID: d.RegionID, Kind: string(d.Kind), Platform: string(d.Platform), Status: string(d.Status),
 			ErrorMessage: d.ErrorMessage, NotifID: sql.NullString{String: d.NotifID, Valid: d.NotifID != ""},
-			AlertPushID: pushID, TokenSuffix: d.TokenSuffix, TokenSha256: d.TokenHash, Now: now.Unix(),
+			AlertPushID: pushID, TokenSuffix: d.TokenSuffix, TokenSha256: d.TokenHash, CreatedAt: at.Unix(),
 		}); err != nil {
 			return fmt.Errorf("sqlite: record %s delivery (region %d): %w", d.Kind, d.RegionID, err)
 		}
@@ -70,28 +74,44 @@ func (r *deliveryRepo) Record(ctx context.Context, ds []deliveries.Delivery, now
 	return nil
 }
 
-func (r *deliveryRepo) MarkFailedByNotifID(ctx context.Context, notifID, reason string, now time.Time) (bool, error) {
-	n, err := r.q.MarkPushDeliveryFailedByNotifID(ctx, gen.MarkPushDeliveryFailedByNotifIDParams{
-		Reason: reason, Now: now.Unix(), NotifID: sql.NullString{String: notifID, Valid: true},
+func (r *deliveryRepo) MarkByNotifID(ctx context.Context, notifID string, status deliveries.Status, reason string, now time.Time) (bool, error) {
+	n, err := r.q.MarkPushDeliveryByNotifID(ctx, gen.MarkPushDeliveryByNotifIDParams{
+		Status: string(status), Reason: reason, Now: now.Unix(), NotifID: sql.NullString{String: notifID, Valid: true},
 	})
 	if err != nil {
-		return false, fmt.Errorf("sqlite: mark delivery failed: %w", err)
+		return false, fmt.Errorf("sqlite: mark delivery %s: %w", status, err)
 	}
 	return n > 0, nil
 }
 
-func (r *deliveryRepo) MarkFailedByAlertToken(ctx context.Context, alertPushID int64, tokenHash, reason string, now time.Time) (bool, error) {
-	n, err := r.q.MarkPushDeliveryFailedByAlertToken(ctx, gen.MarkPushDeliveryFailedByAlertTokenParams{
-		Reason: reason, Now: now.Unix(), AlertPushID: sql.NullInt64{Int64: alertPushID, Valid: true}, TokenSha256: tokenHash,
-	})
+// MarkAlertTokens applies a batch's outcomes in one transaction.
+func (r *deliveryRepo) MarkAlertTokens(ctx context.Context, alertPushID int64, outcomes []deliveries.TokenOutcome, now time.Time) (int64, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, fmt.Errorf("sqlite: mark alert push %d delivery failed: %w", alertPushID, err)
+		return 0, fmt.Errorf("sqlite: mark alert push %d deliveries: begin tx: %w", alertPushID, err)
 	}
-	return n > 0, nil
+	//nolint:errcheck // rollback after a successful commit is a documented no-op; the error is expected and safe to ignore
+	defer func() { _ = tx.Rollback() }()
+	q := r.q.WithTx(tx)
+	var moved int64
+	for _, o := range outcomes {
+		n, err := q.MarkPushDeliveryByAlertToken(ctx, gen.MarkPushDeliveryByAlertTokenParams{
+			Status: string(o.Status), Reason: o.Reason, Now: now.Unix(),
+			AlertPushID: sql.NullInt64{Int64: alertPushID, Valid: true}, TokenSha256: o.Hash,
+		})
+		if err != nil {
+			return 0, fmt.Errorf("sqlite: mark alert push %d delivery: %w", alertPushID, err)
+		}
+		moved += n
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("sqlite: mark alert push %d deliveries: commit: %w", alertPushID, err)
+	}
+	return moved, nil
 }
 
-func (r *deliveryRepo) Prune(ctx context.Context, cutoff time.Time) (int64, error) {
-	n, err := r.q.PrunePushDeliveries(ctx, cutoff.Unix())
+func (r *deliveryRepo) PruneBatch(ctx context.Context, cutoff time.Time, limit int) (int64, error) {
+	n, err := r.q.PrunePushDeliveriesBatch(ctx, gen.PrunePushDeliveriesBatchParams{Cutoff: cutoff.Unix(), MaxRows: int64(limit)})
 	if err != nil {
 		return 0, fmt.Errorf("sqlite: prune deliveries: %w", err)
 	}

@@ -204,23 +204,21 @@ func (u *Updater) check(ctx context.Context, la LiveActivity, lookup regionLooku
 	}
 }
 
-// send pushes p and records the attempt under kind; the returned error is
-// exactly the send's.
+// send pushes p and records the attempt under kind: queued as submitted
+// before the push goes out, moved to errored if the send fails. The
+// returned error is exactly the send's.
 func (u *Updater) send(ctx context.Context, la LiveActivity, kind deliveries.Kind, p push.LiveActivityPush) error {
-	d := deliveries.Delivery{
+	attempt := u.Deliveries.Begin(deliveries.Delivery{
 		RegionID: la.RegionID, Kind: kind, Platform: deliveries.PlatformIOS,
-		Status: deliveries.StatusSubmitted, TokenSuffix: deliveries.TokenSuffix(la.PushToken),
-	}
-	if u.Deliveries != nil {
-		if id, idErr := deliveries.NewNotifID(kind); idErr == nil {
-			p.NotifID, d.NotifID = id, id
-		}
-	}
+		TokenSuffix: deliveries.TokenSuffix(la.PushToken),
+	})
+	p.NotifID = attempt.NotifID()
 	err := u.Sender.SendLiveActivity(ctx, p)
 	if err != nil {
-		d.Status, d.ErrorMessage = deliveries.StatusErrored, err.Error()
+		attempt.Finish(deliveries.StatusErrored, err.Error())
+	} else {
+		attempt.Finish(deliveries.StatusSubmitted, "")
 	}
-	u.Deliveries.Record(ctx, d)
 	return err
 }
 

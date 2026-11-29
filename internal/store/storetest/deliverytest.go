@@ -30,9 +30,10 @@ type newDeliveryStoreFunc func(*testing.T) DeliveryStores
 func RunDeliveryRepository(t *testing.T, newStore newDeliveryStoreFunc) {
 	t.Helper()
 	t.Run("RecordListAndFilter", func(t *testing.T) { testDeliveryRecordListFilter(t, newStore) })
-	t.Run("MarkFailedByNotifID", func(t *testing.T) { testDeliveryMarkFailedByNotifID(t, newStore) })
-	t.Run("MarkFailedByAlertToken", func(t *testing.T) { testDeliveryMarkFailedByAlertToken(t, newStore) })
-	t.Run("Prune", func(t *testing.T) { testDeliveryPrune(t, newStore) })
+	t.Run("MarkByNotifID", func(t *testing.T) { testDeliveryMarkFailedByNotifID(t, newStore) })
+	t.Run("MarkAlertTokens", func(t *testing.T) { testDeliveryMarkFailedByAlertToken(t, newStore) })
+	t.Run("PruneBatch", func(t *testing.T) { testDeliveryPrune(t, newStore) })
+	t.Run("RecordHonorsAt", func(t *testing.T) { testDeliveryRecordHonorsAt(t, newStore) })
 	t.Run("BucketsAndReasons", func(t *testing.T) { testDeliveryBucketsAndReasons(t, newStore) })
 }
 
@@ -139,16 +140,16 @@ func testDeliveryMarkFailedByNotifID(t *testing.T, newStore newDeliveryStoreFunc
 		deliveries.Delivery{RegionID: 1, Kind: deliveries.KindAlarm, Platform: deliveries.PlatformIOS, Status: deliveries.StatusSubmitted, NotifID: "sub"},
 		deliveries.Delivery{RegionID: 1, Kind: deliveries.KindAlarm, Platform: deliveries.PlatformIOS, Status: deliveries.StatusErrored, ErrorMessage: "boom", NotifID: "err"})
 
-	ok, err := repo.MarkFailedByNotifID(ctx, "sub", "Unregistered", base.Add(time.Minute))
+	ok, err := repo.MarkByNotifID(ctx, "sub", deliveries.StatusFailed, "Unregistered", base.Add(time.Minute))
 	if err != nil || !ok {
-		t.Fatalf("MarkFailedByNotifID(sub) = %v, %v; want true", ok, err)
+		t.Fatalf("MarkByNotifID(sub) = %v, %v; want true", ok, err)
 	}
 	for _, tc := range []struct{ notif, why string }{
 		{"sub", "a second bounce overwrote a row already failed"},
 		{"err", "feedback overwrote an errored row"},
 		{"unknown", "an unknown notif_id matched a row"},
 	} {
-		if again, markErr := repo.MarkFailedByNotifID(ctx, tc.notif, "Again", base.Add(2*time.Minute)); markErr != nil || again {
+		if again, markErr := repo.MarkByNotifID(ctx, tc.notif, deliveries.StatusErrored, "Again", base.Add(2*time.Minute)); markErr != nil || again {
 			t.Errorf("%s (matched=%v, err=%v)", tc.why, again, markErr)
 		}
 	}
@@ -194,9 +195,12 @@ func testDeliveryMarkFailedByAlertToken(t *testing.T, newStore newDeliveryStoreF
 	recordAt(t, st.Deliveries, base, row(p.ID, hash))
 	recordAt(t, st.Deliveries, base.Add(time.Minute), row(p.ID, hash), row(other.ID, hash), row(p.ID, deliveries.TokenHash("tok-2")))
 
-	ok, err := st.Deliveries.MarkFailedByAlertToken(ctx, p.ID, hash, "BadDeviceToken", base.Add(2*time.Minute))
-	if err != nil || !ok {
-		t.Fatalf("MarkFailedByAlertToken = %v, %v; want true", ok, err)
+	moved, err := st.Deliveries.MarkAlertTokens(ctx, p.ID, []deliveries.TokenOutcome{
+		{Hash: hash, Status: deliveries.StatusFailed, Reason: "BadDeviceToken"},
+		{Hash: deliveries.TokenHash("never-sent"), Status: deliveries.StatusFailed, Reason: "x"},
+	}, base.Add(2*time.Minute))
+	if err != nil || moved != 1 {
+		t.Fatalf("MarkAlertTokens = %d, %v; want 1 (a token the push never sent matches nothing)", moved, err)
 	}
 	rows, err := st.Deliveries.List(ctx, deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusFailed)}, 10, 0)
 	if err != nil || len(rows) != 1 {
@@ -205,8 +209,10 @@ func testDeliveryMarkFailedByAlertToken(t *testing.T, newStore newDeliveryStoreF
 	if rows[0].AlertPushID == nil || *rows[0].AlertPushID != p.ID || !rows[0].CreatedAt.Equal(base.Add(time.Minute)) || rows[0].ErrorMessage != "BadDeviceToken" {
 		t.Errorf("flipped %+v, want the newest row of push %d", rows[0], p.ID)
 	}
-	if matched, markErr := st.Deliveries.MarkFailedByAlertToken(ctx, p.ID, deliveries.TokenHash("never-sent"), "x", base); markErr != nil || matched {
-		t.Errorf("a token the push never sent matched a row (err=%v)", markErr)
+	// The same outcome again flips the older row (the resumed page's first
+	// send), never the one already failed.
+	if moved, err = st.Deliveries.MarkAlertTokens(ctx, p.ID, []deliveries.TokenOutcome{{Hash: hash, Status: deliveries.StatusErrored, Reason: "e"}}, base); err != nil || moved != 1 {
+		t.Errorf("second MarkAlertTokens = %d, %v; want 1", moved, err)
 	}
 
 	// Deleting the alert cascades its pushes; the delivery history stays,
@@ -236,12 +242,31 @@ func testDeliveryPrune(t *testing.T, newStore newDeliveryStoreFunc) {
 	d := deliveries.Delivery{RegionID: 1, Kind: deliveries.KindAlarm, Platform: deliveries.PlatformIOS, Status: deliveries.StatusSubmitted}
 	recordAt(t, st.Deliveries, base.Add(-31*24*time.Hour), d)
 	recordAt(t, st.Deliveries, base.Add(-29*24*time.Hour), d)
-	n, err := st.Deliveries.Prune(ctx, base.Add(-deliveries.Retention))
-	if err != nil || n != 1 {
-		t.Fatalf("Prune = %d, %v; want 1", n, err)
+	recordAt(t, st.Deliveries, base.Add(-32*24*time.Hour), d, d)
+	n, err := st.Deliveries.PruneBatch(ctx, base.Add(-deliveries.Retention), 2)
+	if err != nil || n != 2 {
+		t.Fatalf("PruneBatch(limit 2) = %d, %v; want 2", n, err)
+	}
+	if n, err = st.Deliveries.PruneBatch(ctx, base.Add(-deliveries.Retention), 2); err != nil || n != 1 {
+		t.Fatalf("second PruneBatch = %d, %v; want the last old row", n, err)
 	}
 	if left, countErr := st.Deliveries.Count(ctx, deliveries.Filter{RegionID: 1}); countErr != nil || left != 1 {
 		t.Errorf("rows left = %d, %v; want 1", left, countErr)
+	}
+}
+
+// testDeliveryRecordHonorsAt: a row's At is its created_at, so rows queued
+// at different instants and written in one batch keep their own times.
+func testDeliveryRecordHonorsAt(t *testing.T, newStore newDeliveryStoreFunc) {
+	st := newStore(t)
+	ctx := context.Background()
+	putStoretestRegion(t, st.Regions, 1)
+	d := deliveries.Delivery{RegionID: 1, Kind: deliveries.KindAlarm, Platform: deliveries.PlatformIOS,
+		Status: deliveries.StatusSubmitted, At: base.Add(-time.Hour)}
+	recordAt(t, st.Deliveries, base, d)
+	rows, err := st.Deliveries.List(ctx, deliveries.Filter{RegionID: 1}, 1, 0)
+	if err != nil || len(rows) != 1 || !rows[0].CreatedAt.Equal(base.Add(-time.Hour)) {
+		t.Fatalf("rows = %+v, %v; want created_at from At", rows, err)
 	}
 }
 

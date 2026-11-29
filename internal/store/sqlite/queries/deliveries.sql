@@ -8,19 +8,19 @@ INSERT INTO push_deliveries (
 ) VALUES (
   sqlc.arg(region_id), CAST(sqlc.arg(kind) AS TEXT), CAST(sqlc.arg(platform) AS TEXT), sqlc.arg(status), sqlc.arg(error_message),
   sqlc.arg(notif_id), sqlc.arg(alert_push_id), sqlc.arg(token_suffix), sqlc.arg(token_sha256),
-  sqlc.arg(now), sqlc.arg(now)
+  sqlc.arg(created_at), sqlc.arg(created_at)
 );
 
--- name: MarkPushDeliveryFailedByNotifID :execrows
--- Only a submitted row flips: a late or repeated bounce never overwrites a
+-- name: MarkPushDeliveryByNotifID :execrows
+-- Only a submitted row moves: a late or repeated bounce never overwrites a
 -- row that already failed, and an errored send was never accepted.
-UPDATE push_deliveries SET status = 'failed', error_message = sqlc.arg(reason), updated_at = sqlc.arg(now)
+UPDATE push_deliveries SET status = CAST(sqlc.arg(status) AS TEXT), error_message = sqlc.arg(reason), updated_at = sqlc.arg(now)
 WHERE notif_id = sqlc.arg(notif_id) AND status = 'submitted';
 
--- name: MarkPushDeliveryFailedByAlertToken :execrows
+-- name: MarkPushDeliveryByAlertToken :execrows
 -- The newest submitted row for the push and token: a resumed page can send
--- one token twice, and one bounce describes one send.
-UPDATE push_deliveries SET status = 'failed', error_message = sqlc.arg(reason), updated_at = sqlc.arg(now)
+-- one token twice, and one outcome describes one send.
+UPDATE push_deliveries SET status = CAST(sqlc.arg(status) AS TEXT), error_message = sqlc.arg(reason), updated_at = sqlc.arg(now)
 WHERE id = (
   SELECT d.id FROM push_deliveries AS d
   WHERE d.alert_push_id = sqlc.arg(alert_push_id) AND d.token_sha256 = sqlc.arg(token_sha256)
@@ -28,8 +28,12 @@ WHERE id = (
   ORDER BY d.id DESC LIMIT 1
 );
 
--- name: PrunePushDeliveries :execrows
-DELETE FROM push_deliveries WHERE created_at < sqlc.arg(cutoff);
+-- name: PrunePushDeliveriesBatch :execrows
+-- One bounded batch of retention: the caller repeats, pausing between
+-- batches, so no single DELETE holds the write lock for long.
+DELETE FROM push_deliveries WHERE id IN (
+  SELECT p.id FROM push_deliveries AS p WHERE p.created_at < sqlc.arg(cutoff) LIMIT sqlc.arg(max_rows)
+);
 
 -- name: PushDeliveryBuckets :many
 SELECT CAST(created_at / sqlc.arg(step) AS INTEGER) AS bucket, platform, kind, status, COUNT(*) AS n
