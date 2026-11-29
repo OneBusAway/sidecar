@@ -70,3 +70,20 @@ SELECT * FROM alarms WHERE id = @id AND region_id = @region_id;
 SELECT * FROM alarms WHERE region_id = @region_id AND id > @after_id
 ORDER BY id
 LIMIT @max_rows;
+
+-- The admin list's total and offset pages. Oldest first by id is the
+-- default (the cursor order); the newest-first variant serves the console's
+-- "latest scheduled alarms" view.
+
+-- name: CountAlarmsByRegion :one
+SELECT COUNT(*) FROM alarms WHERE region_id = @region_id;
+
+-- name: ListAlarmsByRegionOffset :many
+SELECT * FROM alarms WHERE region_id = @region_id
+ORDER BY id
+LIMIT @max_rows OFFSET @skip_rows;
+
+-- name: ListAlarmsByRegionOffsetNewest :many
+SELECT * FROM alarms WHERE region_id = @region_id
+ORDER BY created_at DESC, id DESC
+LIMIT @max_rows OFFSET @skip_rows;

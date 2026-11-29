@@ -1832,6 +1832,9 @@ func (failingSurveys) ListResponses(context.Context, int64) ([]surveys.Response,
 func (failingSurveys) ListResponsesPage(context.Context, int64, surveys.ResponseCursor, int) ([]surveys.Response, error) {
 	return nil, errStoreBroken
 }
+func (failingSurveys) ListResponsesOffset(context.Context, int64, int, int) ([]surveys.Response, error) {
+	return nil, errStoreBroken
+}
 func (failingSurveys) GetResponseInRegion(context.Context, int64, string) (surveys.Response, error) {
 	return surveys.Response{}, errStoreBroken
 }
@@ -1900,6 +1903,10 @@ func (failingAlarms) ListByRegion(context.Context, int64) ([]alarms.Alarm, error
 	return nil, errStoreBroken
 }
 func (failingAlarms) ListByRegionPage(context.Context, int64, int64, int) ([]alarms.Alarm, error) {
+	return nil, errStoreBroken
+}
+func (failingAlarms) CountByRegion(context.Context, int64) (int64, error) { return 0, errStoreBroken }
+func (failingAlarms) ListByRegionOffset(context.Context, int64, int, int, bool) ([]alarms.Alarm, error) {
 	return nil, errStoreBroken
 }
 func (failingAlarms) GetInRegion(context.Context, int64, int64) (alarms.Alarm, error) {

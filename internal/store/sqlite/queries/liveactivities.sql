@@ -75,3 +75,22 @@ SELECT
   (SELECT COUNT(*) FROM live_activities AS o WHERE o.region_id = sqlc.arg(region_id) AND o.stop_id = sqlc.arg(stop_id)) AS on_stop,
   (SELECT COALESCE(MAX(e.stop_id), '') FROM live_activities AS e WHERE e.region_id = sqlc.arg(region_id) AND e.activity_id = sqlc.arg(activity_id)) AS existing_stop_id,
   (SELECT COUNT(*) FROM live_activities AS x WHERE x.region_id = sqlc.arg(region_id) AND x.activity_id = sqlc.arg(activity_id)) AS existing;
+
+-- LiveActivitySnapshot counts one region's unexpired rows for the admin
+-- console, in one statement so every split shares one snapshot. Stale is a
+-- row never pushed or last pushed before stale_before.
+
+-- name: LiveActivitySnapshot :one
+SELECT
+  COUNT(*) AS active,
+  CAST(COALESCE(SUM(CASE WHEN last_pushed_at IS NULL OR last_pushed_at < sqlc.arg(stale_before) THEN 1 ELSE 0 END), 0) AS INTEGER) AS stale,
+  CAST(COALESCE(SUM(CASE WHEN consecutive_failures > 0 THEN 1 ELSE 0 END), 0) AS INTEGER) AS failing,
+  CAST(COALESCE(SUM(CASE WHEN apns_sandbox THEN 1 ELSE 0 END), 0) AS INTEGER) AS sandbox
+FROM live_activities
+WHERE region_id = sqlc.arg(region_id) AND expires_at > sqlc.arg(now);
+
+-- name: ListActiveLiveActivities :many
+SELECT * FROM live_activities
+WHERE region_id = sqlc.arg(region_id) AND expires_at > sqlc.arg(now)
+ORDER BY created_at DESC, id DESC
+LIMIT sqlc.arg(max_rows) OFFSET sqlc.arg(skip_rows);

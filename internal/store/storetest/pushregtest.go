@@ -2,6 +2,7 @@ package storetest
 
 import (
 	"context"
+	"fmt"
 	"errors"
 	"reflect"
 	"sync"
@@ -41,6 +42,7 @@ func RunPushRegistrationRepository(t *testing.T, newStore newPushRegStoreFunc) {
 	t.Run("ConcurrentFirstRegistrationRaces", func(t *testing.T) { testConcurrentFirstRegistrationRaces(t, newStore) })
 	t.Run("ListAudiencePagesByID", func(t *testing.T) { testListAudiencePagesByID(t, newStore) })
 	t.Run("CountAudienceSplitsByPlatform", func(t *testing.T) { testCountAudienceSplitsByPlatform(t, newStore) })
+	t.Run("ListTestDevicesMostRecentlySeenFirst", func(t *testing.T) { testListTestDevices(t, newStore) })
 }
 
 // putStoretestRegion inserts a minimal directory-sourced region with the
@@ -56,6 +58,53 @@ func putStoretestRegion(t *testing.T, repo regions.Repository, id int64) {
 		Active:     true,
 	}}, base); err != nil {
 		t.Fatalf("UpsertFromDirectory(%d): %v", id, err)
+	}
+}
+
+// testListTestDevices: one region's test devices only, most recently seen
+// first, offset-paged.
+func testListTestDevices(t *testing.T, newStore newPushRegStoreFunc) {
+	repo, regionRepo := newStore(t)
+	ctx := context.Background()
+	putStoretestRegion(t, regionRepo, 1)
+	putStoretestRegion(t, regionRepo, 2)
+	for i, tok := range []string{"dev-old", "dev-new", "dev-mid"} {
+		seen := map[int]time.Duration{0: 0, 1: 2 * time.Hour, 2: time.Hour}[i]
+		if err := repo.Upsert(ctx, fullUpsert(1, tok), base.Add(seen)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rider := fullUpsert(1, "rider")
+	rider.TestDevice = ptr(false)
+	if err := repo.Upsert(ctx, rider, base.Add(3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Upsert(ctx, fullUpsert(2, "elsewhere"), base.Add(4*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	tokens := func(list []pushreg.Registration) []string {
+		var out []string
+		for _, r := range list {
+			out = append(out, r.Token)
+		}
+		return out
+	}
+	page, err := repo.ListTestDevices(ctx, 1, 2, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := tokens(page); fmt.Sprint(got) != "[dev-new dev-mid]" {
+		t.Fatalf("first page = %v, want [dev-new dev-mid]", got)
+	}
+	if page[0].Description != "Aaron's iPhone" || page[0].Locale != "es-MX" || !page[0].TestDevice {
+		t.Errorf("row = %+v, want the stored description, locale and test flag", page[0])
+	}
+	page, err = repo.ListTestDevices(ctx, 1, 2, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := tokens(page); fmt.Sprint(got) != "[dev-old]" {
+		t.Fatalf("second page = %v, want [dev-old]", got)
 	}
 }
 

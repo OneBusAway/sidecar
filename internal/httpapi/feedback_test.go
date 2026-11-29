@@ -65,6 +65,10 @@ func (f *fakePushRepo) CountAudience(ctx context.Context, regionID int64, testOn
 	return f.real.CountAudience(ctx, regionID, testOnly)
 }
 
+func (f *fakePushRepo) ListTestDevices(ctx context.Context, regionID int64, limit, offset int) ([]pushreg.Registration, error) {
+	return f.real.ListTestDevices(ctx, regionID, limit, offset)
+}
+
 // feedbackRequest issues a POST to /webhooks/gorush with a JSON body.
 func feedbackRequest(t *testing.T, h http.Handler, body string) *httptest.ResponseRecorder {
 	t.Helper()

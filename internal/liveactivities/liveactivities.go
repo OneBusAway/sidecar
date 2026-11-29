@@ -131,4 +131,21 @@ type Repository interface {
 	// Usage reports the counts the registration caps check (see Caps) for
 	// a registration of activityID with pushToken on stopID in regionID.
 	Usage(ctx context.Context, regionID int64, activityID, pushToken, stopID string) (Usage, error)
+	// Snapshot counts one region's unexpired activities (expires_at after
+	// now) for the admin console; see Snapshot.
+	Snapshot(ctx context.Context, regionID int64, now, staleBefore time.Time) (Snapshot, error)
+	// ListActive returns one offset page of the same rows, newest created
+	// first.
+	ListActive(ctx context.Context, regionID int64, now time.Time, limit, offset int) ([]LiveActivity, error)
+}
+
+// Snapshot is one region's live subscriptions right now: Active unexpired
+// rows, of which Stale were never pushed or last pushed before the caller's
+// staleBefore, Failing carry a failure streak, and Sandbox target the APNs
+// sandbox (the rest are production).
+type Snapshot struct {
+	Active  int64
+	Stale   int64
+	Failing int64
+	Sandbox int64
 }

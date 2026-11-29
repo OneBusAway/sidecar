@@ -10,6 +10,21 @@ import (
 	"database/sql"
 )
 
+const countAlarmsByRegion = `-- name: CountAlarmsByRegion :one
+
+SELECT COUNT(*) FROM alarms WHERE region_id = ?1
+`
+
+// The admin list's total and offset pages. Oldest first by id is the
+// default (the cursor order); the newest-first variant serves the console's
+// "latest scheduled alarms" view.
+func (q *Queries) CountAlarmsByRegion(ctx context.Context, regionID int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countAlarmsByRegion, regionID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countAlarmsByUserPushID = `-- name: CountAlarmsByUserPushID :one
 SELECT COUNT(*) FROM alarms WHERE user_push_id = ?1
 `
@@ -268,6 +283,114 @@ SELECT id, region_id, token, api_version, user_push_id, operating_system, apns_s
 
 func (q *Queries) ListAlarmsByRegion(ctx context.Context, regionID int64) ([]Alarm, error) {
 	rows, err := q.db.QueryContext(ctx, listAlarmsByRegion, regionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Alarm{}
+	for rows.Next() {
+		var i Alarm
+		if err := rows.Scan(
+			&i.ID,
+			&i.RegionID,
+			&i.Token,
+			&i.ApiVersion,
+			&i.UserPushID,
+			&i.OperatingSystem,
+			&i.ApnsSandbox,
+			&i.StopID,
+			&i.TripID,
+			&i.ServiceDate,
+			&i.VehicleID,
+			&i.StopSequence,
+			&i.SecondsBefore,
+			&i.Message,
+			&i.FailureCount,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.CheckAfter,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAlarmsByRegionOffset = `-- name: ListAlarmsByRegionOffset :many
+SELECT id, region_id, token, api_version, user_push_id, operating_system, apns_sandbox, stop_id, trip_id, service_date, vehicle_id, stop_sequence, seconds_before, message, failure_count, created_at, updated_at, check_after FROM alarms WHERE region_id = ?1
+ORDER BY id
+LIMIT ?3 OFFSET ?2
+`
+
+type ListAlarmsByRegionOffsetParams struct {
+	RegionID int64
+	SkipRows int64
+	MaxRows  int64
+}
+
+func (q *Queries) ListAlarmsByRegionOffset(ctx context.Context, arg ListAlarmsByRegionOffsetParams) ([]Alarm, error) {
+	rows, err := q.db.QueryContext(ctx, listAlarmsByRegionOffset, arg.RegionID, arg.SkipRows, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Alarm{}
+	for rows.Next() {
+		var i Alarm
+		if err := rows.Scan(
+			&i.ID,
+			&i.RegionID,
+			&i.Token,
+			&i.ApiVersion,
+			&i.UserPushID,
+			&i.OperatingSystem,
+			&i.ApnsSandbox,
+			&i.StopID,
+			&i.TripID,
+			&i.ServiceDate,
+			&i.VehicleID,
+			&i.StopSequence,
+			&i.SecondsBefore,
+			&i.Message,
+			&i.FailureCount,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.CheckAfter,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAlarmsByRegionOffsetNewest = `-- name: ListAlarmsByRegionOffsetNewest :many
+SELECT id, region_id, token, api_version, user_push_id, operating_system, apns_sandbox, stop_id, trip_id, service_date, vehicle_id, stop_sequence, seconds_before, message, failure_count, created_at, updated_at, check_after FROM alarms WHERE region_id = ?1
+ORDER BY created_at DESC, id DESC
+LIMIT ?3 OFFSET ?2
+`
+
+type ListAlarmsByRegionOffsetNewestParams struct {
+	RegionID int64
+	SkipRows int64
+	MaxRows  int64
+}
+
+func (q *Queries) ListAlarmsByRegionOffsetNewest(ctx context.Context, arg ListAlarmsByRegionOffsetNewestParams) ([]Alarm, error) {
+	rows, err := q.db.QueryContext(ctx, listAlarmsByRegionOffsetNewest, arg.RegionID, arg.SkipRows, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}

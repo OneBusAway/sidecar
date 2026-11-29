@@ -210,6 +210,8 @@ type Repository interface {
 	// most limit responses strictly after the cursor, in ListResponses'
 	// (CreatedAt, ID) order. The zero cursor starts at the beginning.
 	ListResponsesPage(ctx context.Context, surveyID int64, after ResponseCursor, limit int) ([]Response, error)
+	// ListResponsesOffset is one offset page in ListResponses' order.
+	ListResponsesOffset(ctx context.Context, surveyID int64, limit, offset int) ([]Response, error)
 	// GetResponseInRegion resolves one response through its survey's study's
 	// region, in a single query.
 	GetResponseInRegion(ctx context.Context, regionID int64, publicID string) (Response, error)

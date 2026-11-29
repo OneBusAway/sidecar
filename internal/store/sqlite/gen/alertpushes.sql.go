@@ -160,6 +160,17 @@ func (q *Queries) CompleteAlertPush(ctx context.Context, arg CompleteAlertPushPa
 	return result.RowsAffected()
 }
 
+const countAlertPushesByRegion = `-- name: CountAlertPushesByRegion :one
+SELECT COUNT(*) FROM alert_pushes WHERE region_id = ?1
+`
+
+func (q *Queries) CountAlertPushesByRegion(ctx context.Context, regionID int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countAlertPushesByRegion, regionID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countInFlightAlertPushes = `-- name: CountInFlightAlertPushes :one
 SELECT COUNT(*) FROM alert_pushes
 WHERE alert_id = ?1 AND status IN ('queued', 'sending')
@@ -373,6 +384,60 @@ SELECT id, alert_id, region_id, audience, status, messages, batch_cursor, device
 
 func (q *Queries) ListAlertPushesByAlert(ctx context.Context, alertID int64) ([]AlertPush, error) {
 	rows, err := q.db.QueryContext(ctx, listAlertPushesByAlert, alertID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AlertPush{}
+	for rows.Next() {
+		var i AlertPush
+		if err := rows.Scan(
+			&i.ID,
+			&i.AlertID,
+			&i.RegionID,
+			&i.Audience,
+			&i.Status,
+			&i.Messages,
+			&i.BatchCursor,
+			&i.DeviceCount,
+			&i.SubmittedCount,
+			&i.FailedCount,
+			&i.Attempts,
+			&i.LastError,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAlertPushesByRegion = `-- name: ListAlertPushesByRegion :many
+SELECT id, alert_id, region_id, audience, status, messages, batch_cursor, device_count, submitted_count, failed_count, attempts, last_error, started_at, completed_at, created_at, updated_at FROM alert_pushes WHERE region_id = ?1
+ORDER BY id DESC
+LIMIT ?3 OFFSET ?2
+`
+
+type ListAlertPushesByRegionParams struct {
+	RegionID int64
+	SkipRows int64
+	MaxRows  int64
+}
+
+// A region's pushes across every alert, newest first (the console's alert
+// sends table). Pushes cascade with their alert, so none here is orphaned.
+func (q *Queries) ListAlertPushesByRegion(ctx context.Context, arg ListAlertPushesByRegionParams) ([]AlertPush, error) {
+	rows, err := q.db.QueryContext(ctx, listAlertPushesByRegion, arg.RegionID, arg.SkipRows, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}

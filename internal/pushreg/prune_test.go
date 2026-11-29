@@ -70,6 +70,10 @@ func (r *fakePruneRepo) CountAudience(context.Context, int64, bool) (pushreg.Aud
 	panic("Prune must not call CountAudience")
 }
 
+func (r *fakePruneRepo) ListTestDevices(context.Context, int64, int, int) ([]pushreg.Registration, error) {
+	panic("Prune must not call ListTestDevices")
+}
+
 // TestPrune_CutoffIsNowMinusMaxAge proves one pass prunes exactly once,
 // with a cutoff of now-maxAge.
 func TestPrune_CutoffIsNowMinusMaxAge(t *testing.T) {

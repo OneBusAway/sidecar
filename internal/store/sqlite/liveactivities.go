@@ -196,3 +196,31 @@ func (r *liveActivityRepo) RecordPush(ctx context.Context, id int64, state livea
 	}
 	return nil
 }
+
+// Snapshot counts one region's unexpired activities in one statement, so
+// the splits agree with each other.
+func (r *liveActivityRepo) Snapshot(ctx context.Context, regionID int64, now, staleBefore time.Time) (liveactivities.Snapshot, error) {
+	row, err := r.q.LiveActivitySnapshot(ctx, gen.LiveActivitySnapshotParams{
+		RegionID: regionID, Now: now.Unix(), StaleBefore: sql.NullInt64{Int64: staleBefore.Unix(), Valid: true},
+	})
+	if err != nil {
+		return liveactivities.Snapshot{}, fmt.Errorf("sqlite: live activity snapshot (region %d): %w", regionID, err)
+	}
+	return liveactivities.Snapshot{Active: row.Active, Stale: row.Stale, Failing: row.Failing, Sandbox: row.Sandbox}, nil
+}
+
+// ListActive is one offset page of a region's unexpired activities, newest
+// created first.
+func (r *liveActivityRepo) ListActive(ctx context.Context, regionID int64, now time.Time, limit, offset int) ([]liveactivities.LiveActivity, error) {
+	rows, err := r.q.ListActiveLiveActivities(ctx, gen.ListActiveLiveActivitiesParams{
+		RegionID: regionID, Now: now.Unix(), MaxRows: int64(limit), SkipRows: int64(offset),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: list active live activities (region %d): %w", regionID, err)
+	}
+	out := make([]liveactivities.LiveActivity, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, r.fromRow(row))
+	}
+	return out, nil
+}

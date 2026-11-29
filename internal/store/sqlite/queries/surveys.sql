@@ -139,3 +139,8 @@ WHERE survey_id = @survey_id
   AND (created_at > @after_created_at OR (created_at = @after_created_at AND id > @after_id))
 ORDER BY created_at ASC, id ASC
 LIMIT @max_rows;
+
+-- name: ListResponsesBySurveyOffset :many
+SELECT * FROM survey_responses WHERE survey_id = @survey_id
+ORDER BY created_at ASC, id ASC
+LIMIT @max_rows OFFSET @skip_rows;

@@ -51,6 +51,7 @@ func RunSurveyRepository(t *testing.T, newStore newSurveyStoreFunc) {
 	t.Run("ConcurrentAmendsBothLand", func(t *testing.T) { testConcurrentAmendsBothLand(t, newStore) })
 	t.Run("ListResponsesOrdered", func(t *testing.T) { testListResponsesOrdered(t, newStore) })
 	t.Run("ListResponsesPageFollowsCursor", func(t *testing.T) { testListResponsesPage(t, newStore) })
+	t.Run("ListResponsesOffset", func(t *testing.T) { testListResponsesOffset(t, newStore) })
 	t.Run("CountResponses", func(t *testing.T) { testCountResponses(t, newStore) })
 	t.Run("UpdateStudyIsRegionScoped", func(t *testing.T) { testUpdateStudyRegionScoped(t, newStore) })
 	t.Run("CreateSurveyInRegionRejectsForeignStudy", func(t *testing.T) { testCreateSurveyInRegion(t, newStore) })
@@ -967,6 +968,39 @@ func testListResponsesPage(t *testing.T, newStore newSurveyStoreFunc) {
 	page, err = repo.ListResponsesPage(ctx, s.ID, surveys.CursorAfter(page[1]), 2)
 	if err != nil || len(page) != 1 || page[0].ID != later.ID {
 		t.Fatalf("second page = %+v, %v; want [later]", page, err)
+	}
+}
+
+// testListResponsesOffset: offset pages in ListResponses' (CreatedAt, ID)
+// order.
+func testListResponsesOffset(t *testing.T, newStore newSurveyStoreFunc) {
+	repo, regs := newStore(t)
+	ctx := context.Background()
+	st := seedStudy(t, repo, regs, 1)
+	s := mustCreateSurvey(t, repo, st.ID, surveyDef("offset"))
+	later, err := repo.CreateResponse(ctx, surveys.NewResponse{SurveyID: s.ID, PublicID: "later", UserIdentifier: "d"}, base.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := mustCreateResponse(t, repo, s.ID, "a")
+	b := mustCreateResponse(t, repo, s.ID, "b")
+	other := mustCreateSurvey(t, repo, st.ID, surveyDef("other"))
+	mustCreateResponse(t, repo, other.ID, "elsewhere")
+	for _, tc := range []struct {
+		limit, offset int
+		want          []int64
+	}{{2, 0, []int64{a.ID, b.ID}}, {2, 1, []int64{b.ID, later.ID}}, {2, 2, []int64{later.ID}}, {2, 3, nil}} {
+		page, err := repo.ListResponsesOffset(ctx, s.ID, tc.limit, tc.offset)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []int64
+		for _, r := range page {
+			got = append(got, r.ID)
+		}
+		if fmt.Sprint(got) != fmt.Sprint(tc.want) {
+			t.Errorf("ListResponsesOffset(%d, %d) = %v, want %v", tc.limit, tc.offset, got, tc.want)
+		}
 	}
 }
 

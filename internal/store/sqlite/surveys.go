@@ -775,3 +775,22 @@ func (r *surveyRepo) ListResponses(ctx context.Context, surveyID int64) ([]surve
 	}
 	return out, nil
 }
+
+// ListResponsesOffset is one offset page in ListResponses' order.
+func (r *surveyRepo) ListResponsesOffset(ctx context.Context, surveyID int64, limit, offset int) ([]surveys.Response, error) {
+	rows, err := r.q.ListResponsesBySurveyOffset(ctx, gen.ListResponsesBySurveyOffsetParams{
+		SurveyID: surveyID, MaxRows: int64(limit), SkipRows: int64(offset),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: list responses offset page for survey %d: %w", surveyID, err)
+	}
+	out := make([]surveys.Response, 0, len(rows))
+	for _, row := range rows {
+		resp, err := responseFromRow(row)
+		if err != nil {
+			return nil, fmt.Errorf("sqlite: list responses offset page for survey %d: %w", surveyID, err)
+		}
+		out = append(out, resp)
+	}
+	return out, nil
+}

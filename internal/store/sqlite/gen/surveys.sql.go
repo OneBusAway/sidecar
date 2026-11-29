@@ -570,6 +570,52 @@ func (q *Queries) ListResponsesBySurvey(ctx context.Context, surveyID int64) ([]
 	return items, nil
 }
 
+const listResponsesBySurveyOffset = `-- name: ListResponsesBySurveyOffset :many
+SELECT id, survey_id, public_id, user_identifier, stop_identifier, stop_latitude, stop_longitude, answers, created_at, updated_at FROM survey_responses WHERE survey_id = ?1
+ORDER BY created_at ASC, id ASC
+LIMIT ?3 OFFSET ?2
+`
+
+type ListResponsesBySurveyOffsetParams struct {
+	SurveyID int64
+	SkipRows int64
+	MaxRows  int64
+}
+
+func (q *Queries) ListResponsesBySurveyOffset(ctx context.Context, arg ListResponsesBySurveyOffsetParams) ([]SurveyResponse, error) {
+	rows, err := q.db.QueryContext(ctx, listResponsesBySurveyOffset, arg.SurveyID, arg.SkipRows, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SurveyResponse{}
+	for rows.Next() {
+		var i SurveyResponse
+		if err := rows.Scan(
+			&i.ID,
+			&i.SurveyID,
+			&i.PublicID,
+			&i.UserIdentifier,
+			&i.StopIdentifier,
+			&i.StopLatitude,
+			&i.StopLongitude,
+			&i.Answers,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listResponsesBySurveyPage = `-- name: ListResponsesBySurveyPage :many
 
 SELECT id, survey_id, public_id, user_identifier, stop_identifier, stop_latitude, stop_longitude, answers, created_at, updated_at FROM survey_responses
