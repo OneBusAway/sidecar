@@ -440,6 +440,74 @@ func TestDispatcherFirstCycleAdoptsOrphanedSends(t *testing.T) {
 	}
 }
 
+// claimFailOnceRepo fails the first Claim call and delegates subsequent calls,
+// standing in for a transient store lock or cancelled context at startup.
+type claimFailOnceRepo struct {
+	alertpush.Repository
+	failed bool
+	err    error
+}
+
+func (r *claimFailOnceRepo) Claim(ctx context.Context, now, stuckBefore time.Time) ([]alertpush.Push, error) {
+	if !r.failed {
+		r.failed = true
+		return nil, r.err
+	}
+	return r.Repository.Claim(ctx, now, stuckBefore)
+}
+
+func TestDispatcherBootAdoptionSurvivesClaimFailure(t *testing.T) {
+	f := newFixture(t)
+	a := f.alert(t, true, false)
+	f.register(t, "tok", false)
+	p, err := f.enq.Enqueue(context.Background(), a.ID, alertpush.AudienceAll, nil, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Previous process claimed the push and died mid-send with a fresh updated_at.
+	crashed := &failingSender{}
+	now := base
+	d1 := newDispatcher(f, crashed, &now)
+	d1.RunOnce(context.Background())
+
+	// Restarted dispatcher's first Claim fails (e.g. transient store error).
+	// Boot adoption must stay armed for the next Claim instead of falling back
+	// to StuckAfter. failOn: 1 also forces the recovered adoption cycle to leave
+	// the row sending so we can verify adoption is consumed once Claim succeeds.
+	sender := &fakeSender{failOn: 1}
+	d2 := newDispatcher(f, sender, &now)
+	d2.Repo = &claimFailOnceRepo{Repository: f.store.AlertPushes(), err: errors.New("database is locked")}
+
+	d2.RunOnce(context.Background())
+	if len(sender.calls) != 0 {
+		t.Fatalf("sends after failed Claim = %d, want 0", len(sender.calls))
+	}
+
+	// Next cycle recovers without StuckAfter advancing and adopts the orphan.
+	d2.RunOnce(context.Background())
+	if len(sender.calls) != 1 {
+		t.Fatalf("sends after recovered Claim = %d, want 1 (adoption preserved across failed Claim)", len(sender.calls))
+	}
+
+	// Once Claim has succeeded, a third cycle does not re-adopt fresh sending rows.
+	d2.RunOnce(context.Background())
+	if len(sender.calls) != 1 {
+		t.Errorf("sends on subsequent cycle = %d, want 1 (adoption consumed after successful Claim)", len(sender.calls))
+	}
+
+	// Once StuckAfter elapses, normal reclaim finishes the push.
+	now = now.Add(alertpush.StuckAfter + time.Minute)
+	d2.RunOnce(context.Background())
+	if len(sender.calls) != 2 {
+		t.Fatalf("sends after StuckAfter = %d, want 2", len(sender.calls))
+	}
+	final, _ := f.store.AlertPushes().Get(context.Background(), p.ID)
+	if final.Status != alertpush.StatusSent || final.SubmittedCount != 1 {
+		t.Errorf("final = %+v, want sent with 1 submitted", final)
+	}
+}
+
 // cursorFailRepo is a real repository whose cursor commit always fails,
 // standing in for a store that has gone read-only mid-send.
 type cursorFailRepo struct {
