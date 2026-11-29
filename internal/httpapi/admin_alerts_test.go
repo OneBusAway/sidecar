@@ -1467,36 +1467,32 @@ func TestAdminAlerts_Translations(t *testing.T) {
 	// DELETE answers the same way rather than reporting 404 (which is what
 	// "matched no rows" would otherwise produce) so identical input does not
 	// get two different explanations.
-	t.Run("a blank language tag is a 400 on both methods", func(t *testing.T) {
-		for _, m := range []struct {
-			method, body string
+	//
+	// English is refused the same way: it is the alert's own text, and the
+	// schema's CHECK constraint refuses an "en" row. That is a client mistake,
+	// so it must be a 400, not the 500 storeError gives an unexpected store
+	// error.
+	t.Run("a blank or English language tag is a 400 on both methods", func(t *testing.T) {
+		for _, tag := range []struct {
+			path, want string
 		}{
-			{http.MethodPut, `{"header":"x"}`},
-			{http.MethodDelete, ""},
+			{"%20", "language"},
+			{"en", "non-English"},
+			{"EN", "non-English"},
 		} {
-			rec := f.do(m.method, alertPath(regionPuget, id, "/translations/%20"), m.body)
-			assertContains(t, m.method+" error", errorText(t, rec, http.StatusBadRequest), "language")
-		}
-		for _, tr := range f.storedAlert(t, id).Translations {
-			if alerts.NormalizeLanguage(tr.Language) == "" {
-				t.Errorf("stored a translation with a blank language tag: %+v", tr)
-			}
-		}
-	})
-
-	// English is the alert's own text, and the schema's CHECK constraint
-	// refuses an "en" row. That is a client mistake, so it must be a 400 on
-	// both methods, not the 500 storeError gives an unexpected store error.
-	t.Run("an English language tag is a 400 on both methods", func(t *testing.T) {
-		for _, lang := range []string{"en", "EN"} {
 			for _, m := range []struct {
 				method, body string
 			}{
 				{http.MethodPut, `{"header":"x"}`},
 				{http.MethodDelete, ""},
 			} {
-				rec := f.do(m.method, alertPath(regionPuget, id, "/translations/"+lang), m.body)
-				assertContains(t, m.method+" "+lang+" error", errorText(t, rec, http.StatusBadRequest), "non-English")
+				rec := f.do(m.method, alertPath(regionPuget, id, "/translations/"+tag.path), m.body)
+				assertContains(t, m.method+" "+tag.path+" error", errorText(t, rec, http.StatusBadRequest), tag.want)
+			}
+		}
+		for _, tr := range f.storedAlert(t, id).Translations {
+			if alerts.NormalizeLanguage(tr.Language) == "" {
+				t.Errorf("stored a translation with a blank language tag: %+v", tr)
 			}
 		}
 	})

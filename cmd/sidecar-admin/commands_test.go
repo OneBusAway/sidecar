@@ -1175,28 +1175,12 @@ func TestAlertPushEnqueuesAndLists(t *testing.T) {
 
 // TestAlertTranslateRejectsEnglish pins that --language en (in any case) is a
 // clear usage error. The schema refuses an "en" translation row, and before
-// this check the CLI surfaced the raw CHECK constraint failure.
+// this check the CLI surfaced the raw CHECK constraint failure. The check runs
+// before the alert is looked up, so no alert is needed.
 func TestAlertTranslateRejectsEnglish(t *testing.T) {
 	t.Parallel()
-	dbPath, store := newDB(t)
-	seedRegion(t, store.Regions(), 1)
-	if _, _, err := cli(t, dbPath, "region", "set", "--id", "1", "--agency-id", "40", "--timezone", "UTC"); err != nil {
-		t.Fatalf("region set: %v", err)
-	}
-	stdout, _, err := cli(t, dbPath, "alert", "create", "--region", "1", "--header", "Original",
-		"--start", "2026-08-15T14:00:00Z")
-	if err != nil {
-		t.Fatalf("alert create: %v", err)
-	}
-	id := strconv.FormatInt(parseCreatedID(t, stdout), 10)
-
+	dbPath, _ := newDB(t)
 	for _, lang := range []string{"en", "EN", " en "} {
-		_, _, translateErr := cli(t, dbPath, "alert", "translate", id, "--language", lang, "--header", "Hello")
-		if translateErr == nil || !strings.Contains(translateErr.Error(), "non-English") {
-			t.Errorf("--language %q: err = %v, want a non-English language error", lang, translateErr)
-		}
-		if translateErr != nil && strings.Contains(translateErr.Error(), "constraint") {
-			t.Errorf("--language %q: err = %v, leaks the store's constraint error", lang, translateErr)
-		}
+		cliErrContains(t, dbPath, "non-English", "alert", "translate", "1", "--language", lang, "--header", "Hello")
 	}
 }
