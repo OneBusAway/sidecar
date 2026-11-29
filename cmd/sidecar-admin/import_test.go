@@ -165,3 +165,31 @@ func TestDecodeDocument_SizeCap(t *testing.T) {
 		t.Fatalf("over-cap document: err %v, want a size error", err)
 	}
 }
+
+// TestImportCommand_RegionZero: 0 is a real regions directory id (Tampa
+// Bay), so it imports like any other; a document with no region_id at all
+// is still refused rather than landing in region 0.
+func TestImportCommand_RegionZero(t *testing.T) {
+	t.Parallel()
+	dbPath, store := newDB(t)
+	seedRegion(t, store.Regions(), 0)
+	start := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
+	doc := export.Document{
+		Format: export.Format, ExportedAt: start, RegionID: 0,
+		Alerts: []export.Alert{{ID: 78, AgencyID: "1", HeaderText: "Tampa", StartTime: start, Published: true}},
+	}
+	path := writeExportDoc(t, doc)
+	stdout, _, err := cli(t, dbPath, "import", "--file", path)
+	if err != nil || !strings.Contains(stdout, "imported region 0 from") {
+		t.Fatalf("import region 0: %v %q", err, stdout)
+	}
+	if _, getErr := store.Alerts().Get(context.Background(), 78); getErr != nil {
+		t.Fatalf("alert not imported: %v", getErr)
+	}
+
+	missing := filepath.Join(t.TempDir(), "missing.json")
+	if err := os.WriteFile(missing, []byte(`{"format":"sidecar-export/1","alerts":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cliErrContains(t, dbPath, "no region_id", "import", "--file", missing)
+}
