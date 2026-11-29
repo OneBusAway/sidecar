@@ -1,0 +1,104 @@
+name: OBACloud contract
+
+# Runs OBACloud's contract spec (spec/contract) against the sidecar code in
+# this checkout, so a change that breaks what OBACloud depends on is caught
+# before it reaches main. OBACloud no longer pins a sidecar commit; this job
+# is where the pairing is checked. It tracks OBACloud's `develop` branch.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: obacloud-contract-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  POSTGRES_PASSWORD: mysecretpassword
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_PASSWORD: ${{ env.POSTGRES_PASSWORD }}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+    - name: Check out the sidecar under test
+      uses: actions/checkout@v4
+      with:
+        path: sidecar
+
+    - name: Check out OneBusAway/obacloud (develop)
+      uses: actions/checkout@v4
+      with:
+        repository: OneBusAway/obacloud
+        ref: develop
+        path: obacloud
+
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version-file: sidecar/go.mod
+        cache-dependency-path: sidecar/go.sum
+
+    - name: Install PostgreSQL dev libs
+      run: sudo apt-get -yqq install libpq-dev
+
+    - name: Set up Ruby
+      uses: ruby/setup-ruby@v1
+      with:
+        working-directory: obacloud
+        bundler-cache: true
+
+    - name: Set up Node
+      uses: actions/setup-node@v4
+      with:
+        node-version-file: obacloud/.node-version
+
+    - name: Install JS dependencies
+      working-directory: obacloud
+      run: npm ci
+
+    - name: Setup Database
+      working-directory: obacloud
+      env:
+        RAILS_ENV: test
+        PGHOST: localhost
+        PGUSER: postgres
+        PGPASSWORD: ${{ env.POSTGRES_PASSWORD }}
+      run: |
+        bin/rails db:setup
+        bin/rails db:schema:load
+
+    - name: Precompile assets
+      working-directory: obacloud
+      env:
+        RAILS_ENV: test
+        SECRET_KEY_BASE_DUMMY: "1"
+      run: bin/rails assets:precompile
+
+    - name: Run the OBACloud contract spec against this sidecar
+      working-directory: obacloud
+      env:
+        RAILS_ENV: test
+        PGHOST: localhost
+        PGUSER: postgres
+        PGPASSWORD: ${{ env.POSTGRES_PASSWORD }}
+        VITE_RUBY_AUTO_BUILD: "false"
+        SIDECAR_CONTRACT: "1"
+        SIDECAR_SRC: ${{ github.workspace }}/sidecar
+      run: bundle exec rspec spec/contract
