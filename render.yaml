@@ -32,7 +32,7 @@ services:
     # Render needs a registry credential attached here.
     runtime: image
     image:
-      url: ghcr.io/onebusaway/sidecar:sha-feadcdf
+      url: ghcr.io/onebusaway/sidecar:sha-b52dadd
     plan: starter
     region: oregon
     healthCheckPath: /healthz
