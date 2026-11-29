@@ -11,6 +11,7 @@
 package export
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -38,6 +39,11 @@ type Document struct {
 	// the importer's setting, never part of the wire format (the CLI's
 	// --id-floor), and zero means DefaultIDFloor.
 	IDFloor int64 `json:"-"`
+
+	// regionIDSet records that a decoded document carried region_id at
+	// all. 0 is a real directory id (Tampa Bay), so the zero value cannot
+	// stand for "missing".
+	regionIDSet bool
 }
 
 // DefaultIDFloor is the floor the cutover runbook bumps the alerts,
@@ -225,6 +231,31 @@ func (s Summary) Lines() []string {
 	return out
 }
 
+// UnmarshalJSON decodes the document strictly (unknown fields are an
+// error, as for the CLI's decoder) and records whether region_id was
+// present, since 0 is a valid regions directory id.
+func (d *Document) UnmarshalJSON(b []byte) error {
+	type plain Document
+	aux := struct {
+		*plain
+		RegionID *int64 `json:"region_id"`
+	}{plain: (*plain)(d)}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&aux); err != nil {
+		return err
+	}
+	d.regionIDSet = aux.RegionID != nil
+	if aux.RegionID != nil {
+		d.RegionID = *aux.RegionID
+	}
+	return nil
+}
+
+// HasRegionID reports whether a decoded document carried region_id. A
+// Document built in Go (not decoded) reports false.
+func (d *Document) HasRegionID() bool { return d.regionIDSet }
+
 // Validate checks the document's framing, the invariants the stores
 // enforce with CHECK constraints, and that every persisted key (ids,
 // public ids, tokens, translation languages) appears once, naming the
@@ -236,8 +267,8 @@ func (d *Document) Validate() error {
 	if d.Format != Format {
 		return fmt.Errorf("export: unsupported format %q (want %q)", d.Format, Format)
 	}
-	if d.RegionID <= 0 {
-		return fmt.Errorf("export: region_id must be positive, got %d", d.RegionID)
+	if d.RegionID < 0 {
+		return fmt.Errorf("export: region_id must not be negative, got %d", d.RegionID)
 	}
 	for _, check := range []func() error{d.validateAlerts, d.validateStudies, d.validateResponses, d.validateRegistrations, d.validateReports} {
 		if err := check(); err != nil {
