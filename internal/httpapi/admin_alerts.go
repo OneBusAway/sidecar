@@ -755,11 +755,19 @@ func parseInstantJSON(s string, region regions.Region) (time.Time, error) {
 // this, so identical input gets an identical answer from each: the alternative
 // (PUT rejecting it, DELETE reporting 404 because it matched no rows) is a
 // difference with no meaning behind it.
+//
+// English is rejected the same way: the alert's own header and description
+// are the English text, and the schema refuses an "en" translation row with a
+// CHECK constraint. Without this check that refusal reached storeError and
+// came back as a 500 for what is a client mistake.
 func pathLanguage(r *http.Request) (string, error) {
 	raw := r.PathValue("lang")
 	language := alerts.NormalizeLanguage(raw)
 	if language == "" {
 		return "", fmt.Errorf("invalid language %q: must be a BCP-47 tag such as es", raw)
+	}
+	if language == "en" {
+		return "", fmt.Errorf("invalid language %q: must be a non-English BCP-47 tag; edit the alert's header and description for English", raw)
 	}
 	return language, nil
 }

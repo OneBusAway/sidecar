@@ -1191,3 +1191,15 @@ func TestAlertPushEnqueuesAndLists(t *testing.T) {
 	// silently coerced to "all".
 	cliErrContains(t, dbPath, "audience must be", "alert", "push", idArg, "--audience", "everyone")
 }
+
+// TestAlertTranslateRejectsEnglish pins that --language en (in any case) is a
+// clear usage error. The schema refuses an "en" translation row, and before
+// this check the CLI surfaced the raw CHECK constraint failure. The check runs
+// before the alert is looked up, so no alert is needed.
+func TestAlertTranslateRejectsEnglish(t *testing.T) {
+	t.Parallel()
+	dbPath, _ := newDB(t)
+	for _, lang := range []string{"en", "EN", " en "} {
+		cliErrContains(t, dbPath, "non-English", "alert", "translate", "1", "--language", lang, "--header", "Hello")
+	}
+}
