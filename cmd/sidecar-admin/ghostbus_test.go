@@ -116,10 +116,10 @@ func TestGhostBusExportRejectsNaiveSince(t *testing.T) {
 	}
 }
 
-// TestGhostBusExportMissingRegionFlag pins that a missing (or explicit
-// zero) --region is a usage error, not a "region 0: not found" store
-// lookup -- --since alone must not satisfy the flag-parsing check that
-// used to let this fall through to the store.
+// TestGhostBusExportMissingRegionFlag pins that a missing --region is a
+// usage error, not a "region 0: not found" store lookup -- --since alone
+// must not satisfy the flag-parsing check that used to let this fall
+// through to the store.
 func TestGhostBusExportMissingRegionFlag(t *testing.T) {
 	t.Parallel()
 	dbPath, store := newDB(t)
@@ -139,13 +139,43 @@ func TestGhostBusExportMissingRegionFlag(t *testing.T) {
 	if _, _, err := cli(t, dbPath, "ghostbus", "export", "--region", "1", "unexpected"); err == nil || err.Error() != wantUsage {
 		t.Errorf("trailing argument err = %v, want %q", err, wantUsage)
 	}
-	if _, _, err := cli(t, dbPath, "ghostbus", "export", "--region", "0"); err == nil || err.Error() != wantUsage {
-		t.Errorf("--region 0 err = %v, want %q", err, wantUsage)
-	}
 
-	// A nonzero, nonexistent region must still surface the store's
+	// A nonexistent region must still surface the store's
 	// not-found error, not the usage message.
 	if _, _, err := cli(t, dbPath, "ghostbus", "export", "--region", "999"); err == nil || !strings.Contains(err.Error(), "region") {
 		t.Errorf("unknown region err = %v, want an error mentioning region", err)
+	}
+}
+
+// TestGhostBusExportRegionZero pins that --region 0 exports Tampa Bay's
+// reports: 0 is a real directory id, so the flag's presence, not its value,
+// decides whether it was given.
+func TestGhostBusExportRegionZero(t *testing.T) {
+	t.Parallel()
+	dbPath, store := newDB(t)
+	seedGhostBusRegion(t, store.Regions(), 0, "America/New_York")
+
+	created := time.Date(2026, 8, 10, 9, 0, 0, 0, time.UTC)
+	if _, err := store.GhostBus().Create(context.Background(), ghostbus.NewReport{
+		RegionID:            0,
+		PublicID:            "tok_tampa_00000000001",
+		UserIdentifier:      "user-a",
+		TripIdentifier:      "trip-tampa",
+		ServiceDate:         created.UnixMilli(),
+		WaitDurationMinutes: 15,
+	}, created); err != nil {
+		t.Fatalf("create report: %v", err)
+	}
+
+	stdout, _, err := cli(t, dbPath, "ghostbus", "export", "--region", "0")
+	if err != nil {
+		t.Fatalf("export --region 0: %v", err)
+	}
+	rows, err := csv.NewReader(strings.NewReader(stdout)).ReadAll()
+	if err != nil {
+		t.Fatalf("parse csv: %v (stdout=%q)", err, stdout)
+	}
+	if len(rows) != 2 || rows[1][0] != "tok_tampa_00000000001" {
+		t.Fatalf("rows = %v, want header + the Tampa Bay report", rows)
 	}
 }

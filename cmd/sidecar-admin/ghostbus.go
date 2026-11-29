@@ -34,7 +34,8 @@ func ghostBusCmd(ctx context.Context, stdout io.Writer, store *sqlite.Store, arg
 	if fs.NArg() != 0 {
 		return errors.New(ghostBusExportUsage)
 	}
-	if *regionID == 0 {
+	// Test presence, not the value: 0 is a real region (Tampa Bay).
+	if !visitedFlags(fs)["region"] {
 		return errors.New(ghostBusExportUsage)
 	}
 	region, err := store.Regions().Get(ctx, *regionID)
