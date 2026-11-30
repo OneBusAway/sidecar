@@ -77,8 +77,12 @@ type Store struct {
 // pragmas and transaction mode as production. The parameters this design
 // depends on:
 //
+//	_pragma=busy_timeout(5000)  block briefly rather than failing on a lock;
+//	                            listed first so it is in effect before
+//	                            journal_mode(WAL) is negotiated on connect
+//	                            on any modernc.org/sqlite version honoring
+//	                            _pragma order (v1.56.0 sorts it first anyway)
 //	_pragma=journal_mode(WAL)   server reads and CLI writes coexist
-//	_pragma=busy_timeout(5000)  block briefly rather than failing on a lock
 //	_pragma=foreign_keys(ON)    SQLite disables FK enforcement by default,
 //	                            without which ON DELETE CASCADE silently
 //	                            does nothing
@@ -89,7 +93,7 @@ type Store struct {
 //	                            (design spec surveys 2.6); ReadOnly
 //	                            transactions are unaffected (modernc tx.go)
 func dsn(path string) string {
-	return path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)&_txlock=immediate"
+	return path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_txlock=immediate"
 }
 
 // Open connects to the database at path with the parameters dsn documents.
