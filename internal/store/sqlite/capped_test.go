@@ -64,18 +64,18 @@ func TestCreateResponseCappedConcurrentSameUser(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			_, err := capper.CreateResponseCapped(ctx, surveys.NewResponse{
+			_, cerr := capper.CreateResponseCapped(ctx, surveys.NewResponse{
 				SurveyID: s.ID, PublicID: "pub-" + strconv.Itoa(i), UserIdentifier: user, Answers: []surveys.Answer{},
 			}, now, maxPerRider)
 			switch {
-			case err == nil:
+			case cerr == nil:
 				success.Add(1)
-			case errors.Is(err, surveys.ErrTooManyResponses):
+			case errors.Is(cerr, surveys.ErrTooManyResponses):
 				tooMany.Add(1)
 			default:
 				other.Add(1)
 				otherMu.Lock()
-				otherE = append(otherE, err)
+				otherE = append(otherE, cerr)
 				otherMu.Unlock()
 			}
 		}(i)
