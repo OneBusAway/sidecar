@@ -2,11 +2,14 @@
 // tracker. It hangs off slog rather than off call sites so that every
 // existing Logger.Error in a handler or background loop becomes a tracked
 // event with no per-site wiring, and so that tests can observe reporting
-// through a fake Reporter instead of a network.
+// through a fake Reporter instead of a network. The one per-site decision
+// is the level: work cut off by its context's cancellation (shutdown, a
+// client going away) should log at CancelLevel(ctx, err) instead of Error.
 package errreport
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 )
 
@@ -83,4 +86,32 @@ func (h *Handler) WithGroup(name string) slog.Handler {
 	c.next = h.next.WithGroup(name)
 	c.group = h.key(name)
 	return &c
+}
+
+// CancelLevel is the slog level to log err at, where err came from work run
+// under ctx. A failure caused by cancellation is what every in-flight call
+// reports when the process is shutting down (a deploy's SIGTERM cancels the
+// root context), so it is logged at Warn and never reaches the tracker. Any
+// error wrapping context.Canceled counts, whether or not ctx itself is done:
+// that is also how a cache waiter reports its caller going away. Everything
+// else, including context.DeadlineExceeded -- a per-request
+// timeout is a real failure -- is slog.LevelError.
+//
+// The error alone is not enough to recognize a shutdown: the root context
+// comes from signal.NotifyContext, which since Go 1.26 cancels with a cause
+// describing the signal, and net/http reports context.Cause(ctx) rather than
+// context.Canceled -- so a push cut off by SIGTERM wraps only the
+// "terminated signal received" cause. Matching err against ctx's own cause
+// catches that while leaving an unrelated failure on a cancelled ctx at Error.
+func CancelLevel(ctx context.Context, err error) slog.Level {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return slog.LevelError
+	}
+	if errors.Is(err, context.Canceled) {
+		return slog.LevelWarn
+	}
+	if errors.Is(ctx.Err(), context.Canceled) && errors.Is(err, context.Cause(ctx)) {
+		return slog.LevelWarn
+	}
+	return slog.LevelError
 }

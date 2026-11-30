@@ -343,7 +343,7 @@ func TestWeatherRegionLookupFailureIs500(t *testing.T) {
 	}
 }
 
-// TestWeatherLogsCancellationAtWarnOnly exercises slogLevelForUpstreamErr
+// TestWeatherLogsCancellationAtWarnOnly exercises the errreport.CancelLevel choice
 // through the actual handler and a capturing slog.Handler, and separately
 // pins the ErrNoProvider branch's own message and level. Without this test,
 // every log call in weatherHandler.forecast's error paths could be silenced

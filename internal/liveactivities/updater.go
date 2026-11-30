@@ -12,6 +12,7 @@ import (
 
 	"github.com/OneBusAway/sidecar/internal/cache"
 	"github.com/OneBusAway/sidecar/internal/deliveries"
+	"github.com/OneBusAway/sidecar/internal/errreport"
 	"github.com/OneBusAway/sidecar/internal/obaapi"
 	"github.com/OneBusAway/sidecar/internal/push"
 	"github.com/OneBusAway/sidecar/internal/regions"
@@ -80,7 +81,7 @@ func (u *Updater) CheckAll(ctx context.Context) {
 	started := u.Now()
 	rows, err := u.Repo.List(ctx)
 	if err != nil {
-		u.Logger.Error("liveactivities: list", "err", err)
+		u.Logger.Log(ctx, errreport.CancelLevel(ctx, err), "liveactivities: list", "err", err)
 		return
 	}
 	// The stop cache exists to share one upstream call across every
@@ -187,7 +188,7 @@ func (u *Updater) check(ctx context.Context, la LiveActivity, lookup regionLooku
 	if err != nil {
 		// Leave the row; next cycle retries. Not a §6.3 failure: the
 		// upstream is fine, our transport is not.
-		u.Logger.Error("liveactivities: update push failed", "region_id", la.RegionID, "err", err)
+		u.Logger.Log(ctx, errreport.CancelLevel(ctx, err), "liveactivities: update push failed", "region_id", la.RegionID, "err", err)
 		return
 	}
 	// Record the later of now and ts: when pushTimestamp bumped past now
@@ -200,7 +201,7 @@ func (u *Updater) check(ctx context.Context, la LiveActivity, lookup regionLooku
 		recordedAt = ts
 	}
 	if err := u.Repo.RecordPush(ctx, la.ID, state, recordedAt); err != nil {
-		u.Logger.Error("liveactivities: record push", "region_id", la.RegionID, "err", err)
+		u.Logger.Log(ctx, errreport.CancelLevel(ctx, err), "liveactivities: record push", "region_id", la.RegionID, "err", err)
 	}
 }
 
@@ -296,7 +297,7 @@ func (u *Updater) end(ctx context.Context, la LiveActivity, reason string) {
 	// to the old token, which is what the rotation retired -- harmless.
 	deleted, err := u.Repo.DeleteByID(ctx, la.ID, la.Revision)
 	if err != nil {
-		u.Logger.Error("liveactivities: delete ended activity", "region_id", la.RegionID, "err", err)
+		u.Logger.Log(ctx, errreport.CancelLevel(ctx, err), "liveactivities: delete ended activity", "region_id", la.RegionID, "err", err)
 		return
 	}
 	if !deleted {

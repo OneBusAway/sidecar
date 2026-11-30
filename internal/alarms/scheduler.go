@@ -10,6 +10,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/OneBusAway/sidecar/internal/deliveries"
+	"github.com/OneBusAway/sidecar/internal/errreport"
 	"github.com/OneBusAway/sidecar/internal/obaapi"
 	"github.com/OneBusAway/sidecar/internal/push"
 	"github.com/OneBusAway/sidecar/internal/pushreg"
@@ -80,7 +81,7 @@ func (s *Scheduler) CheckAll(ctx context.Context) {
 	started := s.Now()
 	pending, err := s.Repo.ListDue(ctx, started, SweepBatch)
 	if err != nil {
-		s.Logger.Error("alarms: list pending", "err", err)
+		s.Logger.Log(ctx, errreport.CancelLevel(ctx, err), "alarms: list pending", "err", err)
 		return
 	}
 	if len(pending) == SweepBatch {
@@ -247,7 +248,7 @@ func (s *Scheduler) check(ctx context.Context, alarm Alarm, lookup regionLookup)
 		if err != nil {
 			// Keep the alarm: it retries next cycle until the departure
 			// passes. At-least-once beats losing the wake-up (spec §12).
-			s.Logger.Error("alarms: push send failed", "region_id", alarm.RegionID, "err", err)
+			s.Logger.Log(ctx, errreport.CancelLevel(ctx, err), "alarms: push send failed", "region_id", alarm.RegionID, "err", err)
 			return
 		}
 		// Delete only after the send returned: a crash in the gap re-fires,
@@ -295,7 +296,7 @@ func (s *Scheduler) send(ctx context.Context, alarm Alarm, n push.Notification) 
 // next cycle otherwise.
 func (s *Scheduler) deleteFired(ctx context.Context, alarm Alarm) {
 	if err := s.Repo.DeleteByID(ctx, alarm.ID); err != nil {
-		s.Logger.Error("alarms: delete fired alarm", "region_id", alarm.RegionID, "alarm_id", alarm.ID, "err", err)
+		s.Logger.Log(ctx, errreport.CancelLevel(ctx, err), "alarms: delete fired alarm", "region_id", alarm.RegionID, "alarm_id", alarm.ID, "err", err)
 		return
 	}
 	s.firedMu.Lock()
