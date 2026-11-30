@@ -702,3 +702,33 @@ func TestDescribeTransportFailureConnectionRefusedPlatforms(t *testing.T) {
 		})
 	}
 }
+
+// TestDescribeTransportFailureConnectionResetPlatforms pins that a reset
+// classifies as "connection reset" on every platform, including Winsock
+// WSAECONNRESET (errno 10054) on Windows.
+func TestDescribeTransportFailureConnectionResetPlatforms(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		cause error
+	}{
+		{"syscall.ECONNRESET", syscall.ECONNRESET},
+		{"Winsock WSAECONNRESET (10054)", syscall.Errno(10054)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := &url.Error{
+				Op:  "Post",
+				URL: "http://gorush.internal:8088/api/push",
+				Err: &net.OpError{
+					Op:  "read",
+					Net: "tcp",
+					Err: &os.SyscallError{Syscall: "wsarecv", Err: tc.cause},
+				},
+			}
+			if got := describeTransportFailure(err); got != "connection reset" {
+				t.Errorf("describeTransportFailure(%v) = %q, want %q", err, got, "connection reset")
+			}
+		})
+	}
+}
