@@ -326,3 +326,31 @@ func TestWriteReportsCSV_MalformedSnapshotBlanksDerivedColumns(t *testing.T) {
 		t.Errorf("snapshot_status = %q, want %q", got, SnapshotCaptured)
 	}
 }
+
+// TestReportRowEmptyLastKnownLocationFallsBackToPositionDistance pins the
+// end-to-end CSV effect: a non-nil but empty lastKnownLocation must not
+// blank vehicle_last_lat/vehicle_last_lon or vehicle_distance_from_stop_m
+// when status.position is complete, and must never emit "NaN".
+func TestReportRowEmptyLastKnownLocationFallsBackToPositionDistance(t *testing.T) {
+	snap := `{"status":{"phase":"in_progress","lastKnownLocation":{},"position":{"lat":47.61,"lon":-122.34}},"display":{"stop_lat":47.668,"stop_lon":-122.376}}`
+	row := reportRow(Report{PublicID: "p", TripIdentifier: "t", ServiceDate: 0, SnapshotJSON: snap}, time.UTC, nil)
+	col := func(name string) string {
+		for i, h := range ghostBusHeader {
+			if h == name {
+				return row[i]
+			}
+		}
+		t.Fatalf("no column %s", name)
+		return ""
+	}
+	if col("vehicle_last_lat") != "47.61" || col("vehicle_last_lon") != "-122.34" {
+		t.Errorf("vehicle position = %q,%q; want fallback to status.position 47.61,-122.34", col("vehicle_last_lat"), col("vehicle_last_lon"))
+	}
+	d := col("vehicle_distance_from_stop_m")
+	if d == "" || d == "NaN" {
+		t.Fatalf("vehicle_distance_from_stop_m = %q, want a finite distance", d)
+	}
+	if _, err := strconv.ParseFloat(d, 64); err != nil {
+		t.Fatalf("vehicle_distance_from_stop_m = %q not a number: %v", d, err)
+	}
+}

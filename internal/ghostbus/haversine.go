@@ -15,5 +15,9 @@ func HaversineMeters(lat1, lon1, lat2, lon2 float64) float64 {
 	dLon := toRad(lon2 - lon1)
 	a := math.Sin(dLat/2)*math.Sin(dLat/2) +
 		math.Cos(toRad(lat1))*math.Cos(toRad(lat2))*math.Sin(dLon/2)*math.Sin(dLon/2)
+	// a is mathematically in [0,1], but IEEE-754 rounding can push it just
+	// outside (e.g. a hair above 1 for antipodal points); math.Asin then
+	// returns NaN, which would be emitted verbatim. Clamp before Asin(Sqrt).
+	a = max(0.0, min(1.0, a))
 	return 2 * earthRadiusM * math.Asin(math.Sqrt(a))
 }
