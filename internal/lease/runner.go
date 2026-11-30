@@ -137,9 +137,7 @@ func (r *Runner) Run(ctx context.Context, l Loop) {
 		case <-poller.C:
 			st.renew(ctx)
 		case <-st.ticker.C:
-			if st.holding {
-				st.startTick(ctx)
-			}
+			st.intervalFire(ctx)
 		case _, ok := <-st.l.Wake:
 			st.wake(ctx, ok)
 		}
@@ -162,6 +160,9 @@ type loopState struct {
 	// store blip does not read as a fresh acquisition.
 	leaseHeld   bool
 	lastRenewed time.Time
+	// tickMissed is set when an interval fire lands while a transient
+	// Acquire error has paused the loop, so recovery runs it at once.
+	tickMissed bool
 	// running is non-nil while a cycle is in flight (a nil channel never
 	// selects). A cycle runs on its own goroutine so Run keeps renewing the
 	// lease underneath it: a holder that is busy is alive, and a cycle
@@ -182,7 +183,7 @@ type loopState struct {
 func (st *loopState) renew(ctx context.Context) {
 	now := st.r.Now()
 	ok, err := st.r.Repo.Acquire(ctx, st.l.Name, st.r.Holder, now, st.ttl)
-	was := st.leaseHeld
+	was := st.leaseHeld && now.Sub(st.lastRenewed) < st.ttl
 	switch {
 	case errors.Is(err, context.Canceled):
 		// Shutdown: the ctx.Done branch is about to run Release.
@@ -191,7 +192,7 @@ func (st *loopState) renew(ctx context.Context) {
 		// Conservative: a store we cannot reach is one we cannot renew
 		// through either, so assume the lease is lost until it answers.
 		st.r.Logger.Warn("lease: acquire failed; loop paused until the store answers", "loop", st.l.Name, "err", err)
-	case !ok && st.holding:
+	case !ok && st.leaseHeld:
 		st.r.Logger.Warn("lease: lost to another process", "loop", st.l.Name, "held_for", now.Sub(st.lastRenewed))
 	}
 	if err == nil {
@@ -213,6 +214,7 @@ func (st *loopState) renew(ctx context.Context) {
 		st.holding = false
 		if now.Sub(st.lastRenewed) >= st.ttl {
 			st.leaseHeld = false
+			st.tickMissed = false
 		}
 	}
 	// A failed Acquire on its own proves nothing -- the row is still ours
@@ -223,8 +225,26 @@ func (st *loopState) renew(ctx context.Context) {
 	}
 	if st.holding && !was {
 		st.r.Logger.Info("lease: acquired", "loop", st.l.Name, "holder", st.r.Holder)
+		st.tickMissed = false
 		st.startTick(ctx)
 		st.ticker.Reset(st.interval)
+	} else if st.holding && st.tickMissed {
+		st.tickMissed = false
+		st.startTick(ctx)
+	}
+	if !st.leaseHeld {
+		st.tickMissed = false
+	}
+}
+
+// intervalFire handles an interval ticker fire.
+func (st *loopState) intervalFire(ctx context.Context) {
+	if st.holding {
+		st.startTick(ctx)
+		return
+	}
+	if st.leaseHeld {
+		st.tickMissed = true
 	}
 }
 
