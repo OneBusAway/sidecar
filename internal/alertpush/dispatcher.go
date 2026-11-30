@@ -330,7 +330,9 @@ func (d *Dispatcher) recordAttempt(ctx context.Context, log *slog.Logger, id int
 		return
 	}
 	if attempts >= MaxAttempts {
-		log.Log(ctx, errreport.CancelLevel(ctx, sendErr), "alertpush: giving up", "attempts", attempts, "err", sendErr)
+		// Always Error, whatever sendErr was: RecordAttempt just succeeded on
+		// ctx, so this is not a shutdown, and the push is now failed for good.
+		log.Error("alertpush: giving up", "attempts", attempts, "err", sendErr)
 		d.complete(ctx, log, id, StatusFailed, sendErr.Error())
 		return
 	}
