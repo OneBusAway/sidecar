@@ -123,20 +123,12 @@ func TestEnglishFirstAndFreshTranslationsEmitted(t *testing.T) {
 
 	got := alerts.BuildFeed([]alerts.Alert{a}, opts()).GetEntity()[0].GetAlert().GetHeaderText().GetTranslation()
 
-	want := []struct{ lang, text string }{
+	// sorted by tag, so output is byte-stable
+	assertTranslations(t, got, []wantTranslation{
 		{"en", "Link delayed"},
-		{"es", "Link retrasado"}, // sorted by tag, so output is byte-stable
+		{"es", "Link retrasado"},
 		{"fr", "Link retarde"},
-	}
-	if len(got) != len(want) {
-		t.Fatalf("translation count = %d, want %d", len(got), len(want))
-	}
-	for i, w := range want {
-		if got[i].GetLanguage() != w.lang || got[i].GetText() != w.text {
-			t.Errorf("translation[%d] = (%q, %q), want (%q, %q)",
-				i, got[i].GetLanguage(), got[i].GetText(), w.lang, w.text)
-		}
-	}
+	})
 }
 
 func TestEnglishTranslationIsSkipped(t *testing.T) {
@@ -154,10 +146,19 @@ func TestEnglishTranslationIsSkipped(t *testing.T) {
 	// English appears exactly once (from englishOnly); no duplicate "en" from
 	// a stored "en"/"EN" row, and " es " normalizes to "es" and sorts after
 	// "en".
-	want := []struct{ lang, text string }{
+	assertTranslations(t, got, []wantTranslation{
 		{"en", "Link delayed"},
 		{"es", "Link retrasado"},
-	}
+	})
+}
+
+// wantTranslation is one expected translation pair in assertTranslations.
+type wantTranslation struct{ lang, text string }
+
+// assertTranslations checks got has exactly want, in order, by language/tag
+// and text.
+func assertTranslations(t *testing.T, got []*gtfs.TranslatedString_Translation, want []wantTranslation) {
+	t.Helper()
 	if len(got) != len(want) {
 		t.Fatalf("translation count = %d, want %d: %+v", len(got), len(want), got)
 	}
