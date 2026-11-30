@@ -284,6 +284,15 @@ func isConnectionRefused(err error) bool {
 	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, wsaECONNREFUSED)
 }
 
+// wsaECONNRESET is Winsock's WSAECONNRESET, errno 10054.
+const wsaECONNRESET = syscall.Errno(10054)
+
+// isConnectionReset reports whether err wraps a connection reset, including
+// Winsock WSAECONNRESET (10054) on Windows.
+func isConnectionReset(err error) bool {
+	return errors.Is(err, syscall.ECONNRESET) || errors.Is(err, wsaECONNRESET)
+}
+
 // describeTransportFailure names the class of a transport failure in words
 // that carry no address.
 func describeTransportFailure(err error) string {
@@ -296,7 +305,7 @@ func describeTransportFailure(err error) string {
 		return "timed out"
 	case isConnectionRefused(err):
 		return "connection refused"
-	case errors.Is(err, syscall.ECONNRESET):
+	case isConnectionReset(err):
 		return "connection reset"
 	case errors.As(err, &dnsErr):
 		return "host lookup failed"

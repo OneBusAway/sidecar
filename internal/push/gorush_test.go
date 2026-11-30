@@ -669,21 +669,23 @@ func TestGorushStampsNotifIDOnSendAndLiveActivity(t *testing.T) {
 	}
 }
 
-// TestDescribeTransportFailureConnectionRefusedPlatforms pins that a
-// connection-refused error classifies as "connection refused" on every
-// platform. On Windows a failed dial carries Winsock WSAECONNREFUSED (errno
+// TestDescribeTransportFailureErrnoPlatforms pins that connection-refused and
+// connection-reset errors classify the same on every platform. On Windows a failed dial carries Winsock WSAECONNREFUSED (errno
 // 10061), which does not match syscall.ECONNREFUSED there -- syscall's
 // ECONNREFUSED on Windows is an invented placeholder, not 10061 -- so
 // classification must match 10061 explicitly. The chain mimics net/http's
 // *url.Error -> *net.OpError -> *os.SyscallError -> errno wrapping.
-func TestDescribeTransportFailureConnectionRefusedPlatforms(t *testing.T) {
+func TestDescribeTransportFailureErrnoPlatforms(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		cause error
+		want  string
 	}{
-		{"syscall.ECONNREFUSED", syscall.ECONNREFUSED},
-		{"Winsock WSAECONNREFUSED (10061)", syscall.Errno(10061)},
+		{"syscall.ECONNREFUSED", syscall.ECONNREFUSED, "connection refused"},
+		{"Winsock WSAECONNREFUSED (10061)", syscall.Errno(10061), "connection refused"},
+		{"syscall.ECONNRESET", syscall.ECONNRESET, "connection reset"},
+		{"Winsock WSAECONNRESET (10054)", syscall.Errno(10054), "connection reset"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -696,8 +698,8 @@ func TestDescribeTransportFailureConnectionRefusedPlatforms(t *testing.T) {
 					Err: &os.SyscallError{Syscall: "connect", Err: tc.cause},
 				},
 			}
-			if got := describeTransportFailure(err); got != "connection refused" {
-				t.Errorf("describeTransportFailure(%v) = %q, want %q", err, got, "connection refused")
+			if got := describeTransportFailure(err); got != tc.want {
+				t.Errorf("describeTransportFailure(%v) = %q, want %q", err, got, tc.want)
 			}
 		})
 	}
