@@ -139,6 +139,36 @@ func TestEnglishFirstAndFreshTranslationsEmitted(t *testing.T) {
 	}
 }
 
+func TestEnglishTranslationIsSkipped(t *testing.T) {
+	t.Parallel()
+
+	a := base()
+	a.Translations = []alerts.Translation{
+		{Language: "en", Field: alerts.FieldHeader, Text: "Link delayed", SourceSHA256: alerts.SourceHash(a.HeaderText)},
+		{Language: "EN", Field: alerts.FieldHeader, Text: "Link delayed", SourceSHA256: alerts.SourceHash(a.HeaderText)},
+		{Language: " es ", Field: alerts.FieldHeader, Text: "Link retrasado", SourceSHA256: alerts.SourceHash(a.HeaderText)},
+	}
+
+	got := alerts.BuildFeed([]alerts.Alert{a}, opts()).GetEntity()[0].GetAlert().GetHeaderText().GetTranslation()
+
+	// English appears exactly once (from englishOnly); no duplicate "en" from
+	// a stored "en"/"EN" row, and " es " normalizes to "es" and sorts after
+	// "en".
+	want := []struct{ lang, text string }{
+		{"en", "Link delayed"},
+		{"es", "Link retrasado"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("translation count = %d, want %d: %+v", len(got), len(want), got)
+	}
+	for i, w := range want {
+		if got[i].GetLanguage() != w.lang || got[i].GetText() != w.text {
+			t.Errorf("translation[%d] = (%q, %q), want (%q, %q)",
+				i, got[i].GetLanguage(), got[i].GetText(), w.lang, w.text)
+		}
+	}
+}
+
 func TestStaleTranslationWithheld(t *testing.T) {
 	t.Parallel()
 
