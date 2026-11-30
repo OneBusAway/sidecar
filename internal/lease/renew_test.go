@@ -75,6 +75,16 @@ func (h *renewHarness) renew(at time.Time) {
 	h.st.renew(context.Background())
 }
 
+// waitTick waits for one tick, failing instead of hanging if none comes.
+func (h *renewHarness) waitTick(t *testing.T) {
+	t.Helper()
+	select {
+	case <-h.ticked:
+	case <-time.After(time.Second):
+		t.Fatalf("no tick; logs:\n%s", h.logs.String())
+	}
+}
+
 // acquiredCount is how many times "lease: acquired" has been logged.
 func (h *renewHarness) acquiredCount() int { return strings.Count(h.logs.String(), "lease: acquired") }
 
@@ -114,6 +124,9 @@ func TestRenewTransientAcquireErrorDoesNotReacquire(t *testing.T) {
 	if got := h.acquiredCount(); got != 1 {
 		t.Fatalf("lease: acquired logged %d times after acquisition, want 1", got)
 	}
+	// A short interval left in place stands in for "not reset": a reset to
+	// st.interval (one minute) would stop it firing within the test.
+	h.st.ticker.Reset(20 * time.Millisecond)
 
 	// renew 2: transient Acquire error within the TTL. Nothing ticks; the
 	// in-flight window is not cancelled; holding is paused, not reset.
@@ -136,6 +149,11 @@ func TestRenewTransientAcquireErrorDoesNotReacquire(t *testing.T) {
 	}
 	if !h.st.holding {
 		t.Fatal("not holding after a recovered renewal")
+	}
+	select {
+	case <-h.st.ticker.C:
+	case <-time.After(time.Second):
+		t.Fatal("recovery from a transient Acquire error reset the interval ticker")
 	}
 }
 
@@ -162,11 +180,82 @@ func TestRenewOutageBeyondTTLReacquires(t *testing.T) {
 
 	h.renew(h.base.Add(3 * time.Minute))
 
-	<-h.ticked // fresh-acquisition tick
+	h.waitTick(t) // fresh-acquisition tick
 	if got := h.acquiredCount(); got != 2 {
 		t.Fatalf("lease: acquired logged %d times, want 2 (re-acquisition after the TTL lapsed); logs:\n%s", got, h.logs.String())
 	}
 	if n := h.ticks.Load(); n != 2 {
 		t.Fatalf("ticked %d times, want 2 (fresh acquisition ticks at once)", n)
+	}
+}
+
+// TestRenewSuccessAfterLapsedTTLReacquires pins that a success arriving
+// after the TTL ran out counts as a fresh acquisition even when the error
+// renewals before it all landed inside the TTL.
+func TestRenewSuccessAfterLapsedTTLReacquires(t *testing.T) {
+	t.Parallel()
+	h := newRenewHarness(t, []acquireResult{
+		{ok: true},
+		{ok: false, err: errors.New("store blip")},
+		{ok: true},
+	})
+
+	h.acquireFirstTick(t)
+	h.renew(h.base.Add(30 * time.Second))
+	h.renew(h.base.Add(70 * time.Second))
+
+	h.waitTick(t)
+	if got := h.acquiredCount(); got != 2 {
+		t.Fatalf("lease: acquired logged %d times, want 2 (the TTL lapsed before the success); logs:\n%s", got, h.logs.String())
+	}
+}
+
+// TestRenewLossAfterBlipIsLogged pins that losing the lease to a peer is
+// logged even when the renewal before it failed.
+func TestRenewLossAfterBlipIsLogged(t *testing.T) {
+	t.Parallel()
+	h := newRenewHarness(t, []acquireResult{
+		{ok: true},
+		{ok: false, err: errors.New("store blip")},
+		{ok: false},
+	})
+
+	h.acquireFirstTick(t)
+	h.renew(h.base.Add(10 * time.Second))
+	h.renew(h.base.Add(20 * time.Second))
+
+	if !strings.Contains(h.logs.String(), "lease: lost to another process") {
+		t.Fatalf("loss after a blip was not logged; logs:\n%s", h.logs.String())
+	}
+}
+
+// TestRenewRunsIntervalFireSkippedDuringBlip pins that an interval fire
+// skipped while a transient error paused the loop runs on recovery, without
+// counting as a fresh acquisition.
+func TestRenewRunsIntervalFireSkippedDuringBlip(t *testing.T) {
+	t.Parallel()
+	h := newRenewHarness(t, []acquireResult{
+		{ok: true},
+		{ok: false, err: errors.New("store blip")},
+		{ok: true},
+		{ok: true},
+	})
+
+	h.acquireFirstTick(t)
+	h.renew(h.base.Add(10 * time.Second))
+	h.st.intervalFire(context.Background())
+	h.renew(h.base.Add(20 * time.Second))
+
+	h.waitTick(t)
+	if got := h.acquiredCount(); got != 1 {
+		t.Fatalf("lease: acquired logged %d times, want 1; logs:\n%s", got, h.logs.String())
+	}
+	<-h.st.running
+	h.st.tickDone()
+	h.renew(h.base.Add(30 * time.Second))
+	select {
+	case <-h.ticked:
+		t.Fatal("the skipped fire ran twice")
+	case <-time.After(50 * time.Millisecond):
 	}
 }
