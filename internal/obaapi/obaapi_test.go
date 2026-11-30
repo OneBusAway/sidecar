@@ -432,6 +432,7 @@ type arrivalServer struct {
 	status    int
 	entry     map[string]any
 	routes    []map[string]any
+	trips     []map[string]any
 	// nullBody serves a 200 whose entire body is the literal JSON `null` --
 	// the shape the live Puget Sound server produces for an unknown
 	// trip/service-date pair, which the SDK decodes into a nil response
@@ -461,9 +462,13 @@ func newArrivalServer(t *testing.T, status int, entry map[string]any, routes []m
 		if routes == nil {
 			routes = []map[string]any{}
 		}
+		trips := s.trips
+		if trips == nil {
+			trips = []map[string]any{}
+		}
 		writeOBA(w, map[string]any{
 			"entry":      s.entry,
-			"references": map[string]any{"agencies": []any{}, "routes": routes, "situations": []any{}, "stops": []any{}, "stopTimes": []any{}, "trips": []any{}},
+			"references": map[string]any{"agencies": []any{}, "routes": routes, "situations": []any{}, "stops": []any{}, "stopTimes": []any{}, "trips": trips},
 		})
 	})
 	s.Server = httptest.NewServer(mux)
@@ -553,6 +558,25 @@ func TestArrivalAndDeparture_RouteShortNameFromReferences(t *testing.T) {
 				t.Errorf("RouteShortName = %q, want %q", got.RouteShortName, tc.want)
 			}
 		})
+	}
+}
+
+func TestArrivalAndDeparture_TripHeadsignFromReferences(t *testing.T) {
+	// The entry carries no tripHeadsign, so it has to come out of
+	// references.trips, as it does for ArrivalsAndDeparturesForStop.
+	// Without it, alarm creation falls back to the generic message.
+	entry := map[string]any{"tripId": "1_1", "routeId": "1_100224", "routeShortName": "44"}
+	srv := newArrivalServer(t, 0, entry, nil)
+	srv.trips = []map[string]any{{"id": "1_1", "routeId": "1_100224", "tripHeadsign": "Ballard"}}
+
+	got, err := New("", srv.Client(), slog.New(slog.DiscardHandler)).
+		ArrivalAndDeparture(context.Background(), testRegion(srv.URL, sentinelKey),
+			DepartureQuery{StopID: "1_100", TripID: "1_1", ServiceDate: 1})
+	if err != nil {
+		t.Fatalf("ArrivalAndDeparture: %v", err)
+	}
+	if got.TripHeadsign != "Ballard" {
+		t.Errorf("TripHeadsign = %q, want Ballard", got.TripHeadsign)
 	}
 }
 
