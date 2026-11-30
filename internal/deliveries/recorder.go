@@ -6,6 +6,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/OneBusAway/sidecar/internal/errreport"
 )
 
 const (
@@ -355,7 +357,7 @@ func (r *Recorder) Prune(ctx context.Context) {
 	for {
 		n, err := r.repo.PruneBatch(ctx, cutoff, PruneBatchSize)
 		if err != nil {
-			r.logger.Error("deliveries: prune failed", "pruned", total, "err", err)
+			r.logger.Log(ctx, errreport.CancelLevel(err), "deliveries: prune failed", "pruned", total, "err", err)
 			return
 		}
 		total += n

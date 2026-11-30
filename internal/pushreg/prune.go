@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"time"
+
+	"github.com/OneBusAway/sidecar/internal/errreport"
 )
 
 // Prune is one pruning pass: it deletes registrations unseen for maxAge
@@ -19,7 +21,7 @@ import (
 func Prune(ctx context.Context, repo Repository, maxAge time.Duration, now func() time.Time, logger *slog.Logger) {
 	n, err := repo.Prune(ctx, now().Add(-maxAge))
 	if err != nil {
-		logger.Error("pushreg: prune", "err", err)
+		logger.Log(ctx, errreport.CancelLevel(err), "pushreg: prune", "err", err)
 		return
 	}
 	if n > 0 {

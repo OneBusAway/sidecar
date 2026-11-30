@@ -7,6 +7,7 @@ package errreport
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 )
 
@@ -83,4 +84,17 @@ func (h *Handler) WithGroup(name string) slog.Handler {
 	c.next = h.next.WithGroup(name)
 	c.group = h.key(name)
 	return &c
+}
+
+// CancelLevel is the slog level to log err at. A failure caused by context
+// cancellation is what every in-flight call reports when the process is
+// shutting down (a deploy's SIGTERM cancels the root context), so it is
+// logged at Warn and never reaches the tracker. Everything else, including
+// context.DeadlineExceeded -- a per-request timeout is a real failure -- is
+// slog.LevelError. An error that wraps both is treated as a real failure.
+func CancelLevel(err error) slog.Level {
+	if errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		return slog.LevelWarn
+	}
+	return slog.LevelError
 }

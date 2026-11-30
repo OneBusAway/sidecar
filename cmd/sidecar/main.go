@@ -308,7 +308,7 @@ func run(stdout, stderr io.Writer, args []string) (err error) {
 	client := regions.NewClient(*regionsURL, regions.DefaultClientOptions())
 	loops.Go(ctx, lease.Loop{Name: "regions-sync", Interval: *refresh, Tick: func(ctx context.Context) {
 		if syncErr := regions.Sync(ctx, client, store.Regions(), time.Now); syncErr != nil {
-			logger.Error("regions: sync failed", "error", syncErr)
+			logger.Log(ctx, errreport.CancelLevel(syncErr), "regions: sync failed", "error", syncErr)
 		}
 	}})
 
