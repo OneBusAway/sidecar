@@ -61,7 +61,7 @@ type SnapshotScheduler struct {
 func (s *SnapshotScheduler) CheckAll(ctx context.Context) {
 	pending, err := s.Repo.ListPendingSnapshots(ctx, snapshotBatchSize)
 	if err != nil {
-		s.Logger.Log(ctx, errreport.CancelLevel(err), "ghostbus: list pending snapshots", "err", err)
+		s.Logger.Log(ctx, errreport.CancelLevel(ctx, err), "ghostbus: list pending snapshots", "err", err)
 		return
 	}
 	// One region fetch per region per cycle. The error is cached alongside
@@ -122,7 +122,7 @@ func (s *SnapshotScheduler) capture(ctx context.Context, rep Report, region *reg
 		return
 	}
 	if err := s.Repo.MarkSnapshotCaptured(ctx, rep.ID, string(snap), s.Now()); err != nil {
-		s.Logger.Log(ctx, errreport.CancelLevel(err), "ghostbus: mark snapshot captured", "region_id", rep.RegionID, "err", err)
+		s.Logger.Log(ctx, errreport.CancelLevel(ctx, err), "ghostbus: mark snapshot captured", "region_id", rep.RegionID, "err", err)
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 
 	"github.com/OneBusAway/sidecar/internal/liveactivities"
 	"github.com/OneBusAway/sidecar/internal/obaapi"
+	"github.com/OneBusAway/sidecar/internal/push"
 	"github.com/OneBusAway/sidecar/internal/regions"
 )
 
@@ -89,5 +90,37 @@ func TestShutdownCancellationLogsBelowError(t *testing.T) {
 				t.Errorf("level = %s, want %s", got, tc.want)
 			}
 		})
+	}
+}
+
+// cancelingSender stands in for a gorush request cut off by SIGTERM: it
+// cancels the root context with a cause, as signal.NotifyContext does since
+// Go 1.26, and returns what net/http then reports -- the cause, not
+// context.Canceled.
+type cancelingSender struct {
+	cancel context.CancelCauseFunc
+	cause  error
+}
+
+func (s cancelingSender) SendLiveActivity(ctx context.Context, _ push.LiveActivityPush) error {
+	s.cancel(s.cause)
+	return fmt.Errorf("push: gorush request failed: %w", context.Cause(ctx))
+}
+
+func TestSignalCauseCancellationLogsBelowError(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	h := newHarness(t, &fakeSender{}, activity(1, "1_570"))
+	var buf syncBuffer
+	u := liveactivities.NewUpdater(h.repo,
+		fakeRegions{regions: map[int64]regions.Region{1: {ID: 1, OBABaseURL: "https://example.org/", OBAAPIKey: "k"}}},
+		&fakeOBA{fn: func(obaapi.StopArrivalsQuery) ([]obaapi.StopArrival, error) {
+			return []obaapi.StopArrival{upcoming(5 * time.Minute)}, nil
+		}}, cancelingSender{cancel: cancel, cause: errors.New("terminated signal received")},
+		h.clk.now, slog.New(slog.NewTextHandler(&buf, nil)))
+	h.clk.advance(time.Minute)
+	u.CheckAll(ctx)
+	if got := logsAt(t, buf.String(), "liveactivities: update push failed"); got != "level=WARN" {
+		t.Errorf("level = %s, want level=WARN", got)
 	}
 }

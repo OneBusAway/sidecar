@@ -21,7 +21,7 @@ import (
 func Prune(ctx context.Context, repo Repository, maxAge time.Duration, now func() time.Time, logger *slog.Logger) {
 	n, err := repo.Prune(ctx, now().Add(-maxAge))
 	if err != nil {
-		logger.Log(ctx, errreport.CancelLevel(err), "pushreg: prune", "err", err)
+		logger.Log(ctx, errreport.CancelLevel(ctx, err), "pushreg: prune", "err", err)
 		return
 	}
 	if n > 0 {

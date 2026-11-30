@@ -86,14 +86,27 @@ func (h *Handler) WithGroup(name string) slog.Handler {
 	return &c
 }
 
-// CancelLevel is the slog level to log err at. A failure caused by context
-// cancellation is what every in-flight call reports when the process is
-// shutting down (a deploy's SIGTERM cancels the root context), so it is
-// logged at Warn and never reaches the tracker. Everything else, including
-// context.DeadlineExceeded -- a per-request timeout is a real failure -- is
-// slog.LevelError. An error that wraps both is treated as a real failure.
-func CancelLevel(err error) slog.Level {
-	if errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+// CancelLevel is the slog level to log err at, where err came from work run
+// under ctx. A failure caused by ctx's cancellation is what every in-flight
+// call reports when the process is shutting down (a deploy's SIGTERM cancels
+// the root context), so it is logged at Warn and never reaches the tracker.
+// Everything else, including context.DeadlineExceeded -- a per-request
+// timeout is a real failure -- is slog.LevelError.
+//
+// The error alone is not enough to recognize a shutdown: the root context
+// comes from signal.NotifyContext, which since Go 1.26 cancels with a cause
+// describing the signal, and net/http reports context.Cause(ctx) rather than
+// context.Canceled -- so a push cut off by SIGTERM wraps only the
+// "terminated signal received" cause. Matching err against ctx's own cause
+// catches that while leaving an unrelated failure on a cancelled ctx at Error.
+func CancelLevel(ctx context.Context, err error) slog.Level {
+	if err == nil || errors.Is(err, context.DeadlineExceeded) {
+		return slog.LevelError
+	}
+	if errors.Is(err, context.Canceled) {
+		return slog.LevelWarn
+	}
+	if errors.Is(ctx.Err(), context.Canceled) && errors.Is(err, context.Cause(ctx)) {
 		return slog.LevelWarn
 	}
 	return slog.LevelError

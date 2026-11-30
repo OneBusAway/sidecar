@@ -95,7 +95,7 @@ func (d *Dispatcher) RunOnce(ctx context.Context) {
 	}
 	claimed, err := d.Repo.Claim(ctx, now, stuckBefore)
 	if err != nil {
-		d.Logger.Log(ctx, errreport.CancelLevel(err), "alertpush: claim", "err", err)
+		d.Logger.Log(ctx, errreport.CancelLevel(ctx, err), "alertpush: claim", "err", err)
 		return
 	}
 	if adopting {
@@ -326,11 +326,11 @@ func BatchOutcomes(tokens []string, res push.BatchResult, sendErr error) []deliv
 func (d *Dispatcher) recordAttempt(ctx context.Context, log *slog.Logger, id int64, sendErr error) {
 	attempts, err := d.Repo.RecordAttempt(ctx, id, sendErr.Error(), d.Now())
 	if err != nil {
-		log.Log(ctx, errreport.CancelLevel(err), "alertpush: record attempt", "err", err, "attempt_err", sendErr)
+		log.Log(ctx, errreport.CancelLevel(ctx, err), "alertpush: record attempt", "err", err, "attempt_err", sendErr)
 		return
 	}
 	if attempts >= MaxAttempts {
-		log.Log(ctx, errreport.CancelLevel(sendErr), "alertpush: giving up", "attempts", attempts, "err", sendErr)
+		log.Log(ctx, errreport.CancelLevel(ctx, sendErr), "alertpush: giving up", "attempts", attempts, "err", sendErr)
 		d.complete(ctx, log, id, StatusFailed, sendErr.Error())
 		return
 	}
@@ -343,7 +343,7 @@ func (d *Dispatcher) recordAttempt(ctx context.Context, log *slog.Logger, id int
 func (d *Dispatcher) complete(ctx context.Context, log *slog.Logger, id int64, status Status, lastError string) {
 	ok, err := d.Repo.MarkCompleted(ctx, id, status, lastError, d.Now())
 	if err != nil {
-		log.Log(ctx, errreport.CancelLevel(err), "alertpush: mark completed", "status", status, "err", err)
+		log.Log(ctx, errreport.CancelLevel(ctx, err), "alertpush: mark completed", "status", status, "err", err)
 		return
 	}
 	if !ok {
