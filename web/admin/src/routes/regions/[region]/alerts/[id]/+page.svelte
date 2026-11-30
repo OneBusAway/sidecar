@@ -193,12 +193,18 @@
 	 * navigations, and only <AlertForm> is inside {#key}; these $state
 	 * would otherwise persist from the previous alert (a stale error banner,
 	 * a half-typed translation, or a chosen push audience on a different
-	 * alert). `alert.id` is tracked; the writes don't re-trigger. (Here,
-	 * not inside {#key}, because {#key} re-creates only its contents, not
-	 * this component's script-level $state.)
+	 * alert). `alertId` is a separate primitive $derived, so the effect
+	 * re-runs ONLY when the id actually changes -- not on every
+	 * invalidateAll() reload that hands back a new alert object with the
+	 * same id (publish/unpublish, translation/push updates, the in-flight
+	 * push poll), which would otherwise wipe in-progress edits. The writes
+	 * don't re-trigger. (Here, not inside {#key}, because {#key}
+	 * re-creates only its contents, not this component's script-level
+	 * $state.)
 	 */
+	const alertId = $derived(alert.id);
 	$effect(() => {
-		void alert.id; // re-run on navigation to a different alert
+		void alertId; // re-run only when the id actually changes
 		actionError = '';
 		tLanguage = '';
 		tHeader = '';

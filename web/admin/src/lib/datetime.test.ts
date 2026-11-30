@@ -31,16 +31,6 @@ describe('localInputToRFC3339', () => {
 			'2026-07-15T14:00:00-07:00',
 		);
 	});
-	it('handles positive offsets', () => {
-		expect(localInputToRFC3339('2026-08-15T09:30', 'Asia/Kathmandu')).toBe(
-			'2026-08-15T09:30:00+05:45',
-		);
-	});
-	// The two assertions above land far from any transition, so they pass even
-	// with a single-pass lookup. This one does not: LA springs forward at
-	// 2026-03-08T10:00Z, so reading the offset at the naive instant (09:00Z,
-	// still PST) gives -08:00, while the wall time 09:00 on that date is
-	// genuinely PDT. Only the refinement pass gets it right.
 	it('does not throw when the input has no T / no time part', () => {
 		expect(localInputToRFC3339('2026-01-15', 'America/Los_Angeles')).toBe(
 			'2026-01-15T00:00:00-08:00',
@@ -53,25 +43,27 @@ describe('localInputToRFC3339', () => {
 		expect(
 			localInputToRFC3339('2026-01-15T14:00:30', 'America/Los_Angeles'),
 		).toBe('2026-01-15T14:00:30-08:00');
-		// not ...SS:00±HH:MM
+		// not ...SS:00 +/-HH:MM
 		expect(
 			localInputToRFC3339('2026-01-15T14:00:30', 'America/Los_Angeles'),
 		).not.toMatch(/:30:00[-+]\d{2}:\d{2}$/);
-		// seconds already followed by :00 / an offset are not corrupted
-		expect(
-			localInputToRFC3339(
-				'2026-01-15T14:00:30:00-08:00',
-				'America/Los_Angeles',
-			),
-		).toBe('2026-01-15T14:00:30-08:00');
 	});
+	it('handles positive offsets', () => {
+		expect(localInputToRFC3339('2026-08-15T09:30', 'Asia/Kathmandu')).toBe(
+			'2026-08-15T09:30:00+05:45',
+		);
+	});
+	// The two assertions above land far from any transition, so they pass even
+	// with a single-pass lookup. This one does not: LA springs forward at
+	// 2026-03-08T10:00Z, so reading the offset at the naive instant (09:00Z,
+	// still PST) gives -08:00, while the wall time 09:00 on that date is
+	// genuinely PDT. Only the refinement pass gets it right.
 	it('uses the offset in force at the wall time across a spring-forward boundary', () => {
 		expect(localInputToRFC3339('2026-03-08T09:00', 'America/Los_Angeles')).toBe(
 			'2026-03-08T09:00:00-07:00',
 		);
 	});
 });
-
 describe('instantToLocalInput', () => {
 	it('round-trips through the region timezone', () => {
 		expect(

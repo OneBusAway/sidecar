@@ -221,4 +221,21 @@ describe('edit page: per-alert transient state resets on navigation', () => {
 			'',
 		);
 	});
+
+	it('keeps a half-typed translation on a same-id reload (invalidateAll)', async () => {
+		const user = userEvent.setup();
+		const page = mount(alert({ id: 7 }));
+		const lang = screen.getByPlaceholderText('es') as HTMLInputElement;
+		await user.type(lang, 'es');
+		expect(lang.value).toBe('es');
+
+		// Same alert id, fresh object: publish/unpublish, a translation/push
+		// change, or a 3s in-flight-push poll re-reads the SAME alert.
+		page.serverWillReturn(alert({ id: 7 }));
+		await invalidateAllMock();
+
+		expect((screen.getByPlaceholderText('es') as HTMLInputElement).value).toBe(
+			'es',
+		);
+	});
 });
