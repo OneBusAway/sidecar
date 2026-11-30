@@ -40,6 +40,7 @@ services:
     disk:
       name: sidecar-staging-data
       mountPath: /data
+      # Staging's delivery history is tiny; production is sized up instead.
       sizeGB: 1
     envVars:
       - fromGroup: sidecar-staging-shared

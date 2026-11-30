@@ -43,6 +43,9 @@ func TestStagingBlueprintMirrorsProduction(t *testing.T) {
 		{"name: sidecar\n", "name: sidecar-staging\n"},
 		{"name: gorush\n", "name: gorush-staging\n"},
 		{"name: sidecar-data", "name: sidecar-staging-data"},
+		// Production's disk is sized for its delivery history; staging's
+		// traffic fits the 1 GB minimum.
+		{"      # 5 GB, not 1: push_deliveries (30-day retention) grows ~33 MB a day at\n      # current traffic and levels off near 1 GB, and Litestream keeps its\n      # own working copy beside the database. Render can grow a disk in\n      # place but never shrink it.\n      sizeGB: 5", "      # Staging's delivery history is tiny; production is sized up instead.\n      sizeGB: 1"},
 		{"      - key: GORUSH_IOS_PRODUCTION\n        value: \"true\"", "      - key: GORUSH_IOS_PRODUCTION\n        value: \"false\""},
 		{"      - key: SIDECAR_GORUSH_URL\n        value: gorush:8088", "      - key: SIDECAR_GORUSH_URL\n        value: gorush-staging:8088"},
 		{"      - key: SIDECAR_SENTRY_ENVIRONMENT\n        value: production", "      - key: SIDECAR_SENTRY_ENVIRONMENT\n        value: staging"},

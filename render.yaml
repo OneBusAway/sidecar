@@ -40,7 +40,11 @@ services:
     disk:
       name: sidecar-data
       mountPath: /data
-      sizeGB: 1
+      # 5 GB, not 1: push_deliveries (30-day retention) grows ~33 MB a day at
+      # current traffic and levels off near 1 GB, and Litestream keeps its
+      # own working copy beside the database. Render can grow a disk in
+      # place but never shrink it.
+      sizeGB: 5
     envVars:
       - fromGroup: sidecar-shared
       - key: PORT
