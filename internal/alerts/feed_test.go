@@ -118,10 +118,12 @@ func TestEnglishFirstAndFreshTranslationsEmitted(t *testing.T) {
 	a := base()
 	a.Translations = []alerts.Translation{
 		{Language: "fr", Field: alerts.FieldHeader, Text: "Link retarde", SourceSHA256: alerts.SourceHash(a.HeaderText)},
-		{Language: "es", Field: alerts.FieldHeader, Text: "Link retrasado", SourceSHA256: alerts.SourceHash(a.HeaderText)},
+		// " es " (with spaces) is normalized/trimmed to "es" by NormalizeLanguage;
+		// the expected output tag is "es", so reverting &fresh[i].lang to
+		// &fresh[i].t.Language would emit " es " and make this test fail.
+		{Language: " es ", Field: alerts.FieldHeader, Text: "Link retrasado", SourceSHA256: alerts.SourceHash(a.HeaderText)},
 		// English appears exactly once (from englishOnly); a stored
-		// "en"/"EN" row is skipped (no duplicate English), and " es "
-		// above is normalized/trimmed.
+		// "en"/"EN" row is skipped so it does not produce a duplicate.
 		{Language: "en", Field: alerts.FieldHeader, Text: "Link delayed", SourceSHA256: alerts.SourceHash(a.HeaderText)},
 		{Language: "EN", Field: alerts.FieldHeader, Text: "Link delayed", SourceSHA256: alerts.SourceHash(a.HeaderText)},
 	}
