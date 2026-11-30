@@ -375,4 +375,3 @@ func TestFeedMarshalsBothEncodings(t *testing.T) {
 		t.Fatalf("proto.Marshal: %v", err)
 	}
 }
-
