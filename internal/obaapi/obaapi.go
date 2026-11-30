@@ -71,10 +71,10 @@ type DepartureQuery struct {
 
 // Departure is the slice of the OBA response alarms need.
 type Departure struct {
-	RouteShortName         string
-	TripHeadsign           string
-	ScheduledDepartureTime int64 // epoch ms
-	PredictedDepartureTime int64 // epoch ms; 0 = no realtime
+	RouteShortName         string // entry value, else references.routes shortName/longName
+	TripHeadsign           string // entry value, else references.trips tripHeadsign
+	ScheduledDepartureTime int64  // epoch ms
+	PredictedDepartureTime int64  // epoch ms; 0 = no realtime
 	Predicted              bool
 }
 
@@ -416,7 +416,7 @@ func (c *client) ArrivalAndDeparture(ctx context.Context, region regions.Region,
 
 	return Departure{
 		RouteShortName:         routeShortNameFallback(resp.Data.References.Routes, entry.RouteID, entry.RouteShortName),
-		TripHeadsign:           entry.TripHeadsign,
+		TripHeadsign:           tripHeadsignFallback(resp.Data.References.Trips, entry.TripID, entry.TripHeadsign),
 		ScheduledDepartureTime: entry.ScheduledDepartureTime,
 		PredictedDepartureTime: entry.PredictedDepartureTime,
 		Predicted:              entry.Predicted,
