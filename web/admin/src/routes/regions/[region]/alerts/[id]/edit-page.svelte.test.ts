@@ -205,3 +205,20 @@ describe('edit page: translations table', () => {
 		expect(row('Pont').queryByText('Stale')).toBeNull();
 	});
 });
+
+describe('edit page: per-alert transient state resets on navigation', () => {
+	it('clears a half-typed translation when navigating to a different alert id', async () => {
+		const user = userEvent.setup();
+		const page = mount(alert({ id: 7 }));
+		const lang = screen.getByPlaceholderText('es') as HTMLInputElement;
+		await user.type(lang, 'es');
+		expect(lang.value).toBe('es');
+
+		page.serverWillReturn(alert({ id: 8, header: 'Other alert' }));
+		await invalidateAllMock();
+
+		expect((screen.getByPlaceholderText('es') as HTMLInputElement).value).toBe(
+			'',
+		);
+	});
+});
