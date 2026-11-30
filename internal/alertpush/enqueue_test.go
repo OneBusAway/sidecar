@@ -130,6 +130,62 @@ func TestEnqueueRejectsInFlight(t *testing.T) {
 	}
 }
 
+// TestEnqueueRejectsUnknownAudience pins that a non-empty audience that is
+// neither "all" nor "test" is rejected with ErrInvalidAudience before any
+// work. Previously Enqueue defaulted only "" to AudienceAll and never
+// called ParseAudience, so an unrecognized value (e.g. "ALL", "everyone")
+// was not audience == AudienceAll, skipping the SC-27 all-device cooldown,
+// counted as the whole audience (only AudienceTest filters to test
+// registrations), and reached Repo.Create, which would attempt to store
+// the unrecognized string -- where CountReachingAllPushesSince
+// (audience = 'all') would miss it for future cooldown accounting --
+// relying on the SQLite CHECK (audience IN ('all','test')) to fail
+// opaquely. Rejection must happen in the application, nothing inserted,
+// and all-device cooldown accounting must not move.
+func TestEnqueueRejectsUnknownAudience(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.register(t, "tok", false)
+	a := f.alert(t, true, false)
+
+	before, err := f.store.AlertPushes().ListByAlert(ctx, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	countBefore, err := f.store.AlertPushes().CountReachingAllSince(ctx, a.RegionID, base.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, bad := range []alertpush.Audience{"ALL", "everyone", "all-devices", "Test", "testing", "alll", "all test", " audience"} {
+		// A clean invalid-audience rejection: not cooldown, empty-audience,
+		// in-flight, or a store error, and it can't slip past anything.
+		if _, badErr := f.enq.Enqueue(ctx, a.ID, bad, nil, base); !errors.Is(badErr, alertpush.ErrInvalidAudience) {
+			t.Fatalf("Enqueue(%q) err = %v, want ErrInvalidAudience", bad, badErr)
+		}
+	}
+
+	after, err := f.store.AlertPushes().ListByAlert(ctx, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != len(before) {
+		t.Fatalf("a rejected audience inserted a push: %d -> %d rows", len(before), len(after))
+	}
+	countAfter, err := f.store.AlertPushes().CountReachingAllSince(ctx, a.RegionID, base.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if countAfter != countBefore {
+		t.Fatalf("a rejected audience changed all-device cooldown accounting: %d -> %d", countBefore, countAfter)
+	}
+	for _, p := range after {
+		if p.Audience != alertpush.AudienceAll && p.Audience != alertpush.AudienceTest {
+			t.Fatalf("stored a push with unrecognized audience %q", p.Audience)
+		}
+	}
+}
+
 // finish moves every queued push to sent, so the in-flight rule (one push
 // per alert at a time) is out of the way of the cooldown assertions.
 func (f fixture) finish(t *testing.T, now time.Time, submitted bool) {

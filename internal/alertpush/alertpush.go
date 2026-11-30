@@ -11,7 +11,6 @@ package alertpush
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -74,7 +73,11 @@ const (
 	AudienceTest Audience = "test"
 )
 
-// ParseAudience maps a request value onto an Audience; empty means all.
+// ParseAudience maps a request value onto an Audience; empty means all,
+// surrounding whitespace is ignored, and anything but "all"/"test" is
+// ErrInvalidAudience. Enqueuer.Enqueue applies this to its audience
+// argument so an unrecognized non-empty value can neither fan out to all
+// devices nor bypass the "all"-audience cooldown and accounting.
 func ParseAudience(s string) (Audience, error) {
 	switch strings.TrimSpace(s) {
 	case "", string(AudienceAll):
@@ -82,7 +85,7 @@ func ParseAudience(s string) (Audience, error) {
 	case string(AudienceTest):
 		return AudienceTest, nil
 	}
-	return "", fmt.Errorf("audience must be %q or %q", AudienceAll, AudienceTest)
+	return "", ErrInvalidAudience
 }
 
 // Message is one language's push copy.
@@ -154,13 +157,16 @@ type NewPush struct {
 	Messages Messages
 }
 
-// Sentinel errors. The HTTP layer maps them to 404/409/409/409/409.
+// Sentinel errors. The HTTP layer maps them to 404/409/409/409/409;
+// ErrInvalidAudience (like ErrInvalidMessages) is a 400.
 var (
 	ErrNotFound      = errors.New("alert push not found")
 	ErrInFlight      = errors.New("a push for this alert is already queued or sending")
 	ErrTerminal      = errors.New("alert push already completed")
 	ErrNotPublished  = errors.New("alert is not published")
 	ErrEmptyAudience = errors.New("no registered devices in the audience")
+	// ErrInvalidAudience rejects an audience that is neither "all" nor "test".
+	ErrInvalidAudience = errors.New(`audience must be "all" or "test"`)
 	// ErrCooldown refuses an "all" push that would exceed the SC-27 cooldown.
 	ErrCooldown = errors.New("push cooldown")
 )
