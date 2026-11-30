@@ -22,3 +22,21 @@ func TestHaversineMeters(t *testing.T) {
 		t.Errorf("antipodal distance = %f, want ~20015000", far)
 	}
 }
+
+// TestHaversineMetersAntipodalNoNaN pins the clamp of the haversine
+// central-angle-squared `a` to [0,1] before math.Asin(math.Sqrt(a)).
+// `a` is mathematically <= 1, but IEEE-754 rounding can push it a hair
+// above 1 for antipodal points, and math.Asin(>1) is NaN, which would be
+// emitted verbatim. (0,0,0,180) happens to land exactly on 1; this
+// antipodal pair rounds `a` to 1.0000000000000004 without the clamp.)
+func TestHaversineMetersAntipodalNoNaN(t *testing.T) {
+	// Antipode of (lat, lon) is (-lat, lon+180).
+	got := HaversineMeters(45.291145695562648, -49.360320746409997, -45.291145695562648, 130.639679253590002)
+	if math.IsNaN(got) || math.IsInf(got, 0) {
+		t.Fatalf("antipodal distance = %v, want a finite value", got)
+	}
+	// Half the great circle: pi * earthRadiusM ~= 20,015,086.796 m.
+	if math.Abs(got-math.Pi*earthRadiusM) > 1.0 {
+		t.Errorf("antipodal distance = %f, want ~%f", got, math.Pi*earthRadiusM)
+	}
+}
