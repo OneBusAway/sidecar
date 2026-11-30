@@ -1,11 +1,10 @@
 package httpapi
 
 import (
-	"context"
 	"errors"
-	"log/slog"
 	"net/http"
 
+	"github.com/OneBusAway/sidecar/internal/errreport"
 	"github.com/OneBusAway/sidecar/internal/obaapi"
 )
 
@@ -37,34 +36,16 @@ func (h *vehiclesHandler) search(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, obaapi.ErrNotConfigured):
 			h.deps.Logger.Warn("httpapi: vehicle search not configured", "region_id", region.ID)
 		default:
-			level := slogLevelForUpstreamErr(err)
-			h.deps.Logger.Log(ctx, level, "httpapi: vehicle search", "region_id", region.ID, "err", err)
+			// A client disconnecting mid-request surfaces as context.Canceled
+			// from cache.Get (the upstream fetch itself is detached from the
+			// caller): routine traffic on a search-as-you-type endpoint, so
+			// Warn. A DeadlineExceeded can only be the upstream's own timeout
+			// or a cache budget elapsing -- a real failure, so Error.
+			h.deps.Logger.Log(ctx, errreport.CancelLevel(ctx, err), "httpapi: vehicle search", "region_id", region.ID, "err", err)
 		}
 		w.WriteHeader(http.StatusBadGateway)
 		return
 	}
 
 	writeJSON(w, h.deps.Logger, http.StatusOK, matches)
-}
-
-// slogLevelForUpstreamErr downgrades exactly one case to Warn: a client
-// disconnecting mid-request. cache.Get runs the upstream fetch on a context
-// detached from the caller (see internal/cache's doc comment) and instead
-// selects on the caller's own ctx.Done(), so a disconnect surfaces here as
-// context.Canceled from cache.Get itself -- it never reaches the upstream
-// client at all. That is routine traffic on a search-as-you-type or
-// polled endpoint, not an operational signal, and logging it at Error would
-// drown out the failures worth paging on. Shared by every handler in this
-// package whose upstream call runs through a cache.Cache (vehicles, weather).
-//
-// context.DeadlineExceeded is deliberately excluded from that demotion: since
-// the fetch is detached from the caller, the only way this error occurs is
-// the upstream client's own per-attempt timeout or a cache budget elapsing on
-// the detached context -- i.e. the upstream is genuinely slow or down, which
-// is exactly what an operator needs to see at Error.
-func slogLevelForUpstreamErr(err error) slog.Level {
-	if errors.Is(err, context.Canceled) {
-		return slog.LevelWarn
-	}
-	return slog.LevelError
 }

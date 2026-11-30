@@ -7,28 +7,21 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/OneBusAway/sidecar/internal/liveactivities"
-	"github.com/OneBusAway/sidecar/internal/obaapi"
 	"github.com/OneBusAway/sidecar/internal/push"
-	"github.com/OneBusAway/sidecar/internal/regions"
 )
 
-// syncBuffer is a goroutine-safe log sink (checks run concurrently).
-type syncBuffer struct {
-	mu sync.Mutex
-	b  bytes.Buffer
+// captureLogs points the harness's updater at a text log it returns. A
+// plain buffer is enough: slog's handler serializes the concurrent checks'
+// writes, and the tests read only after CheckAll returns.
+func (h *harness) captureLogs() *bytes.Buffer {
+	var buf bytes.Buffer
+	h.u.Logger = slog.New(slog.NewTextHandler(&buf, nil))
+	return &buf
 }
-
-func (s *syncBuffer) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.Write(p)
-}
-func (s *syncBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
 
 // recordPushFailRepo fails RecordPush with err.
 type recordPushFailRepo struct {
@@ -68,8 +61,7 @@ func TestShutdownCancellationLogsBelowError(t *testing.T) {
 	for _, tc := range cases {
 		t.Run("update push/"+tc.name, func(t *testing.T) {
 			h := newHarness(t, &fakeSender{err: tc.err}, activity(1, "1_570"))
-			var buf syncBuffer
-			h.u.Logger = slog.New(slog.NewTextHandler(&buf, nil))
+			buf := h.captureLogs()
 			h.cycle()
 			if got := logsAt(t, buf.String(), "liveactivities: update push failed"); got != tc.want {
 				t.Errorf("level = %s, want %s", got, tc.want)
@@ -77,15 +69,9 @@ func TestShutdownCancellationLogsBelowError(t *testing.T) {
 		})
 		t.Run("record push/"+tc.name, func(t *testing.T) {
 			h := newHarness(t, &fakeSender{}, activity(1, "1_570"))
-			repo := recordPushFailRepo{fakeRepo: h.repo, err: tc.err}
-			var buf syncBuffer
-			u := liveactivities.NewUpdater(repo,
-				fakeRegions{regions: map[int64]regions.Region{1: {ID: 1, OBABaseURL: "https://example.org/", OBAAPIKey: "k"}}},
-				&fakeOBA{fn: func(obaapi.StopArrivalsQuery) ([]obaapi.StopArrival, error) {
-					return []obaapi.StopArrival{upcoming(5 * time.Minute)}, nil
-				}}, h.sender, h.clk.now, slog.New(slog.NewTextHandler(&buf, nil)))
-			h.clk.advance(time.Minute)
-			u.CheckAll(context.Background())
+			h.u.Repo = recordPushFailRepo{fakeRepo: h.repo, err: tc.err}
+			buf := h.captureLogs()
+			h.cycle()
 			if got := logsAt(t, buf.String(), "liveactivities: record push"); got != tc.want {
 				t.Errorf("level = %s, want %s", got, tc.want)
 			}
@@ -110,16 +96,11 @@ func (s cancelingSender) SendLiveActivity(ctx context.Context, _ push.LiveActivi
 func TestSignalCauseCancellationLogsBelowError(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
-	h := newHarness(t, &fakeSender{}, activity(1, "1_570"))
-	var buf syncBuffer
-	u := liveactivities.NewUpdater(h.repo,
-		fakeRegions{regions: map[int64]regions.Region{1: {ID: 1, OBABaseURL: "https://example.org/", OBAAPIKey: "k"}}},
-		&fakeOBA{fn: func(obaapi.StopArrivalsQuery) ([]obaapi.StopArrival, error) {
-			return []obaapi.StopArrival{upcoming(5 * time.Minute)}, nil
-		}}, cancelingSender{cancel: cancel, cause: errors.New("terminated signal received")},
-		h.clk.now, slog.New(slog.NewTextHandler(&buf, nil)))
+	h := newHarness(t, nil, activity(1, "1_570"))
+	h.u.Sender = cancelingSender{cancel: cancel, cause: errors.New("terminated signal received")}
+	buf := h.captureLogs()
 	h.clk.advance(time.Minute)
-	u.CheckAll(ctx)
+	h.u.CheckAll(ctx)
 	if got := logsAt(t, buf.String(), "liveactivities: update push failed"); got != "level=WARN" {
 		t.Errorf("level = %s, want level=WARN", got)
 	}

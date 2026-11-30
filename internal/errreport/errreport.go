@@ -2,7 +2,9 @@
 // tracker. It hangs off slog rather than off call sites so that every
 // existing Logger.Error in a handler or background loop becomes a tracked
 // event with no per-site wiring, and so that tests can observe reporting
-// through a fake Reporter instead of a network.
+// through a fake Reporter instead of a network. The one per-site decision
+// is the level: work cut off by its context's cancellation (shutdown, a
+// client going away) should log at CancelLevel(ctx, err) instead of Error.
 package errreport
 
 import (
@@ -100,7 +102,7 @@ func (h *Handler) WithGroup(name string) slog.Handler {
 // "terminated signal received" cause. Matching err against ctx's own cause
 // catches that while leaving an unrelated failure on a cancelled ctx at Error.
 func CancelLevel(ctx context.Context, err error) slog.Level {
-	if err == nil || errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.DeadlineExceeded) {
 		return slog.LevelError
 	}
 	if errors.Is(err, context.Canceled) {
