@@ -602,4 +602,3 @@ func TestSurveyResponse_ErrTooManyResponses422(t *testing.T) {
 		t.Fatalf("body = %s, want the per-rider message", rec.Body.String())
 	}
 }
-
