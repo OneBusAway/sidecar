@@ -89,10 +89,12 @@ func (h *Handler) WithGroup(name string) slog.Handler {
 }
 
 // CancelLevel is the slog level to log err at, where err came from work run
-// under ctx. A failure caused by ctx's cancellation is what every in-flight
-// call reports when the process is shutting down (a deploy's SIGTERM cancels
-// the root context), so it is logged at Warn and never reaches the tracker.
-// Everything else, including context.DeadlineExceeded -- a per-request
+// under ctx. A failure caused by cancellation is what every in-flight call
+// reports when the process is shutting down (a deploy's SIGTERM cancels the
+// root context), so it is logged at Warn and never reaches the tracker. Any
+// error wrapping context.Canceled counts, whether or not ctx itself is done:
+// that is also how a cache waiter reports its caller going away. Everything
+// else, including context.DeadlineExceeded -- a per-request
 // timeout is a real failure -- is slog.LevelError.
 //
 // The error alone is not enough to recognize a shutdown: the root context
