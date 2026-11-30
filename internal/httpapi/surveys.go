@@ -240,16 +240,10 @@ func (h *surveysHandler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The per-rider cap is enforced atomically inside the write transaction
-	// (CappedCreator.CreateResponseCapped), not only by the
-	// CountResponsesByUser pre-check above: concurrent creates from the same
-	// user can't race past it. Repositories that can't enforce it fall
-	// back to CreateResponse.
-	var resp surveys.Response
-	if capper, ok := h.deps.Surveys.(surveys.CappedCreator); ok {
-		resp, err = capper.CreateResponseCapped(r.Context(), in, h.deps.Now(), limit)
-	} else {
-		resp, err = h.deps.Surveys.CreateResponse(r.Context(), in, h.deps.Now())
-	}
+	// (Repository.CreateResponseCapped), not only by the
+	// CountResponsesByUser pre-check above: concurrent creates from the
+	// same user can't race past it.
+	resp, err := h.deps.Surveys.CreateResponseCapped(r.Context(), in, h.deps.Now(), limit)
 	if err != nil {
 		if errors.Is(err, surveys.ErrNotFound) {
 			writeJSONError(w, h.deps.Logger, http.StatusNotFound, surveyNotFoundBody)
