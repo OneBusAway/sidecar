@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -46,6 +48,10 @@ func RunSurveyRepository(t *testing.T, newStore newSurveyStoreFunc) {
 	t.Run("DeleteCascadesQuestions", func(t *testing.T) { testDeleteCascadesQuestions(t, newStore) })
 	t.Run("ResponseCreateGet", func(t *testing.T) { testResponseCreateGet(t, newStore) })
 	t.Run("ResponseCreateUnknownSurvey", func(t *testing.T) { testResponseCreateUnknownSurvey(t, newStore) })
+	t.Run("CreateResponseCappedEnforcesPerRiderCap", func(t *testing.T) { testCreateResponseCapped(t, newStore) })
+	t.Run("CreateResponseCappedNonPositiveMeansNoCap", func(t *testing.T) { testCreateResponseCappedNoCap(t, newStore) })
+	t.Run("CreateResponseCappedUnknownSurvey", func(t *testing.T) { testCreateResponseCappedUnknownSurvey(t, newStore) })
+	t.Run("CreateResponseCappedConcurrentSameUser", func(t *testing.T) { testCreateResponseCappedConcurrentSameUser(t, newStore) })
 	t.Run("AmendMergesByQuestionID", func(t *testing.T) { testAmendMerges(t, newStore) })
 	t.Run("AmendNotFoundAndCap", func(t *testing.T) { testAmendNotFoundAndCap(t, newStore) })
 	t.Run("ConcurrentAmendsBothLand", func(t *testing.T) { testConcurrentAmendsBothLand(t, newStore) })
@@ -833,6 +839,166 @@ func testResponseCreateUnknownSurvey(t *testing.T, newStore newSurveyStoreFunc) 
 	if !errors.Is(err, surveys.ErrNotFound) {
 		t.Fatalf(errWantNotFound, err)
 	}
+}
+
+// testCreateResponseCapped pins the per-rider cap on creates (SC-09,
+// Repository.CreateResponseCapped): a rider already at maxPerRider gets
+// ErrTooManyResponses and nothing is stored, while another rider on the
+// same survey, and the same rider on another survey, are unaffected. The
+// cap is 2, not 1, so "at the cap" is not confused with "has any response".
+func testCreateResponseCapped(t *testing.T, newStore newSurveyStoreFunc) {
+	t.Parallel()
+	repo, regs := newStore(t)
+	ctx := context.Background()
+	st := seedStudy(t, repo, regs, 1)
+	s := mustCreateSurvey(t, repo, st.ID, surveyDef("capped"))
+	other := mustCreateSurvey(t, repo, st.ID, surveyDef("other"))
+	const maxPerRider = 2
+	createCapped := func(surveyID int64, publicID, user string) (surveys.Response, error) {
+		return repo.CreateResponseCapped(ctx, surveys.NewResponse{
+			SurveyID: surveyID, PublicID: publicID, UserIdentifier: user,
+		}, base, maxPerRider)
+	}
+
+	// The cap counts every stored response, not only those written through
+	// CreateResponseCapped: the first goes in uncapped.
+	mustCreateResponse(t, repo, s.ID, "first")
+	created, err := createCapped(s.ID, "second", deviceID)
+	if err != nil {
+		t.Fatalf("create under the cap: %v", err)
+	}
+	if created.SurveyID != s.ID || created.PublicID != "second" || created.UserIdentifier != deviceID || !created.CreatedAt.Equal(base) {
+		t.Errorf("created = %+v", created)
+	}
+	if _, err := repo.GetResponse(ctx, "second"); err != nil {
+		t.Fatalf("GetResponse(second): %v", err)
+	}
+
+	if _, err := createCapped(s.ID, "third", deviceID); !errors.Is(err, surveys.ErrTooManyResponses) {
+		t.Fatalf("create at the cap: err = %v, want ErrTooManyResponses", err)
+	}
+	if _, err := repo.GetResponse(ctx, "third"); !errors.Is(err, surveys.ErrNotFound) {
+		t.Errorf("rejected create was stored: GetResponse(third) err = %v, want ErrNotFound", err)
+	}
+	if n, err := repo.CountResponsesByUser(ctx, s.ID, deviceID); err != nil || n != maxPerRider {
+		t.Errorf("rider's responses = %d, %v; want %d", n, err, maxPerRider)
+	}
+
+	// The cap is per rider and per survey.
+	if _, err := createCapped(s.ID, "rider-2", "device-2"); err != nil {
+		t.Errorf("another rider on the same survey: %v", err)
+	}
+	if _, err := createCapped(other.ID, "other-survey", deviceID); err != nil {
+		t.Errorf("same rider on another survey: %v", err)
+	}
+}
+
+// testCreateResponseCappedNoCap: maxPerRider <= 0 disables the cap, so a
+// rider's creates all land however many responses they already have.
+func testCreateResponseCappedNoCap(t *testing.T, newStore newSurveyStoreFunc) {
+	t.Parallel()
+	repo, regs := newStore(t)
+	ctx := context.Background()
+	st := seedStudy(t, repo, regs, 1)
+	const creates = 3
+	for _, maxPerRider := range []int64{0, -1} {
+		s := mustCreateSurvey(t, repo, st.ID, surveyDef(fmt.Sprintf("uncapped %d", maxPerRider)))
+		for i := range creates {
+			_, err := repo.CreateResponseCapped(ctx, surveys.NewResponse{
+				SurveyID: s.ID, PublicID: fmt.Sprintf("uncapped%d-%d", maxPerRider, i), UserIdentifier: deviceID,
+			}, base, maxPerRider)
+			if err != nil {
+				t.Fatalf("maxPerRider=%d, create %d: %v", maxPerRider, i, err)
+			}
+		}
+		if n, err := repo.CountResponsesByUser(ctx, s.ID, deviceID); err != nil || n != creates {
+			t.Errorf("maxPerRider=%d: rider's responses = %d, %v; want %d", maxPerRider, n, err, creates)
+		}
+	}
+}
+
+// testCreateResponseCappedUnknownSurvey: an unknown survey is ErrNotFound
+// whether or not a cap applies -- not a driver error from the insert's
+// foreign key.
+func testCreateResponseCappedUnknownSurvey(t *testing.T, newStore newSurveyStoreFunc) {
+	t.Parallel()
+	repo, _ := newStore(t)
+	for _, maxPerRider := range []int64{1, 0} {
+		_, err := repo.CreateResponseCapped(context.Background(), surveys.NewResponse{SurveyID: 999, PublicID: "p", UserIdentifier: "d"}, base, maxPerRider)
+		if !errors.Is(err, surveys.ErrNotFound) {
+			t.Fatalf("maxPerRider=%d: "+errWantNotFound, maxPerRider, err)
+		}
+	}
+}
+
+// testCreateResponseCappedConcurrentSameUser pins the cap's atomicity:
+// concurrent creates from one rider with maxPerRider=1 -- exactly one
+// succeeds, the rest get ErrTooManyResponses, and one row is stored. A cap
+// counted outside the write transaction, or by a count that does not
+// serialize with the insert, lets more than one through. One race only
+// rarely interleaves badly, so it is run for many rounds, each with a
+// fresh rider on the same survey. Mutation to trust this test: count the
+// rider's responses before the write transaction begins instead of inside
+// it, and the sqlite adapter fails within a run.
+func testCreateResponseCappedConcurrentSameUser(t *testing.T, newStore newSurveyStoreFunc) {
+	t.Parallel()
+	repo, regs := newStore(t)
+	ctx := context.Background()
+	st := seedStudy(t, repo, regs, 1)
+	s := mustCreateSurvey(t, repo, st.ID, surveyDef("concurrent"))
+
+	const (
+		rounds     = 25
+		goroutines = 8
+	)
+	for round := range rounds {
+		rider := fmt.Sprintf("rider-%d", round)
+		success, tooMany, others := raceCappedCreates(ctx, repo, s.ID, rider, goroutines)
+		if len(others) != 0 {
+			t.Fatalf("round %d: unexpected non-cap errors: %v", round, others)
+		}
+		if success != 1 || tooMany != goroutines-1 {
+			t.Fatalf("round %d: successes = %d, ErrTooManyResponses = %d; want 1 and %d", round, success, tooMany, goroutines-1)
+		}
+		if n, err := repo.CountResponsesByUser(ctx, s.ID, rider); err != nil || n != 1 {
+			t.Fatalf("round %d: stored responses for rider = %d, %v; want 1", round, n, err)
+		}
+	}
+}
+
+// raceCappedCreates releases n concurrent CreateResponseCapped calls with
+// maxPerRider=1 for one rider at once and tallies how they ended.
+func raceCappedCreates(ctx context.Context, repo surveys.Repository, surveyID int64, rider string, n int) (success, tooMany int64, others []error) {
+	var (
+		wg        sync.WaitGroup
+		successes atomic.Int64
+		rejected  atomic.Int64
+		othersMu  sync.Mutex
+		start     = make(chan struct{})
+	)
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, err := repo.CreateResponseCapped(ctx, surveys.NewResponse{
+				SurveyID: surveyID, PublicID: fmt.Sprintf("%s-%d", rider, i), UserIdentifier: rider,
+			}, base, 1)
+			switch {
+			case err == nil:
+				successes.Add(1)
+			case errors.Is(err, surveys.ErrTooManyResponses):
+				rejected.Add(1)
+			default:
+				othersMu.Lock()
+				others = append(others, err)
+				othersMu.Unlock()
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	return successes.Load(), rejected.Load(), others
 }
 
 func testAmendMerges(t *testing.T, newStore newSurveyStoreFunc) {
