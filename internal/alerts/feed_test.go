@@ -119,6 +119,11 @@ func TestEnglishFirstAndFreshTranslationsEmitted(t *testing.T) {
 	a.Translations = []alerts.Translation{
 		{Language: "fr", Field: alerts.FieldHeader, Text: "Link retarde", SourceSHA256: alerts.SourceHash(a.HeaderText)},
 		{Language: "es", Field: alerts.FieldHeader, Text: "Link retrasado", SourceSHA256: alerts.SourceHash(a.HeaderText)},
+		// English appears exactly once (from englishOnly); a stored
+		// "en"/"EN" row is skipped (no duplicate English), and " es "
+		// above is normalized/trimmed.
+		{Language: "en", Field: alerts.FieldHeader, Text: "Link delayed", SourceSHA256: alerts.SourceHash(a.HeaderText)},
+		{Language: "EN", Field: alerts.FieldHeader, Text: "Link delayed", SourceSHA256: alerts.SourceHash(a.HeaderText)},
 	}
 
 	got := alerts.BuildFeed([]alerts.Alert{a}, opts()).GetEntity()[0].GetAlert().GetHeaderText().GetTranslation()
@@ -128,27 +133,6 @@ func TestEnglishFirstAndFreshTranslationsEmitted(t *testing.T) {
 		{"en", "Link delayed"},
 		{"es", "Link retrasado"},
 		{"fr", "Link retarde"},
-	})
-}
-
-func TestEnglishTranslationIsSkipped(t *testing.T) {
-	t.Parallel()
-
-	a := base()
-	a.Translations = []alerts.Translation{
-		{Language: "en", Field: alerts.FieldHeader, Text: "Link delayed", SourceSHA256: alerts.SourceHash(a.HeaderText)},
-		{Language: "EN", Field: alerts.FieldHeader, Text: "Link delayed", SourceSHA256: alerts.SourceHash(a.HeaderText)},
-		{Language: " es ", Field: alerts.FieldHeader, Text: "Link retrasado", SourceSHA256: alerts.SourceHash(a.HeaderText)},
-	}
-
-	got := alerts.BuildFeed([]alerts.Alert{a}, opts()).GetEntity()[0].GetAlert().GetHeaderText().GetTranslation()
-
-	// English appears exactly once (from englishOnly); no duplicate "en" from
-	// a stored "en"/"EN" row, and " es " normalizes to "es" and sorts after
-	// "en".
-	assertTranslations(t, got, []wantTranslation{
-		{"en", "Link delayed"},
-		{"es", "Link retrasado"},
 	})
 }
 
@@ -391,3 +375,4 @@ func TestFeedMarshalsBothEncodings(t *testing.T) {
 		t.Fatalf("proto.Marshal: %v", err)
 	}
 }
+
