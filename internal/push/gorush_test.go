@@ -3,10 +3,12 @@ package push
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -625,7 +627,7 @@ func TestGorushTransportErrorOmitsURL(t *testing.T) {
 		if strings.Contains(msg, host) || strings.Contains(msg, "secret-path-segment") || strings.Contains(msg, "/api/push") {
 			t.Errorf("%s error leaks the gateway URL: %q", name, msg)
 		}
-		if !errors.Is(err, syscall.ECONNREFUSED) || !strings.Contains(msg, "connection refused") {
+		if !isConnectionRefused(err) || !strings.Contains(msg, "connection refused") {
 			t.Errorf("%s error lost its cause: %q", name, msg)
 		}
 	}
@@ -664,5 +666,39 @@ func TestGorushStampsNotifIDOnSendAndLiveActivity(t *testing.T) {
 	}
 	if got := captured()["notif_id"]; got != "delivery:live_activity_update:y" {
 		t.Errorf("SendLiveActivity notif_id = %v", got)
+	}
+}
+
+// TestDescribeTransportFailureConnectionRefusedPlatforms pins that a
+// connection-refused error classifies as "connection refused" on every
+// platform. On Windows a failed dial carries Winsock WSAECONNREFUSED (errno
+// 10061), which does not match syscall.ECONNREFUSED there -- syscall's
+// ECONNREFUSED on Windows is an invented placeholder, not 10061 -- so
+// classification must match 10061 explicitly. The chain mimics net/http's
+// *url.Error -> *net.OpError -> *os.SyscallError -> errno wrapping.
+func TestDescribeTransportFailureConnectionRefusedPlatforms(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		cause error
+	}{
+		{"syscall.ECONNREFUSED", syscall.ECONNREFUSED},
+		{"Winsock WSAECONNREFUSED (10061)", syscall.Errno(10061)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := &url.Error{
+				Op:  "Post",
+				URL: "http://gorush.internal:8088/api/push",
+				Err: &net.OpError{
+					Op:  "dial",
+					Net: "tcp",
+					Err: &os.SyscallError{Syscall: "connect", Err: tc.cause},
+				},
+			}
+			if got := describeTransportFailure(err); got != "connection refused" {
+				t.Errorf("describeTransportFailure(%v) = %q, want %q", err, got, "connection refused")
+			}
+		})
 	}
 }

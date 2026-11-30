@@ -268,6 +268,22 @@ func (e *transportError) Error() string {
 
 func (e *transportError) Unwrap() error { return e.err }
 
+// wsaECONNREFUSED is Winsock's WSAECONNREFUSED, errno 10061: the
+// connection-refused error a failed dial returns on Windows. On Windows
+// syscall.ECONNREFUSED is an invented placeholder (APPLICATION_ERROR + N)
+// that a real Winsock error never equals, and Go's syscall package defines
+// no name for 10061, so errors.Is(err, syscall.ECONNREFUSED) alone never
+// matches a Windows connection refusal. No other platform produces errno
+// 10061, so matching it is harmless elsewhere.
+const wsaECONNREFUSED = syscall.Errno(10061)
+
+// isConnectionRefused reports whether err wraps a connection-refused error,
+// on any platform: syscall.ECONNREFUSED, or Winsock WSAECONNREFUSED (10061)
+// on Windows.
+func isConnectionRefused(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, wsaECONNREFUSED)
+}
+
 // describeTransportFailure names the class of a transport failure in words
 // that carry no address.
 func describeTransportFailure(err error) string {
@@ -278,7 +294,7 @@ func describeTransportFailure(err error) string {
 		return "canceled"
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():
 		return "timed out"
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case isConnectionRefused(err):
 		return "connection refused"
 	case errors.Is(err, syscall.ECONNRESET):
 		return "connection reset"
