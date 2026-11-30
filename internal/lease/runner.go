@@ -154,7 +154,13 @@ type loopState struct {
 	ttl      time.Duration
 	ticker   *time.Ticker
 
-	holding     bool
+	holding bool
+	// leaseHeld is whether we definitively hold the lease as of the last
+	// definitive Acquire result. Unlike holding it is NOT cleared by a
+	// transient Acquire error (a failed renewal proves nothing -- the row
+	// is still ours until its TTL runs out), so recovery from a brief
+	// store blip does not read as a fresh acquisition.
+	leaseHeld   bool
 	lastRenewed time.Time
 	// running is non-nil while a cycle is in flight (a nil channel never
 	// selects). A cycle runs on its own goroutine so Run keeps renewing the
@@ -176,6 +182,7 @@ type loopState struct {
 func (st *loopState) renew(ctx context.Context) {
 	now := st.r.Now()
 	ok, err := st.r.Repo.Acquire(ctx, st.l.Name, st.r.Holder, now, st.ttl)
+	was := st.leaseHeld
 	switch {
 	case errors.Is(err, context.Canceled):
 		// Shutdown: the ctx.Done branch is about to run Release.
@@ -187,10 +194,26 @@ func (st *loopState) renew(ctx context.Context) {
 	case !ok && st.holding:
 		st.r.Logger.Warn("lease: lost to another process", "loop", st.l.Name, "held_for", now.Sub(st.lastRenewed))
 	}
-	was := st.holding
-	st.holding = err == nil && ok
-	if st.holding {
-		st.lastRenewed = now
+	if err == nil {
+		st.holding = ok
+		st.leaseHeld = ok
+		if ok {
+			st.lastRenewed = now
+		}
+	} else {
+		// Transient: a failed Acquire proves nothing -- the row is still
+		// ours until its TTL runs out. Pause starting new ticks while the
+		// store is unreachable, but keep leaseHeld: recovery must not
+		// count as a fresh acquisition (re-logging "acquired", an extra
+		// tick, resetting the interval ticker). The stopTick check below
+		// alone decides whether the in-flight cycle keeps going. Once a
+		// full TTL has passed since the last successful renewal, though,
+		// the lease has lapsed and a later success counts as a fresh
+		// acquisition again.
+		st.holding = false
+		if now.Sub(st.lastRenewed) >= st.ttl {
+			st.leaseHeld = false
+		}
 	}
 	// A failed Acquire on its own proves nothing -- the row is still ours
 	// until its TTL runs out -- so only a definite loss, or an outage that
