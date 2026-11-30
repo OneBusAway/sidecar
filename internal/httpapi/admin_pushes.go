@@ -286,6 +286,12 @@ func (h *adminPushesHandler) audience(w http.ResponseWriter, r *http.Request) {
 // request body, so they are 404/409 rather than 400 -- except
 // ErrInvalidMessages, which is the body.
 func (h *adminPushesHandler) enqueueError(w http.ResponseWriter, err error) {
+	if errors.Is(err, alertpush.ErrInvalidAudience) {
+		// Same 400 the standalone ParseAudience check returns; the Enqueuer
+		// re-validates defensively, so map it the same way.
+		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
+		return
+	}
 	if errors.Is(err, alertpush.ErrInvalidMessages) {
 		// The body, not the alert, is at fault -- and the wrapped text names
 		// which field, without any store framing (design spec §5).

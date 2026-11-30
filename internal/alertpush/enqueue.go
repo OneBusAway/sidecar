@@ -33,11 +33,11 @@ type AudienceReport struct {
 
 // Enqueue validates and inserts a queued push for alertID. Errors:
 // alerts.ErrNotFound, ErrNotPublished, ErrInFlight, ErrEmptyAudience,
-// ErrInvalidMessages. A test alert is always sent to the test audience
-// regardless of audience. A nil messages derives the copy snapshot from the
-// alert (BuildMessages); a non-nil one is the caller's own copy, validated
-// by ValidateMessages and stored verbatim -- OBACloud's copywriter output
-// (migration design spec section 2.3).
+// ErrInvalidAudience, ErrInvalidMessages. A test alert is always sent to
+// the test audience regardless of audience. A nil messages derives the copy
+// snapshot from the alert (BuildMessages); a non-nil one is the caller's
+// own copy, validated by ValidateMessages and stored verbatim --
+// OBACloud's copywriter output (migration design spec section 2.3).
 func (e *Enqueuer) Enqueue(ctx context.Context, alertID int64, audience Audience, messages Messages, now time.Time) (Push, error) {
 	if messages != nil {
 		if err := ValidateMessages(messages); err != nil {
@@ -54,8 +54,16 @@ func (e *Enqueuer) Enqueue(ctx context.Context, alertID int64, audience Audience
 	if a.IsTest {
 		audience = AudienceTest
 	}
-	if audience == "" {
-		audience = AudienceAll
+	// Canonicalize and reject an unrecognized audience: a non-empty value
+	// other than "all"/"test" would otherwise skip the all-device cooldown
+	// (audience == AudienceAll is false), fan out to every registration
+	// (only AudienceTest filters to test devices), and be stored verbatim
+	// where CountReachingAllSince (audience = 'all') would miss it for
+	// future cooldown accounting. A test alert forced to AudienceTest above
+	// always validates. Empty means all; surrounding whitespace is ignored.
+	audience, err = ParseAudience(string(audience))
+	if err != nil {
+		return Push{}, err
 	}
 	inFlight, err := e.Repo.InFlightForAlert(ctx, alertID)
 	if err != nil {
