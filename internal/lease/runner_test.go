@@ -281,6 +281,12 @@ func TestWakeTicksNowWhileHolding(t *testing.T) {
 // TestClosedWakeChannelDoesNotSpin: a closed Wake is always ready to
 // receive; treated as a wake it would start a new cycle the moment the
 // previous one finished, forever. It must be disarmed instead.
+//
+// The clock is frozen so that the runner's TTL check (now - lastRenewed < TTL)
+// never trips and treats a routine renewal as a fresh acquisition, which would
+// start a second tick indistinguishable from the closed-wake bug. With
+// Poll = 2ms, TTL = 6ms, any CI scheduling delay ≥ 6ms between two polls made
+// the old wall-clock version flaky (see #117 / actions/runs/46447260846).
 func TestClosedWakeChannelDoesNotSpin(t *testing.T) {
 	t.Parallel()
 	c := &counter{}
@@ -288,6 +294,8 @@ func TestClosedWakeChannelDoesNotSpin(t *testing.T) {
 	close(wake)
 	var logs lockedBuffer
 	r := newRunner(newFakeRepo())
+	frozen := time.Now()
+	r.Now = func() time.Time { return frozen }
 	r.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	stop := start(t, r, lease.Loop{Name: "pushes", Interval: time.Hour, Wake: wake, Tick: c.tick})
 	waitFor(t, "the first tick", func() bool { return c.n.Load() >= 1 })
