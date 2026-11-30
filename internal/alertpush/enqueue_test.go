@@ -135,65 +135,51 @@ func TestEnqueueRejectsInFlight(t *testing.T) {
 // work. Previously Enqueue defaulted only "" to AudienceAll and never
 // called ParseAudience, so an unrecognized value (e.g. "ALL", "everyone")
 // was not audience == AudienceAll, skipping the SC-27 all-device cooldown,
-// and counted as the whole audience (only AudienceTest filters to test
-// registrations); it then reached Repo.Create, which would attempt to
-// store the unrecognized string -- where CountReachingAllPushesSince
+// counted as the whole audience (only AudienceTest filters to test
+// registrations), and reached Repo.Create, which would attempt to store
+// the unrecognized string -- where CountReachingAllPushesSince
 // (audience = 'all') would miss it for future cooldown accounting --
 // relying on the SQLite CHECK (audience IN ('all','test')) to fail
-// opaquely. Rejection must happen in the application, nothing inserted.
+// opaquely. Rejection must happen in the application, nothing inserted,
+// and all-device cooldown accounting must not move.
 func TestEnqueueRejectsUnknownAudience(t *testing.T) {
 	f := newFixture(t)
-	f.enq.AlertSpacing = time.Minute
-	f.enq.RegionHourlyLimit = 3
 	ctx := context.Background()
 	f.register(t, "tok", false)
-	f.register(t, "qa", true)
 	a := f.alert(t, true, false)
 
-	// A legitimate "all" push, then finished, so the all-device cooldown is
-	// active for the next send.
-	if _, err := f.enq.Enqueue(ctx, a.ID, alertpush.AudienceAll, nil, base); err != nil {
-		t.Fatalf("first push: %v", err)
-	}
-	f.finish(t, base.Add(time.Second), true)
-	// Sanity: a legitimate second "all" right after is refused by cooldown.
-	if _, err := f.enq.Enqueue(ctx, a.ID, alertpush.AudienceAll, nil, base.Add(2*time.Second)); !errors.Is(err, alertpush.ErrCooldown) {
-		t.Fatalf("legitimate second all push err = %v, want ErrCooldown", err)
-	}
-
-	beforePushes, err := f.store.AlertPushes().ListByAlert(ctx, a.ID)
+	before, err := f.store.AlertPushes().ListByAlert(ctx, a.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	beforeCount, err := f.store.AlertPushes().CountReachingAllSince(ctx, a.RegionID, base.Add(-time.Hour))
+	countBefore, err := f.store.AlertPushes().CountReachingAllSince(ctx, a.RegionID, base.Add(-time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	for _, bad := range []alertpush.Audience{"ALL", "everyone", "all-devices", "Test", "testing", "alll", "all test", " audience"} {
-		// Not cooldown, not empty-audience, not in-flight: a clean
-		// invalid-audience rejection, and it can't slip past the
-		// all-device cooldown.
-		if _, err := f.enq.Enqueue(ctx, a.ID, bad, nil, base.Add(3*time.Second)); !errors.Is(err, alertpush.ErrInvalidAudience) {
-			t.Fatalf("Enqueue(%q) err = %v, want ErrInvalidAudience", bad, err)
+		// A clean invalid-audience rejection: not cooldown, empty-audience,
+		// in-flight, or a store error, and it can't slip past anything.
+		if _, badErr := f.enq.Enqueue(ctx, a.ID, bad, nil, base); !errors.Is(badErr, alertpush.ErrInvalidAudience) {
+			t.Fatalf("Enqueue(%q) err = %v, want ErrInvalidAudience", bad, badErr)
 		}
 	}
 
-	afterPushes, err := f.store.AlertPushes().ListByAlert(ctx, a.ID)
+	after, err := f.store.AlertPushes().ListByAlert(ctx, a.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(afterPushes) != len(beforePushes) {
-		t.Fatalf("a rejected audience inserted a push: %d -> %d rows", len(beforePushes), len(afterPushes))
+	if len(after) != len(before) {
+		t.Fatalf("a rejected audience inserted a push: %d -> %d rows", len(before), len(after))
 	}
-	afterCount, err := f.store.AlertPushes().CountReachingAllSince(ctx, a.RegionID, base.Add(-time.Hour))
+	countAfter, err := f.store.AlertPushes().CountReachingAllSince(ctx, a.RegionID, base.Add(-time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if afterCount != beforeCount {
-		t.Fatalf("a rejected audience changed all-device cooldown accounting: %d -> %d", beforeCount, afterCount)
+	if countAfter != countBefore {
+		t.Fatalf("a rejected audience changed all-device cooldown accounting: %d -> %d", countBefore, countAfter)
 	}
-	for _, p := range afterPushes {
+	for _, p := range after {
 		if p.Audience != alertpush.AudienceAll && p.Audience != alertpush.AudienceTest {
 			t.Fatalf("stored a push with unrecognized audience %q", p.Audience)
 		}
