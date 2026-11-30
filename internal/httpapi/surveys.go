@@ -239,10 +239,27 @@ func (h *surveysHandler) create(w http.ResponseWriter, r *http.Request) {
 		writeServerError(w, h.deps.Logger, 0, "mint survey response id", err)
 		return
 	}
-	resp, err := h.deps.Surveys.CreateResponse(r.Context(), in, h.deps.Now())
+	// The per-rider cap is enforced atomically inside the write transaction
+	// (CappedCreator.CreateResponseCapped), not only by the
+	// CountResponsesByUser pre-check above: concurrent creates from the same
+	// user can't race past it. Repositories that can't enforce it fall
+	// back to CreateResponse.
+	var resp surveys.Response
+	if capper, ok := h.deps.Surveys.(surveys.CappedCreator); ok {
+		resp, err = capper.CreateResponseCapped(r.Context(), in, h.deps.Now(), limit)
+	} else {
+		resp, err = h.deps.Surveys.CreateResponse(r.Context(), in, h.deps.Now())
+	}
 	if err != nil {
 		if errors.Is(err, surveys.ErrNotFound) {
 			writeJSONError(w, h.deps.Logger, http.StatusNotFound, surveyNotFoundBody)
+			return
+		}
+		if errors.Is(err, surveys.ErrTooManyResponses) {
+			// The atomic check lost a race with a concurrent create; same
+			// 422 shape and message as the pre-check.
+			h.deps.Logger.Info("httpapi: rejected survey response", "survey_id", survey.ID, "reason", "per-rider cap")
+			writeErrors(w, h.deps.Logger, []string{"User identifier has already responded to this survey"})
 			return
 		}
 		// The sqlite adapter's error strings never embed rider data

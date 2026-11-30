@@ -614,6 +614,19 @@ func responseFromRow(r gen.SurveyResponse) (surveys.Response, error) {
 // surveys.ErrNotFound -- sharing a transaction keeps the interface's
 // ErrNotFound contract true without string-matching an FK violation.
 func (r *surveyRepo) CreateResponse(ctx context.Context, in surveys.NewResponse, now time.Time) (surveys.Response, error) {
+	return r.createResponse(ctx, in, now, 0)
+}
+
+// CreateResponseCapped is CreateResponse with an atomic per-rider cap. With
+// the store's _txlock=immediate DSN the transaction holds the write lock
+// from BEGIN, so one rider's existing responses are counted inside the
+// write transaction and a concurrent create from the same user waits on
+// busy_timeout rather than racing past the cap (design spec 2.6).
+func (r *surveyRepo) CreateResponseCapped(ctx context.Context, in surveys.NewResponse, now time.Time, maxPerRider int64) (surveys.Response, error) {
+	return r.createResponse(ctx, in, now, maxPerRider)
+}
+
+func (r *surveyRepo) createResponse(ctx context.Context, in surveys.NewResponse, now time.Time, maxPerRider int64) (surveys.Response, error) {
 	answers, err := encodeAnswers(in.Answers)
 	if err != nil {
 		return surveys.Response{}, fmt.Errorf("sqlite: create response for survey %d: %w", in.SurveyID, err)
@@ -631,6 +644,20 @@ func (r *surveyRepo) CreateResponse(ctx context.Context, in surveys.NewResponse,
 			return surveys.Response{}, fmt.Errorf("sqlite: create response for survey %d: %w", in.SurveyID, surveys.ErrNotFound)
 		}
 		return surveys.Response{}, fmt.Errorf("sqlite: create response for survey %d: %w", in.SurveyID, err)
+	}
+	// Atomic per-rider cap: count inside the write transaction (write lock
+	// already held) so concurrent creates from the same user serialize and
+	// cannot both pass a check outside it. Nothing is inserted on rejection.
+	if maxPerRider > 0 {
+		n, countErr := q.CountResponsesForSurveyByUser(ctx, gen.CountResponsesForSurveyByUserParams{
+			SurveyID: in.SurveyID, UserIdentifier: in.UserIdentifier,
+		})
+		if countErr != nil {
+			return surveys.Response{}, fmt.Errorf("sqlite: create response for survey %d: count rider responses: %w", in.SurveyID, countErr)
+		}
+		if n >= maxPerRider {
+			return surveys.Response{}, fmt.Errorf("sqlite: create response for survey %d: %w", in.SurveyID, surveys.ErrTooManyResponses)
+		}
 	}
 	stop := sql.NullString{}
 	if in.StopIdentifier != "" {
