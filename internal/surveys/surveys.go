@@ -206,7 +206,15 @@ type Repository interface {
 	// per-rider cap on creates).
 	CountResponsesByUser(ctx context.Context, surveyID int64, userIdentifier string) (int64, error)
 
-	CreateResponse(ctx context.Context, in NewResponse, now time.Time) (Response, error)                    // ErrNotFound for the survey
+	CreateResponse(ctx context.Context, in NewResponse, now time.Time) (Response, error) // ErrNotFound for the survey
+	// CreateResponseCapped is CreateResponse with an atomic per-rider cap
+	// enforced inside the write transaction (not a separate
+	// CountResponsesByUser pre-check): after the write lock is held, one
+	// rider's existing responses to the survey are counted and, if already
+	// at maxPerRider, nothing is inserted and ErrTooManyResponses is
+	// returned. Concurrent creates from the same user can't race past the
+	// cap. maxPerRider <= 0 means no cap. ErrNotFound for the survey.
+	CreateResponseCapped(ctx context.Context, in NewResponse, now time.Time, maxPerRider int64) (Response, error)
 	GetResponse(ctx context.Context, publicID string) (Response, error)                                     // ErrNotFound
 	AmendResponse(ctx context.Context, publicID string, incoming []Answer, now time.Time) (Response, error) // ErrNotFound, ErrTooManyAnswers
 	ListResponses(ctx context.Context, surveyID int64) ([]Response, error)
@@ -219,21 +227,6 @@ type Repository interface {
 	// GetResponseInRegion resolves one response through its survey's study's
 	// region, in a single query.
 	GetResponseInRegion(ctx context.Context, regionID int64, publicID string) (Response, error)
-}
-
-// CappedCreator is an optional extension of Repository, implemented by the
-// sqlite adapter: it can enforce the per-rider cap atomically inside the
-// write transaction rather than relying on a separate CountResponsesByUser
-// pre-check. Callers use it when present and fall back to CreateResponse
-// otherwise.
-type CappedCreator interface {
-	// CreateResponseCapped is CreateResponse with an atomic per-rider cap
-	// enforced inside the write transaction: after the write lock is held,
-	// one rider's existing responses to the survey are counted and, if
-	// already at maxPerRider, nothing is inserted and ErrTooManyResponses
-	// is returned. Concurrent creates from the same user can't race past
-	// the cap. maxPerRider <= 0 means no cap. ErrNotFound for the survey.
-	CreateResponseCapped(ctx context.Context, in NewResponse, now time.Time, maxPerRider int64) (Response, error)
 }
 
 // ActiveAt reports whether the survey is one the rider-facing list shows at

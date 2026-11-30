@@ -40,10 +40,6 @@ func TestCreateResponseCappedConcurrentSameUser(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSurvey: %v", err)
 	}
-	capper, ok := repo.(surveys.CappedCreator)
-	if !ok {
-		t.Fatal("sqlite survey repo does not implement surveys.CappedCreator")
-	}
 
 	const (
 		maxPerRider int64 = 1
@@ -64,7 +60,7 @@ func TestCreateResponseCappedConcurrentSameUser(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			_, cerr := capper.CreateResponseCapped(ctx, surveys.NewResponse{
+			_, cerr := repo.CreateResponseCapped(ctx, surveys.NewResponse{
 				SurveyID: s.ID, PublicID: "pub-" + strconv.Itoa(i), UserIdentifier: user, Answers: []surveys.Answer{},
 			}, now, maxPerRider)
 			switch {

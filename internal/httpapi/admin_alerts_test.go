@@ -1876,6 +1876,9 @@ func (failingSurveys) CountResponsesByUser(context.Context, int64, string) (int6
 func (failingSurveys) CreateResponse(context.Context, surveys.NewResponse, time.Time) (surveys.Response, error) {
 	return surveys.Response{}, errStoreBroken
 }
+func (failingSurveys) CreateResponseCapped(context.Context, surveys.NewResponse, time.Time, int64) (surveys.Response, error) {
+	return surveys.Response{}, errStoreBroken
+}
 func (failingSurveys) GetResponse(context.Context, string) (surveys.Response, error) {
 	return surveys.Response{}, errStoreBroken
 }

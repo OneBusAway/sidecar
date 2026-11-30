@@ -380,6 +380,10 @@ func (r erroringSurveysRepo) CreateResponse(_ context.Context, _ surveys.NewResp
 	return surveys.Response{}, errors.New("disk I/O error")
 }
 
+func (r erroringSurveysRepo) CreateResponseCapped(_ context.Context, _ surveys.NewResponse, _ time.Time, _ int64) (surveys.Response, error) {
+	return surveys.Response{}, errors.New("disk I/O error")
+}
+
 func (r erroringSurveysRepo) AmendResponse(_ context.Context, _ string, _ []surveys.Answer, _ time.Time) (surveys.Response, error) {
 	return surveys.Response{}, errors.New("disk I/O error")
 }
@@ -431,7 +435,7 @@ func TestSurveyResponse_LogsNeverCarryRiderData(t *testing.T) {
 	}
 }
 
-// fatalOnWriteRepo fails the test outright if CreateResponse is ever called;
+// fatalOnWriteRepo fails the test outright if any create is ever called;
 // used to prove an unknown survey_id short-circuits before any store write.
 type fatalOnWriteRepo struct {
 	surveys.Repository
@@ -439,6 +443,12 @@ type fatalOnWriteRepo struct {
 }
 
 func (r fatalOnWriteRepo) CreateResponse(_ context.Context, _ surveys.NewResponse, _ time.Time) (surveys.Response, error) {
+	return r.fail()
+}
+func (r fatalOnWriteRepo) CreateResponseCapped(_ context.Context, _ surveys.NewResponse, _ time.Time, _ int64) (surveys.Response, error) {
+	return r.fail()
+}
+func (r fatalOnWriteRepo) fail() (surveys.Response, error) {
 	r.t.Fatal("CreateResponse called for an unknown survey")
 	return surveys.Response{}, nil
 }
@@ -559,3 +569,37 @@ func TestSurveyResponse_MultipleResponseSurveyHasHigherCap(t *testing.T) {
 		t.Fatalf("over the multiple-response cap: status = %d, want 422", rec.Code)
 	}
 }
+
+// tooManyRepo returns surveys.ErrTooManyResponses from the atomic
+// per-rider cap inside CreateResponseCapped, standing in for a concurrent
+// create from the same user losing the race the pre-check can't see.
+type tooManyRepo struct{ surveys.Repository }
+
+func (r tooManyRepo) CreateResponseCapped(_ context.Context, _ surveys.NewResponse, _ time.Time, _ int64) (surveys.Response, error) {
+	return surveys.Response{}, surveys.ErrTooManyResponses
+}
+
+// TestSurveyResponse_ErrTooManyResponses422 pins the handler branch for
+// surveys.ErrTooManyResponses from the atomic per-rider cap inside
+// CreateResponseCapped (not just the CountResponsesByUser pre-check):
+// 422, same message, no rider data, no store-framed text.
+func TestSurveyResponse_ErrTooManyResponses422(t *testing.T) {
+	t.Parallel()
+	store := sqlitetest.Open(t)
+	h := httpapi.NewRouter(httpapi.Deps{
+		Surveys:       tooManyRepo{store.Surveys()},
+		Regions:       store.Regions(),
+		Now:           func() time.Time { return base },
+		Logger:        slog.New(slog.DiscardHandler),
+		SurveyLimiter: ratelimit.New(1000, time.Minute),
+	})
+	s := seedSurvey(t, store.Surveys(), store.Regions(), 1, fullDefinition())
+	rec := send(t, h, http.MethodPost, "/api/v1/survey_responses", jsonCT, iosJSON(s.ID))
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422; body = %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "User identifier has already responded to this survey") {
+		t.Fatalf("body = %s, want the per-rider message", rec.Body.String())
+	}
+}
+
