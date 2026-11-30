@@ -33,7 +33,7 @@ var (
 	// ErrTooManyResponses is the per-rider cap on creates (SC-09): one
 	// rider may not exceed the survey's per-rider limit. The HTTP layer
 	// maps it to 422.
-	ErrTooManyResponses = errors.New("User identifier has already responded to this survey")
+	ErrTooManyResponses = errors.New("user identifier has already responded to this survey")
 	// ErrAnswerTooLong is the per-field byte cap on one answer element
 	// (design spec §2.5, §2.6).
 	ErrAnswerTooLong = errors.New("responses contains an answer that is too long")

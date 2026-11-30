@@ -649,11 +649,11 @@ func (r *surveyRepo) createResponse(ctx context.Context, in surveys.NewResponse,
 	// already held) so concurrent creates from the same user serialize and
 	// cannot both pass a check outside it. Nothing is inserted on rejection.
 	if maxPerRider > 0 {
-		n, err := q.CountResponsesForSurveyByUser(ctx, gen.CountResponsesForSurveyByUserParams{
+		n, countErr := q.CountResponsesForSurveyByUser(ctx, gen.CountResponsesForSurveyByUserParams{
 			SurveyID: in.SurveyID, UserIdentifier: in.UserIdentifier,
 		})
-		if err != nil {
-			return surveys.Response{}, fmt.Errorf("sqlite: create response for survey %d: count rider responses: %w", in.SurveyID, err)
+		if countErr != nil {
+			return surveys.Response{}, fmt.Errorf("sqlite: create response for survey %d: count rider responses: %w", in.SurveyID, countErr)
 		}
 		if n >= maxPerRider {
 			return surveys.Response{}, fmt.Errorf("sqlite: create response for survey %d: %w", in.SurveyID, surveys.ErrTooManyResponses)

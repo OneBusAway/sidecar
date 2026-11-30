@@ -1,9 +1,8 @@
-package sqlite
+package sqlite_test
 
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/sidecar/internal/regions"
+	"github.com/OneBusAway/sidecar/internal/store/sqlitetest"
 	"github.com/OneBusAway/sidecar/internal/surveys"
 )
 
@@ -21,18 +21,10 @@ import (
 // separate CountResponsesByUser pre-check outside the write lock; with
 // _txlock=immediate the count and insert serialize per rider.
 func TestCreateResponseCappedConcurrentSameUser(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "test.db")
-	store, err := Open(path)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	t.Cleanup(func() { _ = store.db.Close() })
-	if err = store.Migrate(); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	store := sqlitetest.Open(t)
 	ctx := context.Background()
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	if err = store.Regions().UpsertFromDirectory(ctx, []regions.Region{{
+	if err := store.Regions().UpsertFromDirectory(ctx, []regions.Region{{
 		ID: 1, Name: "Region", OBABaseURL: "https://example.org/", Active: true,
 	}}, now); err != nil {
 		t.Fatalf("UpsertFromDirectory: %v", err)

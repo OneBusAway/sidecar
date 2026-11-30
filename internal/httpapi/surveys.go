@@ -259,7 +259,7 @@ func (h *surveysHandler) create(w http.ResponseWriter, r *http.Request) {
 			// The atomic check lost a race with a concurrent create; same
 			// 422 shape and message as the pre-check.
 			h.deps.Logger.Info("httpapi: rejected survey response", "survey_id", survey.ID, "reason", "per-rider cap")
-			writeErrors(w, h.deps.Logger, []string{surveys.ErrTooManyResponses.Error()})
+			writeErrors(w, h.deps.Logger, []string{"User identifier has already responded to this survey"})
 			return
 		}
 		// The sqlite adapter's error strings never embed rider data
