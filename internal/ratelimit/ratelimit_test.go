@@ -78,3 +78,24 @@ func TestCountAndExhaustedDoNotCharge(t *testing.T) {
 		t.Fatal("Allow denied in a fresh window")
 	}
 }
+
+func TestAllowDeniesNonPositiveLimit(t *testing.T) {
+	t.Parallel()
+	for _, limit := range []int{0, -1, -5} {
+		l := ratelimit.New(limit, time.Minute)
+		for _, ts := range []time.Time{base, base.Add(time.Second), base.Add(2 * time.Minute)} {
+			if l.Allow("k", ts) {
+				t.Fatalf("limit=%d: Allow(k, %v) = true, want false", limit, ts)
+			}
+			if !l.Exhausted("k", ts) {
+				t.Fatalf("limit=%d: Exhausted(k, %v) = false, want true", limit, ts)
+			}
+			if got := l.Count("k", ts); got != 0 {
+				t.Fatalf("limit=%d: Count(k, %v) = %d, want 0", limit, ts, got)
+			}
+		}
+		if got := l.Len(); got != 0 {
+			t.Fatalf("limit=%d: Len() = %d, want 0", limit, got)
+		}
+	}
+}
