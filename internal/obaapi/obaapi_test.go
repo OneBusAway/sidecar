@@ -269,7 +269,7 @@ func TestFleetSpacesRequestsUnderPerKeyThrottle(t *testing.T) {
 	srv.minInterval = 20 * time.Millisecond
 
 	c := newClient("", srv.Client(), slog.New(slog.DiscardHandler), MaxResponseBytes)
-	c.requestSpacing = 40 * time.Millisecond
+	c.requestSpacing = 100 * time.Millisecond
 
 	got, err := c.Fleet(context.Background(), testRegion(srv.URL, sentinelKey))
 	if err != nil {

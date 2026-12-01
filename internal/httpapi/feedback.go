@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/subtle"
 	"net/http"
 	"strings"
@@ -86,9 +87,14 @@ func (h *feedbackHandler) receive(w http.ResponseWriter, r *http.Request) {
 	// that never happens -- and a Live Activity row left behind is pushed to
 	// every minute until it expires. The response is 500 if any delete
 	// failed so the failure is at least visible in gorush's log.
+	//
+	// For the same reason the deletes run detached from the request's
+	// cancellation: gorush hanging up mid-request must not abandon a prune
+	// it will never resend.
 	failed := false
+	pruneCtx := context.WithoutCancel(r.Context())
 	if h.deps.PushRegs != nil {
-		n, err := h.deps.PushRegs.DeleteByToken(r.Context(), fb.Token)
+		n, err := h.deps.PushRegs.DeleteByToken(pruneCtx, fb.Token)
 		switch {
 		case err != nil:
 			h.deps.Logger.Log(r.Context(), errreport.CancelLevel(r.Context(), err), "httpapi: delete registration from feedback", "err", sanitizeToken(err, fb.Token))
@@ -101,7 +107,7 @@ func (h *feedbackHandler) receive(w http.ResponseWriter, r *http.Request) {
 	if h.deps.LiveActivities != nil {
 		// A terminal ActivityKit token means every future update would
 		// bounce: delete the subscription, no end push (spec §6.4/§6.5).
-		n, err := h.deps.LiveActivities.DeleteByPushToken(r.Context(), fb.Token)
+		n, err := h.deps.LiveActivities.DeleteByPushToken(pruneCtx, fb.Token)
 		switch {
 		case err != nil:
 			h.deps.Logger.Log(r.Context(), errreport.CancelLevel(r.Context(), err), "httpapi: delete live activity from feedback", "err", sanitizeToken(err, fb.Token))

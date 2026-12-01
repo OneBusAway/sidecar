@@ -85,3 +85,22 @@ func TestResolveRegionDemotesCancellation(t *testing.T) {
 		})
 	}
 }
+
+// sanitizeToken rewrites an error whose text carries the token; the rewrite
+// must still read as a cancellation, or every token-bearing call site
+// (push registrations, alarms, live activities) logs a hang-up at Error.
+func TestSanitizeTokenKeepsCancellation(t *testing.T) {
+	const token = "tok-secret"
+	for _, tc := range serverErrorCases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := sanitizeToken(fmt.Errorf("store: %s: %w", token, tc.err), token)
+			if strings.Contains(err.Error(), token) {
+				t.Fatalf("sanitized error leaks the token: %v", err)
+			}
+			var buf bytes.Buffer
+			writeServerError(context.Background(), httptest.NewRecorder(),
+				slog.New(slog.NewTextHandler(&buf, nil)), 1, "delete push registration", err)
+			assertLevel(t, buf.String(), tc.want, tc.wantNot)
+		})
+	}
+}

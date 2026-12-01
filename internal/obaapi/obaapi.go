@@ -332,14 +332,29 @@ func (c *client) Fleet(ctx context.Context, region regions.Region) ([]Vehicle, e
 	// warning after g.Wait below.
 	var tolerated atomic.Int64
 
+	// The concurrency slot is taken before the pacer wait, not inside g.Go:
+	// with errgroup.SetLimit, a g.Go blocked on a full group would start its
+	// request whenever a slot freed, after the pacer's clock had already
+	// restarted, so two slots freeing together would launch two requests
+	// back to back and trip the per-key throttle.
 	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(agencyConcurrency)
+	slots := make(chan struct{}, agencyConcurrency)
 	var paceErr error
 	for i, agency := range agencies {
+		select {
+		case slots <- struct{}{}:
+		case <-gctx.Done():
+			paceErr = gctx.Err()
+		}
+		if paceErr != nil {
+			break
+		}
 		if paceErr = pace.wait(gctx); paceErr != nil {
+			<-slots
 			break
 		}
 		g.Go(func() error {
+			defer func() { <-slots }()
 			list, err := sdk.VehiclesForAgency.List(gctx, agency.ID, oba.VehiclesForAgencyListParams{})
 			if err != nil {
 				// An agency listed in agencies-with-coverage but with no

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -132,12 +133,34 @@ func (h *pushRegsHandler) register(w http.ResponseWriter, r *http.Request) {
 // token: any occurrence of the token value in the error text is replaced.
 // Driver errors do not normally echo bound values, but "normally" is not a
 // guarantee the repo's no-token-logging rule can rest on.
+//
+// The rewritten error still matches context.Canceled and
+// context.DeadlineExceeded under errors.Is when the original did, so
+// errreport.CancelLevel can tell a client hang-up from a store fault. Only
+// the bare sentinel is kept, never the original chain, whose text carries
+// the token.
 func sanitizeToken(err error, token string) error {
 	if err == nil || token == "" || !strings.Contains(err.Error(), token) {
 		return err
 	}
-	return errors.New(strings.ReplaceAll(err.Error(), token, "[token]"))
+	msg := strings.ReplaceAll(err.Error(), token, "[token]")
+	for _, sentinel := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, sentinel) {
+			return &sanitizedError{msg: msg, cause: sentinel}
+		}
+	}
+	return errors.New(msg)
 }
+
+// sanitizedError is a token-scrubbed error message that still unwraps to the
+// context sentinel the original error wrapped; see sanitizeToken.
+type sanitizedError struct {
+	msg   string
+	cause error
+}
+
+func (e *sanitizedError) Error() string { return e.msg }
+func (e *sanitizedError) Unwrap() error { return e.cause }
 
 func (h *pushRegsHandler) unregister(w http.ResponseWriter, r *http.Request) {
 	region, ok := resolveRegion(w, r, h.deps)
