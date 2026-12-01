@@ -25,7 +25,7 @@ func ValidateURL(raw string) error {
 		return fmt.Errorf("url is too long (%d bytes; maximum is %d)", len(raw), MaxURLLen)
 	}
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
 		return errors.New("url must be empty or an absolute http:// or https:// URL")
 	}
 	return nil

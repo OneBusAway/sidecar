@@ -37,6 +37,9 @@ func TestFetch_ValidatesBaseURLs(t *testing.T) {
 		{10, "https://api.example.org/", "javascript:alert(1)", false},
 		{11, "https://api.example.org/", "ftp://sidecar.example.org", false},
 		{12, "https://api.example.org/", "sidecar.example.org", false},
+		{13, "http://:8080/", "", false},
+		{14, "https://api.example.org/", "https://:443/path", false},
+		{15, "http://[::1]:8080/", "https://[::1]:8443/", true},
 	}
 	var list []string
 	for _, e := range entries {

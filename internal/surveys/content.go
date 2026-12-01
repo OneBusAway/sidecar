@@ -99,7 +99,7 @@ func (c Content) validateOptions() error {
 // validateExternalSurvey checks the fields only external_survey carries.
 func (c Content) validateExternalSurvey() error {
 	u, err := url.Parse(c.URL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
 		return errors.New("external_survey url must be an absolute http(s) URL")
 	}
 	if c.ButtonLabel != "" && !slices.Contains(buttonLabels, c.ButtonLabel) {

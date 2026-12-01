@@ -12,7 +12,7 @@ import (
 // be empty or an absolute http(s) URL with a host.
 func TestValidateURL(t *testing.T) {
 	t.Parallel()
-	ok := []string{"", "https://example.org/detours", "http://example.org", "HTTPS://Example.org/a?b=c#d"}
+	ok := []string{"", "https://example.org/detours", "http://example.org", "HTTPS://Example.org/a?b=c#d", "http://127.0.0.1:8080/", "http://[::1]:8080/"}
 	for _, u := range ok {
 		if err := alerts.ValidateURL(u); err != nil {
 			t.Errorf("ValidateURL(%q) = %v; want ok", u, err)
@@ -27,6 +27,8 @@ func TestValidateURL(t *testing.T) {
 		"example.org/path",
 		"https://",
 		"https:///nohost",
+		"http://:8080",
+		"https://:443/path",
 		"ftp://example.org/file",
 		" https://example.org",
 		"https://example.org/\x00",
