@@ -193,3 +193,21 @@ func TestImportCommand_RegionZero(t *testing.T) {
 	}
 	cliErrContains(t, dbPath, "no region_id", "import", "--file", missing)
 }
+
+// TestImportCommand_RejectsTrailingArgs pins that `import --file doc.json dry-run`
+// (missing `--`) is rejected rather than silently running a live import.
+func TestImportCommand_RejectsTrailingArgs(t *testing.T) {
+	t.Parallel()
+	dbPath, store := newDB(t)
+	seedRegion(t, store.Regions(), 16)
+	start := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
+	doc := export.Document{
+		Format: export.Format, ExportedAt: start, RegionID: 16,
+		Alerts: []export.Alert{{ID: 88, AgencyID: "1", HeaderText: "Live alert", StartTime: start, Published: true}},
+	}
+	path := writeExportDoc(t, doc)
+	cliErrContains(t, dbPath, `unexpected argument "dry-run"`, "import", "--file", path, "dry-run")
+	if _, err := store.Alerts().Get(context.Background(), 88); err == nil {
+		t.Fatal("rejected trailing arg still imported the alert")
+	}
+}

@@ -1203,3 +1203,66 @@ func TestAlertTranslateRejectsEnglish(t *testing.T) {
 		cliErrContains(t, dbPath, "non-English", "alert", "translate", "1", "--language", lang, "--header", "Hello")
 	}
 }
+
+// TestSubcommandsRejectTrailingPositionalArgs ensures Go's flag.Parse stopping
+// at the first non-flag token never silently drops a typo (like `test` or
+// `force` missing `--`) or extra id argument across any subcommand.
+func TestSubcommandsRejectTrailingPositionalArgs(t *testing.T) {
+	t.Parallel()
+	dbPath, store := newDB(t)
+	seedRegion(t, store.Regions(), 1)
+	if _, _, err := cli(t, dbPath, "region", "set", "--id", "1", "--agency-id", "40", "--timezone", "UTC"); err != nil {
+		t.Fatalf("region set: %v", err)
+	}
+
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"region list", []string{"region", "list", "extra"}, `unexpected argument "extra"`},
+		{"region sync", []string{"region", "sync", "extra"}, `unexpected argument "extra"`},
+		{"region set", []string{"region", "set", "--id", "1", "extra"}, `unexpected argument "extra"`},
+		{"alert create", []string{"alert", "create", "--region", "1", "--header", "H", "--start", "2026-08-15T14:00:00Z", "test"}, `unexpected argument "test"`},
+		{"alert list", []string{"alert", "list", "--all", "extra"}, `unexpected argument "extra"`},
+		{"alert show", []string{"alert", "show", "1", "2"}, `unexpected argument "2"`},
+		{"alert edit", []string{"alert", "edit", "1", "--header", "H", "extra"}, `unexpected argument "extra"`},
+		{"alert publish", []string{"alert", "publish", "1", "2"}, `unexpected argument "2"`},
+		{"alert unpublish", []string{"alert", "unpublish", "1", "2"}, `unexpected argument "2"`},
+		{"alert delete", []string{"alert", "delete", "1", "2"}, `unexpected argument "2"`},
+		{"alert translate", []string{"alert", "translate", "1", "--language", "es", "--header", "H", "extra"}, `unexpected argument "extra"`},
+		{"alert push", []string{"alert", "push", "1", "test"}, `unexpected argument "test"`},
+		{"alert pushes", []string{"alert", "pushes", "1", "2"}, `unexpected argument "2"`},
+		{"study create", []string{"study", "create", "--region", "1", "--name", "S", "extra"}, `unexpected argument "extra"`},
+		{"study list", []string{"study", "list", "--region", "1", "extra"}, `unexpected argument "extra"`},
+		{"survey create", []string{"survey", "create", "--study", "1", "--file", "-", "extra"}, `unexpected argument "extra"`},
+		{"survey list", []string{"survey", "list", "--region", "1", "extra"}, `unexpected argument "extra"`},
+		{"survey show", []string{"survey", "show", "1", "2"}, `unexpected argument "2"`},
+		{"survey edit", []string{"survey", "edit", "1", "--file", "-", "extra"}, `unexpected argument "extra"`},
+		{"survey delete", []string{"survey", "delete", "1", "force"}, `unexpected argument "force"`},
+		{"survey responses", []string{"survey", "responses", "1", "2"}, `unexpected argument "2"`},
+		{"migrate up", []string{"migrate", "up", "extra"}, `unexpected argument "extra"`},
+		{"migrate status", []string{"migrate", "status", "extra"}, `unexpected argument "extra"`},
+		{"sequence show", []string{"sequence", "show", "extra"}, `unexpected argument "extra"`},
+		{"sequence bump", []string{"sequence", "bump", "--min", "10", "extra"}, `unexpected argument "extra"`},
+		{"user create", []string{"user", "create", "--username", "alice", "extra"}, `unexpected argument "extra"`},
+		{"user passwd", []string{"user", "passwd", "--username", "alice", "extra"}, `unexpected argument "extra"`},
+		{"user list", []string{"user", "list", "extra"}, `unexpected argument "extra"`},
+		{"user delete", []string{"user", "delete", "--username", "alice", "force"}, `unexpected argument "force"`},
+		{"user sessions", []string{"user", "sessions", "extra"}, `unexpected argument "extra"`},
+		{"user revoke", []string{"user", "revoke", "--username", "alice", "extra"}, `unexpected argument "extra"`},
+		{"key create", []string{"key", "create", "--region", "1", "--name", "k", "extra"}, `unexpected argument "extra"`},
+		{"key list", []string{"key", "list", "--region", "1", "extra"}, `unexpected argument "extra"`},
+		{"key revoke", []string{"key", "revoke", "--region", "1", "--id", "1", "extra"}, `unexpected argument "extra"`},
+		{"principal create", []string{"principal", "create", "--name", "p", "extra"}, `unexpected argument "extra"`},
+		{"principal list", []string{"principal", "list", "extra"}, `unexpected argument "extra"`},
+		{"principal revoke", []string{"principal", "revoke", "--id", "1", "extra"}, `unexpected argument "extra"`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cliErrContains(t, dbPath, tc.want, tc.args...)
+		})
+	}
+	assertNoAlerts(t, store, 1)
+}
