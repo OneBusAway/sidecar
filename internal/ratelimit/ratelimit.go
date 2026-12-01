@@ -35,6 +35,10 @@ func New(limit int, window time.Duration) *Limiter {
 // A denied request is not counted -- the window budget measures successful
 // admissions, so a hammering client does not extend its own lockout.
 func (l *Limiter) Allow(key string, now time.Time) bool {
+	if l.limit <= 0 {
+		return false
+	}
+
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
