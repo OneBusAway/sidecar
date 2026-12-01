@@ -944,8 +944,11 @@ func alertPush(ctx context.Context, stdout io.Writer, store *sqlite.Store, now t
 	fs.SetOutput(io.Discard)
 	audienceFlag := fs.String("audience", string(alertpush.AudienceAll),
 		"who receives it: all (every registered device in the region) or test (admin-marked test devices only); a test alert always uses test")
-	if parseErr := parseSubcommandFlags(fs, args[1:]); parseErr != nil {
-		return parseErr
+	if parseErr := fs.Parse(args[1:]); parseErr != nil {
+		return fmt.Errorf("%s: %w", alertPushCmd, parseErr)
+	}
+	if extraErr := rejectExtraArgs(alertPushCmd, fs.Args()); extraErr != nil {
+		return extraErr
 	}
 
 	audience, err := alertpush.ParseAudience(*audienceFlag)

@@ -1266,3 +1266,26 @@ func TestSubcommandsRejectTrailingPositionalArgs(t *testing.T) {
 	}
 	assertNoAlerts(t, store, 1)
 }
+
+// TestAlertPushErrorsIncludeCommandPrefix pins that flag-parse and trailing-arg
+// errors both start with `alert push:` (once, never unprefixed and never doubled).
+func TestAlertPushErrorsIncludeCommandPrefix(t *testing.T) {
+	t.Parallel()
+	dbPath, _ := newDB(t)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"alert", "push", "1", "--bogus"}, "alert push: flag provided but not defined"},
+		{[]string{"alert", "push", "1", "test"}, `alert push: unexpected argument "test"`},
+		{[]string{"alert", "push", "1", "--audience", "test", "extra"}, `alert push: unexpected argument "extra"`},
+	} {
+		_, _, err := cli(t, dbPath, tc.args...)
+		if err == nil {
+			t.Fatalf("%v: want error, got nil", tc.args)
+		}
+		if !strings.HasPrefix(err.Error(), tc.want) {
+			t.Errorf("%v err = %q, want prefix %q", tc.args, err.Error(), tc.want)
+		}
+	}
+}
