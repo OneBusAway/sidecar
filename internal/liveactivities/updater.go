@@ -126,6 +126,9 @@ func (u *Updater) CheckAll(ctx context.Context) {
 	g.SetLimit(checkConcurrency)
 	for _, la := range rows {
 		g.Go(func() error {
+			if gctx.Err() != nil {
+				return nil
+			}
 			u.check(gctx, la, regionFor(la.RegionID))
 			return nil
 		})
@@ -137,6 +140,9 @@ func (u *Updater) CheckAll(ctx context.Context) {
 }
 
 func (u *Updater) check(ctx context.Context, la LiveActivity, lookup regionLookup) {
+	if ctx.Err() != nil {
+		return
+	}
 	now := u.Now()
 	if now.After(la.ExpiresAt) {
 		u.end(ctx, la, "expired")
@@ -154,10 +160,19 @@ func (u *Updater) check(ctx context.Context, la LiveActivity, lookup regionLooku
 
 	entries, err := u.fetch(ctx, *lookup.region, la.StopID)
 	if err != nil {
+		if errreport.IsCancel(ctx, err) {
+			u.Logger.Warn("liveactivities: fetch canceled", "region_id", la.RegionID, "stop_id", la.StopID, "err", err)
+			return
+		}
 		// Spec §6.3 step 2: OBA/network errors count, unlike the alarm
 		// scheduler -- a Live Activity that cannot be updated is worthless
 		// and three minutes is the cutoff. Don't "fix" this to match alarms.
 		u.countFailure(ctx, la, "fetch failed")
+		return
+	}
+	// Cache hits return without checking ctx; stop before resetting state or
+	// pushing if the context was canceled concurrently.
+	if ctx.Err() != nil {
 		return
 	}
 	state := BuildContentState(entries, la.RouteShortName, la.TripHeadsign, now)

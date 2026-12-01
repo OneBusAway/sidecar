@@ -43,6 +43,10 @@ func TestCancelLevel(t *testing.T) {
 			if got := errreport.CancelLevel(tc.ctx, tc.err); got != tc.want {
 				t.Errorf("CancelLevel(%v) = %v, want %v", tc.err, got, tc.want)
 			}
+			wantCancel := tc.want == slog.LevelWarn
+			if got := errreport.IsCancel(tc.ctx, tc.err); got != wantCancel {
+				t.Errorf("IsCancel(%v) = %v, want %v", tc.err, got, wantCancel)
+			}
 		})
 	}
 }

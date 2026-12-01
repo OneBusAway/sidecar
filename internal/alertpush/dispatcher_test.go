@@ -3,6 +3,7 @@ package alertpush_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"slices"
@@ -691,4 +692,112 @@ type maskingSender struct{}
 
 func (maskingSender) SendBatch(_ context.Context, n push.Notification, _ string) (push.BatchResult, error) {
 	return push.BatchResult{Rejected: []push.Rejection{{Token: "**********" + n.Tokens[0][len(n.Tokens[0])-2:], Reason: "BadDeviceToken"}}}, nil
+}
+
+// attemptSpyRepo wraps Repository to count RecordAttempt calls and optionally
+// inject an AdvanceCursor error.
+type attemptSpyRepo struct {
+	alertpush.Repository
+	attemptCalls int
+	advErr       error
+}
+
+func (r *attemptSpyRepo) RecordAttempt(ctx context.Context, id int64, errMsg string, now time.Time) (int64, error) {
+	r.attemptCalls++
+	return r.Repository.RecordAttempt(ctx, id, errMsg, now)
+}
+
+func (r *attemptSpyRepo) AdvanceCursor(ctx context.Context, id, prevCursor, newCursor, submitted int64, now time.Time) (bool, error) {
+	if r.advErr != nil {
+		return false, r.advErr
+	}
+	return r.Repository.AdvanceCursor(ctx, id, prevCursor, newCursor, submitted, now)
+}
+
+type funcBatchSender struct {
+	fn func(ctx context.Context, n push.Notification, notifID string) (push.BatchResult, error)
+}
+
+func (s funcBatchSender) SendBatch(ctx context.Context, n push.Notification, notifID string) (push.BatchResult, error) {
+	return s.fn(ctx, n, notifID)
+}
+
+func TestDispatcherCancellationSkipsRecordAttempt(t *testing.T) {
+	t.Run("SendBatch canceled skips RecordAttempt", func(t *testing.T) {
+		f := newFixture(t)
+		a := f.alert(t, true, false)
+		f.register(t, "tok", false)
+		p, err := f.enq.Enqueue(context.Background(), a.ID, alertpush.AudienceAll, nil, base)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		ctx, cancel := context.WithCancelCause(context.Background())
+		defer cancel(nil)
+		sigterm := errors.New("terminated signal received")
+		now := base
+		spy := &attemptSpyRepo{Repository: f.store.AlertPushes()}
+		d := newDispatcher(f, funcBatchSender{fn: func(context.Context, push.Notification, string) (push.BatchResult, error) {
+			cancel(sigterm)
+			return push.BatchResult{}, fmt.Errorf("push: %w", sigterm)
+		}}, &now)
+		d.Repo = spy
+
+		d.RunOnce(ctx)
+
+		if spy.attemptCalls != 0 {
+			t.Errorf("RecordAttempt calls = %d, want 0", spy.attemptCalls)
+		}
+		got, _ := f.store.AlertPushes().Get(context.Background(), p.ID)
+		if got.Attempts != 0 || got.Status != alertpush.StatusSending {
+			t.Errorf("push = attempts %d status %s, want 0 and sending", got.Attempts, got.Status)
+		}
+	})
+
+	t.Run("AdvanceCursor canceled skips RecordAttempt", func(t *testing.T) {
+		f := newFixture(t)
+		a := f.alert(t, true, false)
+		f.register(t, "tok", false)
+		if _, err := f.enq.Enqueue(context.Background(), a.ID, alertpush.AudienceAll, nil, base); err != nil {
+			t.Fatal(err)
+		}
+
+		now := base
+		spy := &attemptSpyRepo{Repository: f.store.AlertPushes(), advErr: context.Canceled}
+		d := newDispatcher(f, &fakeSender{}, &now)
+		d.Repo = spy
+
+		d.RunOnce(context.Background())
+
+		if spy.attemptCalls != 0 {
+			t.Errorf("RecordAttempt calls = %d, want 0", spy.attemptCalls)
+		}
+	})
+
+	t.Run("DeadlineExceeded still calls RecordAttempt", func(t *testing.T) {
+		f := newFixture(t)
+		a := f.alert(t, true, false)
+		f.register(t, "tok", false)
+		p, err := f.enq.Enqueue(context.Background(), a.ID, alertpush.AudienceAll, nil, base)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		now := base
+		spy := &attemptSpyRepo{Repository: f.store.AlertPushes()}
+		d := newDispatcher(f, funcBatchSender{fn: func(context.Context, push.Notification, string) (push.BatchResult, error) {
+			return push.BatchResult{}, fmt.Errorf("push: %w", context.DeadlineExceeded)
+		}}, &now)
+		d.Repo = spy
+
+		d.RunOnce(context.Background())
+
+		if spy.attemptCalls != 1 {
+			t.Errorf("RecordAttempt calls = %d, want 1", spy.attemptCalls)
+		}
+		got, _ := f.store.AlertPushes().Get(context.Background(), p.ID)
+		if got.Attempts != 1 {
+			t.Errorf("Attempts = %d, want 1", got.Attempts)
+		}
+	})
 }

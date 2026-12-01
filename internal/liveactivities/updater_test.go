@@ -3,6 +3,7 @@ package liveactivities_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strconv"
 	"sync"
@@ -606,6 +607,68 @@ func TestPushesRecordDeliveries(t *testing.T) {
 		h.cycle()
 		if row, _ := h.repo.get(1); row.LastPushedAt == nil {
 			t.Error("the push was not recorded as pushed after a failed delivery write")
+		}
+	})
+}
+
+func TestUpdaterCancellationDoesNotCountFailureOrPush(t *testing.T) {
+	t.Run("fetch canceled by signal cause skips failure streak", func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		defer cancel(nil)
+		cause := errors.New("terminated signal received")
+		s := &fakeSender{}
+		h := newHarness(t, s, activity(1, "1_570"), activity(2, "1_570"))
+		h.oba.fn = func(obaapi.StopArrivalsQuery) ([]obaapi.StopArrival, error) {
+			cancel(cause)
+			return nil, fmt.Errorf("oba: %w", cause)
+		}
+		h.clk.advance(time.Minute)
+		h.u.CheckAll(ctx)
+		for _, id := range []int64{1, 2} {
+			if got, _ := h.repo.get(id); got.ConsecutiveFailures != 0 {
+				t.Errorf("row %d ConsecutiveFailures = %d, want 0", id, got.ConsecutiveFailures)
+			}
+		}
+		if len(s.pushes()) != 0 {
+			t.Errorf("pushes = %d, want 0", len(s.pushes()))
+		}
+	})
+
+	t.Run("canceled context stops cached follow-up pushes", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		s := &fakeSender{}
+		rows := make([]liveactivities.LiveActivity, 0, 20)
+		for i := int64(1); i <= 20; i++ {
+			rows = append(rows, activity(i, "1_570"))
+		}
+		h := newHarness(t, s, rows...)
+		// Cancel right as the first stop fetch returns so queued errgroup
+		// items and cache-hit followers see a canceled context.
+		h.oba.fn = func(obaapi.StopArrivalsQuery) ([]obaapi.StopArrival, error) {
+			cancel()
+			return []obaapi.StopArrival{upcoming(5 * time.Minute)}, nil
+		}
+		h.clk.advance(time.Minute)
+		h.u.CheckAll(ctx)
+		if len(s.pushes()) != 0 {
+			t.Errorf("pushes = %d, want 0 when context canceled on fetch", len(s.pushes()))
+		}
+		for i := int64(1); i <= 20; i++ {
+			if got, _ := h.repo.get(i); got.ConsecutiveFailures != 0 {
+				t.Errorf("row %d ConsecutiveFailures = %d, want 0", i, got.ConsecutiveFailures)
+			}
+		}
+	})
+
+	t.Run("deadline exceeded still counts failure", func(t *testing.T) {
+		h := newHarness(t, &fakeSender{}, activity(1, "1_570"))
+		h.oba.fn = func(obaapi.StopArrivalsQuery) ([]obaapi.StopArrival, error) {
+			return nil, fmt.Errorf("oba: %w", context.DeadlineExceeded)
+		}
+		h.cycle()
+		if got, _ := h.repo.get(1); got.ConsecutiveFailures != 1 {
+			t.Errorf("ConsecutiveFailures = %d, want 1", got.ConsecutiveFailures)
 		}
 	})
 }
