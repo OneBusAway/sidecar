@@ -141,11 +141,15 @@ func (d *Dispatcher) send(ctx context.Context, p Push) {
 			log.Warn("alertpush: count audience", "err", err)
 			return
 		}
-		if err := d.Repo.SetDeviceCount(ctx, p.ID, count.Total, d.Now()); err != nil {
+		if setErr := d.Repo.SetDeviceCount(ctx, p.ID, count.Total, d.Now()); setErr != nil {
+			if errreport.IsCancel(ctx, setErr) {
+				log.Warn("alertpush: set device count canceled", "err", setErr)
+				return
+			}
 			// A store write failure counts as an attempt, like a transport
 			// one: a store that never accepts this write would otherwise
 			// restart the same send on every reclaim forever (spec §2.6).
-			d.recordAttempt(ctx, log, p.ID, err)
+			d.recordAttempt(ctx, log, p.ID, setErr)
 			return
 		}
 	}
@@ -153,27 +157,38 @@ func (d *Dispatcher) send(ctx context.Context, p Push) {
 	catalog := p.Messages.Catalog()
 	cursor := p.BatchCursor
 	for {
-		page, err := d.PushRegs.ListAudience(ctx, p.RegionID, testOnly, cursor, BatchSize)
-		if err != nil {
-			log.Warn("alertpush: list audience", "err", err)
+		if ctx.Err() != nil {
+			return
+		}
+		page, listErr := d.PushRegs.ListAudience(ctx, p.RegionID, testOnly, cursor, BatchSize)
+		if listErr != nil {
+			log.Warn("alertpush: list audience", "err", listErr)
 			return
 		}
 		if len(page) == 0 {
 			break
 		}
-		submitted, err := d.sendPage(ctx, log, p, page, catalog)
-		if err != nil {
-			d.recordAttempt(ctx, log, p.ID, err)
+		submitted, sendErr := d.sendPage(ctx, log, p, page, catalog)
+		if sendErr != nil {
+			if errreport.IsCancel(ctx, sendErr) {
+				log.Warn("alertpush: send canceled", "err", sendErr)
+				return
+			}
+			d.recordAttempt(ctx, log, p.ID, sendErr)
 			return
 		}
 		last := page[len(page)-1].ID
-		ok, err := d.Repo.AdvanceCursor(ctx, p.ID, cursor, last, submitted, d.Now())
-		if err != nil {
+		ok, advErr := d.Repo.AdvanceCursor(ctx, p.ID, cursor, last, submitted, d.Now())
+		if advErr != nil {
+			if errreport.IsCancel(ctx, advErr) {
+				log.Warn("alertpush: advance cursor canceled", "from_cursor", cursor, "to_cursor", last, "err", advErr)
+				return
+			}
 			// The page went out but its progress did not land, so the next
 			// reclaim re-sends it. Count it as an attempt so MaxAttempts
 			// bounds those duplicates instead of letting a write-failing
 			// store re-send this page every StuckAfter forever (spec §2.6).
-			d.recordAttempt(ctx, log.With("from_cursor", cursor, "to_cursor", last), p.ID, err)
+			d.recordAttempt(ctx, log.With("from_cursor", cursor, "to_cursor", last), p.ID, advErr)
 			return
 		}
 		if !ok {

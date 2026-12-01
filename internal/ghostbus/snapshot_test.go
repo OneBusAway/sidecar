@@ -357,3 +357,49 @@ func TestSnapshotSchedulerPassesReportIdentity(t *testing.T) {
 		t.Errorf("query = %+v; want %+v", got, want)
 	}
 }
+
+func TestSnapshotSchedulerCancellationStopsLoopAndSkipsFailure(t *testing.T) {
+	t.Parallel()
+	t.Run("cancel cause stops loop without recording failure", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancelCause(context.Background())
+		defer cancel(nil)
+		sigterm := errors.New("terminated signal received")
+		reports := []Report{
+			snapFixture(1, snapTestRegionID),
+			snapFixture(2, snapTestRegionID),
+			snapFixture(3, snapTestRegionID),
+		}
+		repo := &fakeSnapRepo{reports: reports}
+		oba := &fakeTripDetailsSource{fn: func(context.Context, regions.Region, obaapi.TripDetailsQuery) (json.RawMessage, error) {
+			cancel(sigterm)
+			return nil, fmt.Errorf("oba: %w", sigterm)
+		}}
+		s := newSnapScheduler(repo, singleRegionFake(), oba)
+
+		s.CheckAll(ctx)
+
+		if len(oba.queries) != 1 {
+			t.Errorf("OBA queries = %d; want 1 (loop must stop on cancellation)", len(oba.queries))
+		}
+		if len(repo.calls) != 0 {
+			t.Errorf("repo calls = %+v; want none on cancellation", repo.calls)
+		}
+	})
+
+	t.Run("deadline exceeded still counts failure", func(t *testing.T) {
+		t.Parallel()
+		rep := snapFixture(1, snapTestRegionID)
+		repo := &fakeSnapRepo{reports: []Report{rep}}
+		oba := &fakeTripDetailsSource{fn: func(context.Context, regions.Region, obaapi.TripDetailsQuery) (json.RawMessage, error) {
+			return nil, fmt.Errorf("oba: %w", context.DeadlineExceeded)
+		}}
+		s := newSnapScheduler(repo, singleRegionFake(), oba)
+
+		s.CheckAll(context.Background())
+
+		if len(repo.callsOf("failure")) != 1 {
+			t.Errorf("failure calls = %d; want 1", len(repo.callsOf("failure")))
+		}
+	})
+}

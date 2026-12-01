@@ -74,14 +74,20 @@ func (s *SnapshotScheduler) CheckAll(ctx context.Context) {
 	}
 	cache := map[int64]lookup{}
 	for _, rep := range pending {
+		if ctx.Err() != nil {
+			return
+		}
 		l, ok := cache[rep.RegionID]
 		if !ok {
-			region, err := s.Regions.Get(ctx, rep.RegionID)
-			l = lookup{err: err}
-			if err == nil {
+			region, lookupErr := s.Regions.Get(ctx, rep.RegionID)
+			l = lookup{err: lookupErr}
+			if lookupErr == nil {
 				l.region = &region
 			}
 			cache[rep.RegionID] = l
+		}
+		if ctx.Err() != nil {
+			return
 		}
 		s.capture(ctx, rep, l.region, l.err)
 	}
@@ -112,6 +118,10 @@ func (s *SnapshotScheduler) capture(ctx context.Context, rep Report, region *reg
 		s.markUnavailable(ctx, rep, "lookup definitive miss")
 		return
 	case err != nil:
+		if errreport.IsCancel(ctx, err) {
+			s.Logger.Warn("ghostbus: snapshot lookup canceled", "region_id", rep.RegionID, "err", err)
+			return
+		}
 		// Transient. The repository flips the row to unavailable when the
 		// increment reaches the cap -- in the same UPDATE, so a crash here
 		// cannot strand a row both capped and pending.
