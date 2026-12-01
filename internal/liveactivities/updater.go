@@ -127,6 +127,7 @@ func (u *Updater) CheckAll(ctx context.Context) {
 	for _, la := range rows {
 		g.Go(func() error {
 			if gctx.Err() != nil {
+				//nolint:nilerr // cancellation short-circuits queued items; nothing to propagate, not a failure
 				return nil
 			}
 			u.check(gctx, la, regionFor(la.RegionID))
