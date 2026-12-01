@@ -538,3 +538,106 @@ func TestKeyCreate_ScopeFlag(t *testing.T) {
 		t.Errorf("a refused create wrote a key: %+v", keys)
 	}
 }
+
+// TestKeyAndPrincipal_NameValidation pins §5.6 parity on `key create` and
+// `principal create`: after stripping control characters and trimming
+// whitespace, --name must be 1-100 bytes. Blank, whitespace-only,
+// control-char-only, and over-long names fail without writing to the store.
+func TestKeyAndPrincipal_NameValidation(t *testing.T) {
+	t.Parallel()
+	path, store := keyFixture(t)
+
+	invalid := []struct {
+		name  string
+		value string
+	}{
+		{"empty", ""},
+		{"whitespace only", "  \t\n "},
+		{"control chars only", "\x00\x07\x1b\x7f"},
+		{"101 ASCII bytes", strings.Repeat("a", 101)},
+		{"34 three-byte runes (102 bytes)", strings.Repeat("中", 34)},
+	}
+	for _, tc := range invalid {
+		t.Run("key/"+tc.name, func(t *testing.T) {
+			_, _, err := cli(t, path, "key", "create", "--region", "1", "--name", tc.value)
+			if err == nil || !strings.Contains(err.Error(), "--name") {
+				t.Errorf("key create --name %q: err = %v, want error naming --name", tc.value, err)
+			}
+		})
+		t.Run("principal/"+tc.name, func(t *testing.T) {
+			_, _, err := cli(t, path, "principal", "create", "--name", tc.value)
+			if err == nil || !strings.Contains(err.Error(), "--name") {
+				t.Errorf("principal create --name %q: err = %v, want error naming --name", tc.value, err)
+			}
+		})
+	}
+
+	keys, listKeysErr := store.APIKeys().ListRegionKeys(context.Background(), 1)
+	if listKeysErr != nil {
+		t.Fatalf("ListRegionKeys: %v", listKeysErr)
+	}
+	if len(keys) != 0 {
+		t.Errorf("rejected creates left %d region keys behind, want 0", len(keys))
+	}
+	principals, listPrincipalsErr := store.APIKeys().ListPrincipals(context.Background())
+	if listPrincipalsErr != nil {
+		t.Fatalf("ListPrincipals: %v", listPrincipalsErr)
+	}
+	if len(principals) != 0 {
+		t.Errorf("rejected creates left %d principals behind, want 0", len(principals))
+	}
+}
+
+// TestKeyAndPrincipal_NameSanitization verifies that control characters are
+// stripped and surrounding whitespace trimmed before storing and printing
+// labels, and that names right at the 100-byte boundary succeed.
+func TestKeyAndPrincipal_NameSanitization(t *testing.T) {
+	t.Parallel()
+	path, store := keyFixture(t)
+	ctx := context.Background()
+
+	stdout, _, err := cli(t, path, "key", "create", "--region", "1", "--name", "  ob\x1b[2Jacloud\n ")
+	if err != nil {
+		t.Fatalf("key create sanitized: %v", err)
+	}
+	if strings.ContainsRune(stdout, 0x1b) {
+		t.Errorf("key create stdout carries a raw escape byte: %q", stdout)
+	}
+	if !strings.Contains(stdout, "name: ob[2Jacloud\t") {
+		t.Errorf("key create stdout = %q, want sanitized name ob[2Jacloud", stdout)
+	}
+	keyGot, getKeyErr := store.APIKeys().GetRegionKeyByHash(ctx, apikey.Hash(findKeyInOutput(t, stdout)))
+	if getKeyErr != nil {
+		t.Fatalf("GetRegionKeyByHash: %v", getKeyErr)
+	}
+	if keyGot.Name != "ob[2Jacloud" {
+		t.Errorf("stored key Name = %q, want %q", keyGot.Name, "ob[2Jacloud")
+	}
+
+	pStdout, _, pErr := cli(t, path, "principal", "create", "--name", "  ra\x1b[2Jils\t ")
+	if pErr != nil {
+		t.Fatalf("principal create sanitized: %v", pErr)
+	}
+	if strings.ContainsRune(pStdout, 0x1b) {
+		t.Errorf("principal create stdout carries a raw escape byte: %q", pStdout)
+	}
+	if !strings.Contains(pStdout, "name: ra[2Jils\n") {
+		t.Errorf("principal create stdout = %q, want sanitized name ra[2Jils", pStdout)
+	}
+	pGot, getPErr := store.APIKeys().GetPrincipalByHash(ctx, apikey.Hash(findKeyInOutput(t, pStdout)))
+	if getPErr != nil {
+		t.Fatalf("GetPrincipalByHash: %v", getPErr)
+	}
+	if pGot.Name != "ra[2Jils" {
+		t.Errorf("stored principal Name = %q, want %q", pGot.Name, "ra[2Jils")
+	}
+
+	for _, boundary := range []string{strings.Repeat("a", 100), strings.Repeat("中", 33)} {
+		if _, _, kErr := cli(t, path, "key", "create", "--region", "1", "--name", boundary); kErr != nil {
+			t.Errorf("key create at boundary (%d bytes): %v", len(boundary), kErr)
+		}
+		if _, _, prErr := cli(t, path, "principal", "create", "--name", boundary); prErr != nil {
+			t.Errorf("principal create at boundary (%d bytes): %v", len(boundary), prErr)
+		}
+	}
+}

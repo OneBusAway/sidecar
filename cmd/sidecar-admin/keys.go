@@ -61,6 +61,22 @@ func formatScopes(s apikey.Scopes) string {
 	return strings.Join(s.Strings(), ",")
 }
 
+// maxKeyNameBytes matches the HTTP admin API's §5.6 cap on region key and
+// service principal labels (in bytes, not runes).
+const maxKeyNameBytes = 100
+
+// normalizeKeyName strips ASCII control characters and trims surrounding
+// whitespace before requiring 1-maxKeyNameBytes bytes, matching §5.6 on the
+// admin API so CLI-created keys and principals cannot store blank labels or raw
+// terminal escapes printed directly by key create and principal create.
+func normalizeKeyName(op, raw string) (string, error) {
+	name := strings.TrimSpace(regions.StripControlChars(raw))
+	if name == "" || len(name) > maxKeyNameBytes {
+		return "", fmt.Errorf("%s: --name must be 1-%d bytes after trimming", op, maxKeyNameBytes)
+	}
+	return name, nil
+}
+
 // runKey dispatches `sidecar-admin key`'s subcommands.
 func runKey(ctx context.Context, stdout io.Writer, store *sqlite.Store, now time.Time, args []string) error {
 	if len(args) == 0 {
@@ -104,6 +120,10 @@ func keyCreate(ctx context.Context, stdout io.Writer, store *sqlite.Store, now t
 	if len(missing) > 0 {
 		return fmt.Errorf("key create requires %s", strings.Join(missing, ", "))
 	}
+	cleanName, nameErr := normalizeKeyName("key create", *name)
+	if nameErr != nil {
+		return nameErr
+	}
 
 	// Regions come from OBACloud's directory export (region sync); minting a
 	// key for an id the directory has never published would create a
@@ -125,7 +145,7 @@ func keyCreate(ctx context.Context, stdout io.Writer, store *sqlite.Store, now t
 	if err != nil {
 		return fmt.Errorf("key create: %w", err)
 	}
-	created, err := store.APIKeys().CreateRegionKey(ctx, *regionID, *name, hash, scopes, apikey.Actor{Kind: apikey.ActorCLI}, now)
+	created, err := store.APIKeys().CreateRegionKey(ctx, *regionID, cleanName, hash, scopes, apikey.Actor{Kind: apikey.ActorCLI}, now)
 	if err != nil {
 		return fmt.Errorf("key create: %w", err)
 	}
@@ -266,12 +286,16 @@ func principalCreate(ctx context.Context, stdout io.Writer, store *sqlite.Store,
 	if !seen["name"] {
 		return errors.New("principal create requires --name")
 	}
+	cleanName, nameErr := normalizeKeyName("principal create", *name)
+	if nameErr != nil {
+		return nameErr
+	}
 
 	raw, hash, err := apikey.NewPrincipalKey()
 	if err != nil {
 		return fmt.Errorf("principal create: %w", err)
 	}
-	created, err := store.APIKeys().CreatePrincipal(ctx, *name, hash, now)
+	created, err := store.APIKeys().CreatePrincipal(ctx, cleanName, hash, now)
 	if err != nil {
 		return fmt.Errorf("principal create: %w", err)
 	}
