@@ -186,7 +186,7 @@ func (c *Client) validate(e directoryEntry, seen map[int64]bool) (Region, bool) 
 	// an admin's terminal by `sidecar-admin region list`, where escape
 	// sequences are an injection vector.
 	name := StripControlChars(e.RegionName)
-	if name == "" || e.OBABaseURL == "" {
+	if strings.TrimSpace(name) == "" || e.OBABaseURL == "" {
 		return Region{}, false
 	}
 
@@ -221,7 +221,7 @@ func (c *Client) validate(e directoryEntry, seen map[int64]bool) (Region, bool) 
 // (SIDECAR_REGIONS_URL), so it is trusted to name the servers it means.
 func httpURL(s string) bool {
 	u, err := url.Parse(s)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != ""
 }
 
 // StripControlChars removes ASCII control characters (0x00-0x1F and the

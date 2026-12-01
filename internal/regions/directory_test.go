@@ -380,3 +380,24 @@ func TestFetchKeepsRegionWithUnusableBounds(t *testing.T) {
 		t.Errorf("region 2 Lon = %v, want -122.3", got[1].Centroid.Lon)
 	}
 }
+
+func TestFetch_SkipsBlankRegionName(t *testing.T) {
+	t.Parallel()
+	body := `{"version":3,"code":200,"text":"OK","data":{"list":[
+		{"id":1,"regionName":"   ","obaBaseUrl":"https://example.org/","active":true},
+		{"id":2,"regionName":"\t\u001b \n","obaBaseUrl":"https://example.org/","active":true},
+		{"id":3,"regionName":"Valid Region","obaBaseUrl":"https://example.org/","active":true}
+	]}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+
+	got, err := regions.NewClient(srv.URL, testOptions()).Fetch(context.Background())
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if len(got) != 1 || got[0].ID != 3 {
+		t.Fatalf("got %+v, want only region 3", got)
+	}
+}
