@@ -40,10 +40,8 @@ type obaServer struct {
 	vehicleStatus map[string]int
 
 	// minInterval, when set, emulates the OBA server's per-key throttle
-	// (app-modules ApiKeyPermissionServiceImpl.getPermission): a request
-	// arriving sooner than minInterval after the key's previous request is
-	// refused with 429, and -- the part that makes bursts self-defeating --
-	// the refused request still resets the key's last-visit time.
+	// described on defaultRequestSpacing, including a refused request
+	// resetting the key's clock.
 	minInterval time.Duration
 	throttleMu  sync.Mutex
 	lastVisit   time.Time
@@ -262,11 +260,8 @@ func TestFleetFailsOn429FromOneAgency(t *testing.T) {
 }
 
 // TestFleetSpacesRequestsUnderPerKeyThrottle is the regression test for
-// Sentry SIDECAR-1: Puget Sound's OBA server answered vehicle search with
-// 429 because Fleet fired every agency's vehicles-for-agency call at once on
-// one API key, and OBA refuses any request on a key that arrives within the
-// key's minimum interval of the previous one. Spacing the fan-out's request
-// starts by more than that interval must let the whole fetch through.
+// Sentry SIDECAR-1 (see defaultRequestSpacing): with request starts spaced
+// wider than the key's interval, the whole fetch must get through.
 func TestFleetSpacesRequestsUnderPerKeyThrottle(t *testing.T) {
 	agencies := []struct{ ID, Name string }{{"1", "A"}, {"2", "B"}, {"3", "C"}, {"4", "D"}}
 	srv := newOBAServer(t, agencies,
@@ -274,7 +269,7 @@ func TestFleetSpacesRequestsUnderPerKeyThrottle(t *testing.T) {
 	srv.minInterval = 20 * time.Millisecond
 
 	c := newClient("", srv.Client(), slog.New(slog.DiscardHandler), MaxResponseBytes)
-	c.requestSpacing = 80 * time.Millisecond
+	c.requestSpacing = 40 * time.Millisecond
 
 	got, err := c.Fleet(context.Background(), testRegion(srv.URL, sentinelKey))
 	if err != nil {

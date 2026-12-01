@@ -157,9 +157,9 @@ const (
 	// maxRetries is zero deliberately; see perRequestTimeout.
 	maxRetries = 0
 
-	// agencyConcurrency bounds the vehicles-for-agency fan-out. Twelve keeps
-	// every region that exists today to a single round while staying polite
-	// to the upstream server.
+	// agencyConcurrency bounds the vehicles-for-agency requests in flight at
+	// once. With starts spaced by defaultRequestSpacing it binds only when
+	// responses are very slow; it remains as a cap, not a pacing mechanism.
 	agencyConcurrency = 12
 )
 
@@ -168,16 +168,54 @@ const (
 // sooner than the key's minApiRequestInterval after the key's previous request
 // is refused with 429, and the refused request still resets the key's clock
 // (app-modules ApiKeyPermissionServiceImpl.getPermission). Firing every
-// agency's vehicles-for-agency call at once therefore fails the whole fetch on
-// any key with a nonzero interval -- Sentry SIDECAR-1, Puget Sound -- and
-// because a failed fetch is not cached, every following keystroke repeats the
-// burst and keeps the key locked out. Spacing starts (not completions) keeps
-// requests overlapping, so a region's fetch costs roughly one gap per agency
-// on top of the slowest response, well inside the fleet cache's budget.
+// agency's vehicles-for-agency call at once therefore failed the whole fetch
+// on any key with a nonzero interval -- Sentry SIDECAR-1, region 0 -- and
+// because a failed fetch is not cached, every following keystroke repeated
+// the burst and kept the key locked out. 250ms is an assumption that every
+// region's key interval is at most that; the interval itself is configured
+// per key on each OBA server and is not discoverable from here.
 //
 // A var, not a const, only so this package's tests can zero it; production
 // code never assigns it.
 var defaultRequestSpacing = 250 * time.Millisecond
+
+// pacer spaces request starts at least gap apart. Each wait counts from the
+// previous request's start (the clock runs from newPacer, then restarts as
+// each wait returns), so time a request already spent in flight counts toward
+// the gap. A gap of zero or less never waits.
+type pacer struct {
+	gap time.Duration
+	t   *time.Timer
+}
+
+func newPacer(gap time.Duration) *pacer {
+	p := &pacer{gap: gap}
+	if gap > 0 {
+		p.t = time.NewTimer(gap)
+	}
+	return p
+}
+
+// wait blocks until the next request may start, or returns ctx's error if
+// ctx ends first.
+func (p *pacer) wait(ctx context.Context) error {
+	if p.t == nil {
+		return ctx.Err()
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-p.t.C:
+		p.t.Reset(p.gap)
+		return nil
+	}
+}
+
+func (p *pacer) stop() {
+	if p.t != nil {
+		p.t.Stop()
+	}
+}
 
 type client struct {
 	defaultKey string
@@ -277,6 +315,10 @@ func (c *client) Fleet(ctx context.Context, region regions.Region) ([]Vehicle, e
 		return nil, err
 	}
 
+	// The pacer's clock starts with the agencies-with-coverage request, which
+	// counts against the same per-key throttle as the fan-out below.
+	pace := newPacer(c.requestSpacing)
+	defer pace.stop()
 	agencies, err := c.agencies(ctx, sdk)
 	if err != nil {
 		return nil, err
@@ -294,9 +336,7 @@ func (c *client) Fleet(ctx context.Context, region regions.Region) ([]Vehicle, e
 	g.SetLimit(agencyConcurrency)
 	var paceErr error
 	for i, agency := range agencies {
-		// The first wait also separates this burst from the
-		// agencies-with-coverage call above, which used the same key.
-		if paceErr = c.pace(gctx); paceErr != nil {
+		if paceErr = pace.wait(gctx); paceErr != nil {
 			break
 		}
 		g.Go(func() error {
@@ -655,22 +695,6 @@ func tripDisplayBlock(trips, routes, stops []map[string]any, q TripDetailsQuery)
 // agencies fetches the region's agencies. Names live in the response's
 // references block rather than on the list entries (which carry only ids and
 // bounding boxes), so one call yields both.
-// pace waits out c.requestSpacing, returning early with ctx's error if ctx
-// ends first. See defaultRequestSpacing.
-func (c *client) pace(ctx context.Context) error {
-	if c.requestSpacing <= 0 {
-		return ctx.Err()
-	}
-	t := time.NewTimer(c.requestSpacing)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		return nil
-	}
-}
-
 func (c *client) agencies(ctx context.Context, sdk *oba.Client) ([]Agency, error) {
 	resp, err := sdk.AgenciesWithCoverage.List(ctx)
 	if err != nil {

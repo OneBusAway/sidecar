@@ -70,7 +70,7 @@ func (h *sessionHandler) login(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	user, err := h.deps.Auth.GetUserByUsername(ctx, req.Username)
 	if err != nil && !errors.Is(err, auth.ErrNotFound) {
-		serverErrorJSON(r.Context(), w, h.deps.Logger, "get user", err)
+		serverErrorJSON(ctx, w, h.deps.Logger, "get user", err)
 		return
 	}
 	known := err == nil
@@ -101,7 +101,7 @@ func (h *sessionHandler) login(w http.ResponseWriter, r *http.Request) {
 	ok, err = h.deps.VerifyPassword(user.PasswordHash, req.Password)
 	release()
 	if err != nil {
-		serverErrorJSON(r.Context(), w, h.deps.Logger, "verify password", err)
+		serverErrorJSON(ctx, w, h.deps.Logger, "verify password", err)
 		return
 	}
 	if !ok {
@@ -111,7 +111,7 @@ func (h *sessionHandler) login(w http.ResponseWriter, r *http.Request) {
 
 	token, tokenHash, err := auth.NewToken()
 	if err != nil {
-		serverErrorJSON(r.Context(), w, h.deps.Logger, "mint session token", err)
+		serverErrorJSON(ctx, w, h.deps.Logger, "mint session token", err)
 		return
 	}
 	now := h.deps.Now()
@@ -126,7 +126,7 @@ func (h *sessionHandler) login(w http.ResponseWriter, r *http.Request) {
 			fail()
 			return
 		}
-		serverErrorJSON(r.Context(), w, h.deps.Logger, "create session", err)
+		serverErrorJSON(ctx, w, h.deps.Logger, "create session", err)
 		return
 	}
 

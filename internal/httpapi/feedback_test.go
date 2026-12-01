@@ -824,3 +824,37 @@ func TestFeedbackFlipsDeliveryRows(t *testing.T) {
 		t.Errorf("terminal bounce no longer prunes the registration: %v", getErr)
 	}
 }
+
+// A delete cut off because gorush hung up mid-request is not a store fault:
+// it logs at Warn so it stays out of the error tracker, while a real store
+// failure stays at Error. Same rule as SIDECAR-2's serverErrorJSON fix.
+func TestFeedbackDeleteFailureLevel(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name          string
+		err           error
+		want, wantNot string
+	}{
+		{"cancelled", fmt.Errorf("sqlite: delete: %w", context.Canceled), "level=WARN", "level=ERROR"},
+		{"store failure", errors.New("sqlite: database is locked"), "level=ERROR", "level=WARN"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			store := sqlitetest.Open(t)
+			putRegion(t, store.Regions(), 1)
+			var buf bytes.Buffer
+			h := httpapi.NewRouter(httpapi.Deps{
+				PushRegs: &fakePushRepo{real: store.PushRegs(), deleteByTokenErr: tc.err},
+				Regions:  store.Regions(),
+				Now:      func() time.Time { return base },
+				Logger:   slog.New(slog.NewTextHandler(&buf, nil)),
+			})
+			feedbackRequest(t, h, `{"type":"failed-push","platform":"ios","token":"tok1","error":"Unregistered"}`)
+			got := buf.String()
+			if !strings.Contains(got, tc.want) || strings.Contains(got, tc.wantNot) {
+				t.Errorf("log = %q, want %s and not %s", got, tc.want, tc.wantNot)
+			}
+		})
+	}
+}

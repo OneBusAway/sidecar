@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"github.com/OneBusAway/sidecar/internal/alertpush"
+	"github.com/OneBusAway/sidecar/internal/errreport"
 	"github.com/OneBusAway/sidecar/internal/push"
 )
 
@@ -90,7 +91,7 @@ func (h *feedbackHandler) receive(w http.ResponseWriter, r *http.Request) {
 		n, err := h.deps.PushRegs.DeleteByToken(r.Context(), fb.Token)
 		switch {
 		case err != nil:
-			h.deps.Logger.Error("httpapi: delete registration from feedback", "err", sanitizeToken(err, fb.Token))
+			h.deps.Logger.Log(r.Context(), errreport.CancelLevel(r.Context(), err), "httpapi: delete registration from feedback", "err", sanitizeToken(err, fb.Token))
 			failed = true
 		case n > 0:
 			h.deps.Logger.Info("httpapi: pruned dead push token",
@@ -103,7 +104,7 @@ func (h *feedbackHandler) receive(w http.ResponseWriter, r *http.Request) {
 		n, err := h.deps.LiveActivities.DeleteByPushToken(r.Context(), fb.Token)
 		switch {
 		case err != nil:
-			h.deps.Logger.Error("httpapi: delete live activity from feedback", "err", sanitizeToken(err, fb.Token))
+			h.deps.Logger.Log(r.Context(), errreport.CancelLevel(r.Context(), err), "httpapi: delete live activity from feedback", "err", sanitizeToken(err, fb.Token))
 			failed = true
 		case n > 0:
 			h.deps.Logger.Info("httpapi: retired live activity for dead token",
