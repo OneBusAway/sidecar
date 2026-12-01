@@ -163,10 +163,30 @@ const (
 	agencyConcurrency = 12
 )
 
+// defaultRequestSpacing is the minimum gap between the starts of Fleet's
+// upstream requests. The OBA server throttles per API key: a request arriving
+// sooner than the key's minApiRequestInterval after the key's previous request
+// is refused with 429, and the refused request still resets the key's clock
+// (app-modules ApiKeyPermissionServiceImpl.getPermission). Firing every
+// agency's vehicles-for-agency call at once therefore fails the whole fetch on
+// any key with a nonzero interval -- Sentry SIDECAR-1, Puget Sound -- and
+// because a failed fetch is not cached, every following keystroke repeats the
+// burst and keeps the key locked out. Spacing starts (not completions) keeps
+// requests overlapping, so a region's fetch costs roughly one gap per agency
+// on top of the slowest response, well inside the fleet cache's budget.
+//
+// A var, not a const, only so this package's tests can zero it; production
+// code never assigns it.
+var defaultRequestSpacing = 250 * time.Millisecond
+
 type client struct {
 	defaultKey string
 	http       *http.Client
 	logger     *slog.Logger
+
+	// requestSpacing is the minimum gap between the starts of Fleet's
+	// upstream requests; see defaultRequestSpacing.
+	requestSpacing time.Duration
 
 	// sdks memoizes one *oba.Client per (base URL, key) pair. oba.NewClient
 	// builds out the SDK's full set of sub-service structs, and
@@ -205,6 +225,8 @@ func newClient(defaultKey string, httpClient *http.Client, logger *slog.Logger, 
 		http:       httpx.CapResponseBodies(httpx.NoRedirectClient(httpClient), maxBody),
 		logger:     logger,
 		sdks:       make(map[string]*oba.Client),
+
+		requestSpacing: defaultRequestSpacing,
 	}
 }
 
@@ -270,7 +292,13 @@ func (c *client) Fleet(ctx context.Context, region regions.Region) ([]Vehicle, e
 
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(agencyConcurrency)
+	var paceErr error
 	for i, agency := range agencies {
+		// The first wait also separates this burst from the
+		// agencies-with-coverage call above, which used the same key.
+		if paceErr = c.pace(gctx); paceErr != nil {
+			break
+		}
 		g.Go(func() error {
 			list, err := sdk.VehiclesForAgency.List(gctx, agency.ID, oba.VehiclesForAgencyListParams{})
 			if err != nil {
@@ -310,6 +338,11 @@ func (c *client) Fleet(ctx context.Context, region regions.Region) ([]Vehicle, e
 	}
 	if err := g.Wait(); err != nil {
 		return nil, err
+	}
+	// Dispatch stopped early with no agency failing, so ctx itself ended:
+	// return its error rather than a fleet with agencies silently missing.
+	if paceErr != nil {
+		return nil, paceErr
 	}
 
 	// Every agency answered 4xx, so the fleet is empty and vehicle search will
@@ -622,6 +655,22 @@ func tripDisplayBlock(trips, routes, stops []map[string]any, q TripDetailsQuery)
 // agencies fetches the region's agencies. Names live in the response's
 // references block rather than on the list entries (which carry only ids and
 // bounding boxes), so one call yields both.
+// pace waits out c.requestSpacing, returning early with ctx's error if ctx
+// ends first. See defaultRequestSpacing.
+func (c *client) pace(ctx context.Context) error {
+	if c.requestSpacing <= 0 {
+		return ctx.Err()
+	}
+	t := time.NewTimer(c.requestSpacing)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
 func (c *client) agencies(ctx context.Context, sdk *oba.Client) ([]Agency, error) {
 	resp, err := sdk.AgenciesWithCoverage.List(ctx)
 	if err != nil {
