@@ -42,10 +42,31 @@ func NormalizeList(in []string) []string {
 	return out
 }
 
+// Validate checks and normalizes a single question definition in place:
+// sdk_configuration_values is canonicalized per canonicalJSON before Content.Validate,
+// and Required is forced false on label/external_survey questions (the reference's
+// set_required_param; design spec §2.3).
+func (q *QuestionDefinition) Validate() error {
+	// Canonicalize before the per-type checks so a spelled-out null
+	// reads as absent and the stored bytes match what ContentEqual
+	// will compare against on a later edit.
+	canonical, err := canonicalJSON(q.Content.SDKConfigurationValues)
+	if err != nil {
+		return fmt.Errorf("sdk_configuration_values: %w", err)
+	}
+	q.Content.SDKConfigurationValues = canonical
+	if err := q.Content.Validate(); err != nil {
+		return err
+	}
+	if q.Content.Type == TypeLabel || q.Content.Type == TypeExternalSurvey {
+		q.Required = false
+	}
+	return nil
+}
+
 // Validate checks the whole document before anything is stored, and
-// normalizes it in place: lists per NormalizeList, sdk_configuration_values
-// per canonicalJSON, and Required forced false on label/external_survey questions
-// (the reference's set_required_param; design spec §2.3).
+// normalizes it in place: lists per NormalizeList, and each question per
+// QuestionDefinition.Validate.
 func (d *Definition) Validate() error {
 	if strings.TrimSpace(d.Name) == "" {
 		return errors.New("name cannot be blank")
@@ -64,20 +85,8 @@ func (d *Definition) Validate() error {
 	d.VisibleStopList = NormalizeList(d.VisibleStopList)
 	d.VisibleRouteList = NormalizeList(d.VisibleRouteList)
 	for i := range d.Questions {
-		q := &d.Questions[i]
-		// Canonicalize before the per-type checks so a spelled-out null
-		// reads as absent and the stored bytes match what ContentEqual
-		// will compare against on a later edit.
-		canonical, err := canonicalJSON(q.Content.SDKConfigurationValues)
-		if err != nil {
-			return fmt.Errorf("question %d: sdk_configuration_values: %w", i+1, err)
-		}
-		q.Content.SDKConfigurationValues = canonical
-		if err := q.Content.Validate(); err != nil {
+		if err := d.Questions[i].Validate(); err != nil {
 			return fmt.Errorf("question %d: %w", i+1, err)
-		}
-		if q.Content.Type == TypeLabel || q.Content.Type == TypeExternalSurvey {
-			q.Required = false
 		}
 	}
 	return nil

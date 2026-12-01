@@ -239,7 +239,7 @@ func (im *importer) survey(studyID int64, sv export.Survey) error {
 	for _, qd := range sv.Questions {
 		content := im.prepared.questions[qd.ID]
 		n, err := im.q.ImportSurveyQuestion(im.ctx, gen.ImportSurveyQuestionParams{
-			ID: qd.ID, SurveyID: sv.ID, Position: qd.Position, Required: qd.Required,
+			ID: qd.ID, SurveyID: sv.ID, Position: qd.Position, Required: content.required,
 			QuestionType: content.typ, Content: content.json,
 			CreatedAt: im.now, UpdatedAt: im.now,
 		})
@@ -418,7 +418,10 @@ type preparedAlert struct{ cause, effect, severity string }
 
 type preparedSurvey struct{ stops, routes sql.NullString }
 
-type preparedQuestion struct{ typ, json string }
+type preparedQuestion struct {
+	typ, json string
+	required  bool
+}
 
 func prepareImport(doc *export.Document, now time.Time) (preparedImport, error) {
 	p := preparedImport{
@@ -501,14 +504,15 @@ func prepareQuestion(qd export.Question) (preparedQuestion, error) {
 	if err := json.Unmarshal(qd.Content, &c); err != nil {
 		return preparedQuestion{}, fmt.Errorf("export: question %d: content: %w", qd.ID, err)
 	}
-	if err := c.Validate(); err != nil {
+	def := surveys.QuestionDefinition{Required: qd.Required, Content: c}
+	if err := def.Validate(); err != nil {
 		return preparedQuestion{}, fmt.Errorf("export: question %d: %w", qd.ID, err)
 	}
-	raw, err := json.Marshal(c)
+	raw, err := json.Marshal(def.Content)
 	if err != nil {
 		return preparedQuestion{}, fmt.Errorf("export: question %d: %w", qd.ID, err)
 	}
-	return preparedQuestion{typ: c.Type, json: string(raw)}, nil
+	return preparedQuestion{typ: def.Content.Type, json: string(raw), required: def.Required}, nil
 }
 
 // prepareAnswers runs each response through ParseAnswers, the rider API's
