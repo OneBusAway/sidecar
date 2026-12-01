@@ -133,6 +133,25 @@ func visitedFlags(fs *flag.FlagSet) map[string]bool {
 	return seen
 }
 
+// parseSubcommandFlags parses args with fs and refuses unexpected trailing
+// positional arguments: flag.Parse stops at the first non-flag token, so a
+// typo such as `dry-run` or `test` without `--` would otherwise run silently.
+func parseSubcommandFlags(fs *flag.FlagSet, args []string) error {
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	return rejectExtraArgs(fs.Name(), fs.Args())
+}
+
+// rejectExtraArgs refuses unexpected trailing positional arguments on
+// flagless or single-ID subcommands.
+func rejectExtraArgs(op string, extra []string) error {
+	if len(extra) != 0 {
+		return fmt.Errorf("%s: unexpected argument %q", op, extra[0])
+	}
+	return nil
+}
+
 // parseInstant requires an explicit UTC offset. A naive datetime is rejected
 // rather than guessed: interpreting it in the server's local zone would
 // place an alert hours from where the author meant, and the regions
@@ -176,6 +195,19 @@ func parseIDArg(op, noun string, args []string) (int64, error) {
 }
 
 func parseAlertIDArg(op string, args []string) (int64, error) { return parseIDArg(op, "alert", args) }
+
+// parseSingleIDArg is parseIDArg for subcommands that accept no trailing flags
+// or positional arguments after the id.
+func parseSingleIDArg(op, noun string, args []string) (int64, error) {
+	id, err := parseIDArg(op, noun, args)
+	if err != nil {
+		return 0, err
+	}
+	if err := rejectExtraArgs(op, args[1:]); err != nil {
+		return 0, err
+	}
+	return id, nil
+}
 
 // wrapNotFound frames a store-layer error about an existing record in terms
 // of the subcommand and id the user supplied (e.g. "alert publish 1: alert
@@ -223,10 +255,16 @@ func runRegion(ctx context.Context, stdin io.Reader, stdout io.Writer, store *sq
 	}
 	switch args[0] {
 	case "list":
+		if err := rejectExtraArgs("region list", args[1:]); err != nil {
+			return err
+		}
 		return regionList(ctx, stdout, store.Regions())
 	case "set":
 		return regionSet(ctx, stdin, store.Regions(), now, args[1:])
 	case "sync":
+		if err := rejectExtraArgs("region sync", args[1:]); err != nil {
+			return err
+		}
 		return regionSync(ctx, store.Regions(), regionsURL, now)
 	default:
 		return fmt.Errorf("unknown region subcommand %q; expected list, set, or sync", args[0])
@@ -275,7 +313,7 @@ func regionSet(ctx context.Context, stdin io.Reader, repo regions.Repository, no
 	timezone := fs.String("timezone", "", "IANA timezone for this region, e.g. America/Los_Angeles")
 	obaKey := fs.String("oba-api-key", "", "OneBusAway REST API key for this region; empty clears it, otherwise prefer --oba-api-key-stdin")
 	obaKeyStdin := fs.Bool("oba-api-key-stdin", false, "read the OneBusAway REST API key for this region from stdin")
-	if err := fs.Parse(args); err != nil {
+	if err := parseSubcommandFlags(fs, args); err != nil {
 		return err
 	}
 	seen := visitedFlags(fs)
@@ -422,7 +460,7 @@ func alertCreate(ctx context.Context, stdout io.Writer, store *sqlite.Store, now
 	effect := fs.String("effect", "", "GTFS-realtime effect, e.g. DETOUR")
 	severity := fs.String("severity", "", "GTFS-realtime severity, e.g. WARNING")
 	isTest := fs.Bool("test", false, "mark this alert as a test alert")
-	if err := fs.Parse(args); err != nil {
+	if err := parseSubcommandFlags(fs, args); err != nil {
 		return err
 	}
 	seen := visitedFlags(fs)
@@ -528,7 +566,7 @@ func alertList(ctx context.Context, stdout io.Writer, store *sqlite.Store, args 
 	fs.SetOutput(io.Discard)
 	regionID := fs.Int64("region", 0, "list only this region's alerts")
 	all := fs.Bool("all", false, "list alerts across every region")
-	if err := fs.Parse(args); err != nil {
+	if err := parseSubcommandFlags(fs, args); err != nil {
 		return err
 	}
 	seen := visitedFlags(fs)
@@ -577,7 +615,7 @@ type alertShowStore interface {
 }
 
 func alertShow(ctx context.Context, stdout io.Writer, store alertShowStore, args []string) error {
-	id, err := parseAlertIDArg("alert show", args)
+	id, err := parseSingleIDArg("alert show", "alert", args)
 	if err != nil {
 		return err
 	}
@@ -656,7 +694,7 @@ func alertEdit(ctx context.Context, store *sqlite.Store, now time.Time, args []s
 	severity := fs.String("severity", "", "GTFS-realtime severity")
 	test := fs.Bool("test", false, "mark this alert as a test alert")
 	noTest := fs.Bool("no-test", false, "unmark this alert as a test alert")
-	if parseErr := fs.Parse(args[1:]); parseErr != nil {
+	if parseErr := parseSubcommandFlags(fs, args[1:]); parseErr != nil {
 		return parseErr
 	}
 	seen := visitedFlags(fs)
@@ -787,7 +825,7 @@ func alertSetPublished(ctx context.Context, store *sqlite.Store, now time.Time, 
 	if !published {
 		op = "alert unpublish"
 	}
-	id, err := parseAlertIDArg(op, args)
+	id, err := parseSingleIDArg(op, "alert", args)
 	if err != nil {
 		return err
 	}
@@ -798,7 +836,7 @@ func alertSetPublished(ctx context.Context, store *sqlite.Store, now time.Time, 
 }
 
 func alertDelete(ctx context.Context, store *sqlite.Store, args []string) error {
-	id, err := parseAlertIDArg("alert delete", args)
+	id, err := parseSingleIDArg("alert delete", "alert", args)
 	if err != nil {
 		return err
 	}
@@ -837,7 +875,7 @@ func alertTranslate(ctx context.Context, store *sqlite.Store, now time.Time, arg
 	language := fs.String("language", "", "BCP-47 language tag (required)")
 	header := fs.String("header", "", "translated header text")
 	description := fs.String("description", "", "translated description text")
-	if parseErr := fs.Parse(args[1:]); parseErr != nil {
+	if parseErr := parseSubcommandFlags(fs, args[1:]); parseErr != nil {
 		return parseErr
 	}
 	seen := visitedFlags(fs)
@@ -907,7 +945,10 @@ func alertPush(ctx context.Context, stdout io.Writer, store *sqlite.Store, now t
 	audienceFlag := fs.String("audience", string(alertpush.AudienceAll),
 		"who receives it: all (every registered device in the region) or test (admin-marked test devices only); a test alert always uses test")
 	if parseErr := fs.Parse(args[1:]); parseErr != nil {
-		return fmt.Errorf("alert push: %w", parseErr)
+		return fmt.Errorf("%s: %w", alertPushCmd, parseErr)
+	}
+	if extraErr := rejectExtraArgs(alertPushCmd, fs.Args()); extraErr != nil {
+		return extraErr
 	}
 
 	audience, err := alertpush.ParseAudience(*audienceFlag)
@@ -928,7 +969,7 @@ func alertPush(ctx context.Context, stdout io.Writer, store *sqlite.Store, now t
 // rather than the region's zone: this is send-machinery bookkeeping read
 // next to server logs, not rider-facing scheduling like `alert show`.
 func alertPushes(ctx context.Context, stdout io.Writer, store *sqlite.Store, args []string) error {
-	id, err := parseAlertIDArg("alert pushes", args)
+	id, err := parseSingleIDArg("alert pushes", "alert", args)
 	if err != nil {
 		return err
 	}
@@ -965,6 +1006,9 @@ func runMigrate(ctx context.Context, stdout io.Writer, store *sqlite.Store, args
 	}
 	switch args[0] {
 	case "up":
+		if err := rejectExtraArgs("migrate up", args[1:]); err != nil {
+			return err
+		}
 		// run already migrated to latest before dispatch; this is here for
 		// explicit, scriptable use (e.g. a deploy step) and is a no-op when
 		// already current.
@@ -974,6 +1018,9 @@ func runMigrate(ctx context.Context, stdout io.Writer, store *sqlite.Store, args
 		fmt.Fprintln(stdout, "database is up to date")
 		return nil
 	case "status":
+		if err := rejectExtraArgs("migrate status", args[1:]); err != nil {
+			return err
+		}
 		statuses, err := store.MigrationStatuses(ctx)
 		if err != nil {
 			return fmt.Errorf("migrate status: %w", err)

@@ -92,7 +92,7 @@ func runImport(ctx context.Context, stdin io.Reader, stdout io.Writer, store *sq
 	file := fs.String("file", "", "path to the export document, or - for stdin (required)")
 	dryRun := fs.Bool("dry-run", false, "validate the document and report what would be imported, without writing")
 	idFloor := fs.Int64("id-floor", export.DefaultIDFloor, "refuse ids at or above this floor; match `sequence bump --min`")
-	if err := fs.Parse(args); err != nil {
+	if err := parseSubcommandFlags(fs, args); err != nil {
 		return err
 	}
 	if *file == "" {

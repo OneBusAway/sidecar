@@ -41,7 +41,7 @@ func studyCreate(ctx context.Context, stdout io.Writer, store *sqlite.Store, now
 	regionID := fs.Int64("region", 0, "region id (required)")
 	name := fs.String("name", "", "study name (required)")
 	description := fs.String("description", "", "study description")
-	if err := fs.Parse(args); err != nil {
+	if err := parseSubcommandFlags(fs, args); err != nil {
 		return err
 	}
 	seen := visitedFlags(fs)
@@ -66,7 +66,7 @@ func studyList(ctx context.Context, stdout io.Writer, store *sqlite.Store, args 
 	fs := flag.NewFlagSet("study list", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	regionID := fs.Int64("region", 0, "region id (required)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseSubcommandFlags(fs, args); err != nil {
 		return err
 	}
 	if !visitedFlags(fs)["region"] {
@@ -169,7 +169,7 @@ func surveyCreate(ctx context.Context, stdin io.Reader, stdout io.Writer, store 
 	fs.SetOutput(io.Discard)
 	studyID := fs.Int64("study", 0, "study id (required)")
 	file := fs.String("file", "", "survey document path, or - for stdin (required)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseSubcommandFlags(fs, args); err != nil {
 		return err
 	}
 	seen := visitedFlags(fs)
@@ -200,7 +200,7 @@ func surveyList(ctx context.Context, stdout io.Writer, store *sqlite.Store, args
 	fs := flag.NewFlagSet("survey list", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	regionID := fs.Int64("region", 0, "region id (required)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseSubcommandFlags(fs, args); err != nil {
 		return err
 	}
 	if !visitedFlags(fs)["region"] {
@@ -231,7 +231,7 @@ func surveyList(ctx context.Context, stdout io.Writer, store *sqlite.Store, args
 }
 
 func surveyShow(ctx context.Context, stdout io.Writer, store *sqlite.Store, args []string) error {
-	id, err := parseSurveyIDArg("survey show", args)
+	id, err := parseSingleIDArg("survey show", "survey", args)
 	if err != nil {
 		return err
 	}
@@ -257,7 +257,7 @@ func surveyEdit(ctx context.Context, stdin io.Reader, store *sqlite.Store, now t
 	fs := flag.NewFlagSet("survey edit", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	file := fs.String("file", "", "survey document path, or - for stdin (required)")
-	if err = fs.Parse(args[1:]); err != nil {
+	if err = parseSubcommandFlags(fs, args[1:]); err != nil {
 		return err
 	}
 	if !visitedFlags(fs)["file"] {
@@ -293,7 +293,7 @@ func surveyDelete(ctx context.Context, store *sqlite.Store, args []string) error
 	fs := flag.NewFlagSet("survey delete", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	force := fs.Bool("force", false, "delete the survey even though it has responses (they are deleted with it)")
-	if err = fs.Parse(args[1:]); err != nil {
+	if err = parseSubcommandFlags(fs, args[1:]); err != nil {
 		return err
 	}
 	// Responses go with the survey (ON DELETE CASCADE; Postgres parity), so
@@ -315,7 +315,7 @@ func surveyDelete(ctx context.Context, store *sqlite.Store, args []string) error
 // per answer; see surveys.WriteResponsesCSV for the format itself, so the
 // admin CSV route can share it).
 func surveyResponses(ctx context.Context, stdout io.Writer, store *sqlite.Store, args []string) error {
-	id, err := parseSurveyIDArg("survey responses", args)
+	id, err := parseSingleIDArg("survey responses", "survey", args)
 	if err != nil {
 		return err
 	}

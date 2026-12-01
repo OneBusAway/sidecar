@@ -90,7 +90,7 @@ func keyCreate(ctx context.Context, stdout io.Writer, store *sqlite.Store, now t
 	name := fs.String("name", "", "a label for this key (required)")
 	var scopeNames scopeFlag
 	fs.Var(&scopeNames, "scope", "grant a scope (repeatable); the only defined scope is push")
-	if err := fs.Parse(args); err != nil {
+	if err := parseSubcommandFlags(fs, args); err != nil {
 		return err
 	}
 	seen := visitedFlags(fs)
@@ -145,7 +145,7 @@ func keyList(ctx context.Context, stdout io.Writer, store *sqlite.Store, args []
 	fs.SetOutput(io.Discard)
 	regionID := fs.Int64("region", 0, "list this region's keys")
 	principalID := fs.Int64("minted-by-principal", 0, "list every key this principal minted, across regions")
-	if err := fs.Parse(args); err != nil {
+	if err := parseSubcommandFlags(fs, args); err != nil {
 		return err
 	}
 	seen := visitedFlags(fs)
@@ -204,7 +204,7 @@ func keyRevoke(ctx context.Context, stdout io.Writer, store *sqlite.Store, now t
 	fs.SetOutput(io.Discard)
 	regionID := fs.Int64("region", 0, "region id (required)")
 	id := fs.Int64("id", 0, "key id (required)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseSubcommandFlags(fs, args); err != nil {
 		return err
 	}
 	seen := visitedFlags(fs)
@@ -259,7 +259,7 @@ func principalCreate(ctx context.Context, stdout io.Writer, store *sqlite.Store,
 	fs := flag.NewFlagSet("principal create", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	name := fs.String("name", "", "a label for this principal (required)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseSubcommandFlags(fs, args); err != nil {
 		return err
 	}
 	seen := visitedFlags(fs)
@@ -286,7 +286,7 @@ func principalCreate(ctx context.Context, stdout io.Writer, store *sqlite.Store,
 func principalList(ctx context.Context, stdout io.Writer, store *sqlite.Store, args []string) error {
 	fs := flag.NewFlagSet("principal list", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	if err := fs.Parse(args); err != nil {
+	if err := parseSubcommandFlags(fs, args); err != nil {
 		return err
 	}
 
@@ -332,7 +332,7 @@ func principalRevoke(ctx context.Context, stdout io.Writer, store *sqlite.Store,
 	id := fs.Int64("id", 0, "principal id (required)")
 	keepKeys := fs.Bool("keep-keys", false,
 		"leave this principal's region keys live; for a planned rotation of a principal whose keys are known good")
-	if err := fs.Parse(args); err != nil {
+	if err := parseSubcommandFlags(fs, args); err != nil {
 		return err
 	}
 	seen := visitedFlags(fs)

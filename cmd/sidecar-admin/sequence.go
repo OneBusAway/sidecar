@@ -34,7 +34,7 @@ func runSequence(ctx context.Context, stdout io.Writer, store *sqlite.Store, arg
 func sequenceShow(ctx context.Context, stdout io.Writer, store *sqlite.Store, args []string) error {
 	fs := flag.NewFlagSet("sequence show", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	if err := fs.Parse(args); err != nil {
+	if err := parseSubcommandFlags(fs, args); err != nil {
 		return err
 	}
 	seqs, err := store.Sequences(ctx)
@@ -54,7 +54,7 @@ func sequenceBump(ctx context.Context, stdout io.Writer, store *sqlite.Store, ar
 	fs := flag.NewFlagSet("sequence bump", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	min := fs.Int64("min", 0, "floor for every sequence (required; the runbook uses 1000000)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseSubcommandFlags(fs, args); err != nil {
 		return err
 	}
 	if !visitedFlags(fs)["min"] {

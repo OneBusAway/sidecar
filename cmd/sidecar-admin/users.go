@@ -97,7 +97,7 @@ func userCreate(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, 
 	fs.SetOutput(io.Discard)
 	username := fs.String("username", "", "admin username (required)")
 	fromStdin := fs.Bool("password-stdin", false, "read the password from stdin instead of an interactive prompt")
-	if err := fs.Parse(args); err != nil {
+	if err := parseSubcommandFlags(fs, args); err != nil {
 		return err
 	}
 	seen := visitedFlags(fs)
@@ -147,7 +147,7 @@ func userPasswd(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, 
 	fs.SetOutput(io.Discard)
 	username := fs.String("username", "", "admin username (required)")
 	fromStdin := fs.Bool("password-stdin", false, "read the password from stdin instead of an interactive prompt")
-	if err := fs.Parse(args); err != nil {
+	if err := parseSubcommandFlags(fs, args); err != nil {
 		return err
 	}
 	seen := visitedFlags(fs)
@@ -185,7 +185,7 @@ func userPasswd(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, 
 func userList(ctx context.Context, stdout io.Writer, store *sqlite.Store, args []string) error {
 	fs := flag.NewFlagSet("user list", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	if err := fs.Parse(args); err != nil {
+	if err := parseSubcommandFlags(fs, args); err != nil {
 		return err
 	}
 
@@ -213,7 +213,7 @@ func userDelete(ctx context.Context, stdout io.Writer, store *sqlite.Store, args
 	fs.SetOutput(io.Discard)
 	username := fs.String("username", "", "admin username (required)")
 	force := fs.Bool("force", false, "allow deleting the last remaining admin account")
-	if err := fs.Parse(args); err != nil {
+	if err := parseSubcommandFlags(fs, args); err != nil {
 		return err
 	}
 	seen := visitedFlags(fs)
@@ -262,7 +262,7 @@ func userSessions(ctx context.Context, stdout io.Writer, store *sqlite.Store, no
 	fs := flag.NewFlagSet("user sessions", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	username := fs.String("username", "", "only this account's sessions")
-	if err := fs.Parse(args); err != nil {
+	if err := parseSubcommandFlags(fs, args); err != nil {
 		return err
 	}
 	sessions, names, err := liveSessions(ctx, store, now)
@@ -288,7 +288,7 @@ func userRevoke(ctx context.Context, stdout io.Writer, store *sqlite.Store, now 
 	fs.SetOutput(io.Discard)
 	id := fs.String("session", "", "id (token-hash prefix) from `user sessions`")
 	username := fs.String("username", "", "revoke every session of this account")
-	if err := fs.Parse(args); err != nil {
+	if err := parseSubcommandFlags(fs, args); err != nil {
 		return err
 	}
 	if (*id == "") == (*username == "") {
