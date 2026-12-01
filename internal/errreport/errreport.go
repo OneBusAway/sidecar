@@ -88,12 +88,23 @@ func (h *Handler) WithGroup(name string) slog.Handler {
 	return &c
 }
 
-// IsCancel reports whether err represents cancellation of ctx (context.Canceled
-// or, when ctx was canceled with a cause via signal.NotifyContext, ctx's own
-// cause) rather than a deadline exceeded or an operational failure.
+// IsCancel reports whether err represents a context cancellation -- either
+// context.Canceled or ctx's own cancellation cause -- rather than a deadline
+// exceeded or an operational failure.
 //
-// Background loops use this both for CancelLevel and to avoid counting a
-// shutdown or lease-loss cancellation toward per-row failure limits.
+// Any error wrapping context.Canceled counts, even when ctx itself is still
+// live: that is how a cache waiter reports that its caller went away. Because
+// background loops (alert push dispatcher, Live Activity updater, ghost bus
+// snapshots) use IsCancel to decide whether to skip counting a failure -- not
+// just which log level to use -- callers should keep this in mind.
+//
+// The error alone is not enough to recognize a shutdown: the root context
+// comes from signal.NotifyContext, which since Go 1.26 cancels with a cause
+// describing the signal, and net/http reports context.Cause(ctx) rather than
+// context.Canceled -- so a request or push cut off by SIGTERM wraps only the
+// "terminated signal received" cause. Matching err against ctx's own cause
+// catches that while leaving an unrelated failure on a cancelled ctx as false
+// (logged at Error).
 func IsCancel(ctx context.Context, err error) bool {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return false
@@ -105,11 +116,10 @@ func IsCancel(ctx context.Context, err error) bool {
 }
 
 // CancelLevel is the slog level to log err at, where err came from work run
-// under ctx. A failure caused by cancellation is what every in-flight call
-// reports when the process is shutting down (a deploy's SIGTERM cancels the
-// root context), so it is logged at Warn and never reaches the tracker. Everything
-// else, including context.DeadlineExceeded -- a per-request
-// timeout is a real failure -- is slog.LevelError.
+// under ctx: slog.LevelWarn when IsCancel(ctx, err) is true (so shutdown and
+// caller cancellations never reach the tracker), and slog.LevelError for
+// everything else, including context.DeadlineExceeded -- a per-request timeout
+// is a real failure. See IsCancel for how cancellation is matched.
 func CancelLevel(ctx context.Context, err error) slog.Level {
 	if IsCancel(ctx, err) {
 		return slog.LevelWarn
