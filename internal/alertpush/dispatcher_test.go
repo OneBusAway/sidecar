@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -255,6 +256,37 @@ func TestDispatcherCountsInlineRejections(t *testing.T) {
 	}
 	if len(final.FailureReasons) != 1 || final.FailureReasons[0] != (alertpush.FailureReason{Reason: "BadDeviceToken", Count: 1}) {
 		t.Errorf("FailureReasons = %v", final.FailureReasons)
+	}
+}
+
+func TestDispatcherSanitizesInlineRejectionReasons(t *testing.T) {
+	f := newFixture(t)
+	a := f.alert(t, true, false)
+	f.register(t, "tok-ctrl", false)
+	f.register(t, "tok-long", false)
+	p, err := f.enq.Enqueue(context.Background(), a.ID, alertpush.AudienceAll, nil, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctrlRaw := "\t \x1b[31mBad\n\x00Token\r  "
+	longRaw := strings.Repeat("é", alertpush.MaxFailureReasonRunes+15)
+	now := base
+	d := newDispatcher(f, &fakeSender{rejectTokens: map[string]string{
+		"tok-ctrl": ctrlRaw,
+		"tok-long": longRaw,
+	}}, &now)
+	d.RunOnce(context.Background())
+
+	final, getErr := f.store.AlertPushes().Get(context.Background(), p.ID)
+	if getErr != nil {
+		t.Fatal(getErr)
+	}
+	want := []alertpush.FailureReason{
+		{Reason: "[31mBadToken", Count: 1},
+		{Reason: strings.Repeat("é", alertpush.MaxFailureReasonRunes), Count: 1},
+	}
+	if !slices.Equal(final.FailureReasons, want) {
+		t.Errorf("FailureReasons = %+v, want %+v", final.FailureReasons, want)
 	}
 }
 
