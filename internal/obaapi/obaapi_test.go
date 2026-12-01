@@ -301,6 +301,41 @@ func TestFleetSpacesRequestsUnderPerKeyThrottle(t *testing.T) {
 	}
 }
 
+// slowFirstDial delays only the first request it carries, standing in for
+// the DNS/TCP/TLS setup of the cold connection Fleet's first request dials.
+type slowFirstDial struct {
+	next  http.RoundTripper
+	delay time.Duration
+	once  sync.Once
+}
+
+func (s *slowFirstDial) RoundTrip(r *http.Request) (*http.Response, error) {
+	s.once.Do(func() { time.Sleep(s.delay) })
+	return s.next.RoundTrip(r)
+}
+
+// The agencies-with-coverage request reaches the server late when its
+// connection is cold. Spacing measured from when it was sent would put the
+// first vehicles-for-agency call, on the now-warm connection, inside the
+// key's interval; the pacer must count from its response instead.
+func TestFleetSpacingCountsFromAgenciesResponse(t *testing.T) {
+	agencies := []struct{ ID, Name string }{{"1", "A"}}
+	srv := newOBAServer(t, agencies, map[string][]string{"1": {"1_1"}})
+	srv.minInterval = 60 * time.Millisecond
+
+	hc := &http.Client{Transport: &slowFirstDial{next: srv.Client().Transport, delay: 80 * time.Millisecond}}
+	c := newClient("", hc, slog.New(slog.DiscardHandler), MaxResponseBytes)
+	c.requestSpacing = 100 * time.Millisecond
+
+	got, err := c.Fleet(context.Background(), testRegion(srv.URL, sentinelKey))
+	if err != nil {
+		t.Fatalf("Fleet: %v (throttled %d requests)", err, srv.throttled.Load())
+	}
+	if len(got) != 1 {
+		t.Errorf("got %d vehicles, want 1", len(got))
+	}
+}
+
 // A context ending while Fleet is still spacing out its dispatch must fail
 // the fetch: returning what had been dispatched so far would cache a fleet
 // with agencies silently missing.

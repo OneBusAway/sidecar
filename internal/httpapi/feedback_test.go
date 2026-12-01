@@ -889,3 +889,43 @@ func TestFeedbackDeleteSurvivesRequestCancellation(t *testing.T) {
 		t.Errorf("DeleteByToken ran on a cancelled context (%v); a gorush hang-up would abandon the prune", repo.deleteByTokenCtxErr)
 	}
 }
+
+// gorush hanging up mid-request must not drop the bounce from the alert
+// push's failure count either: gorush never resends, so the write runs on a
+// context the request's cancellation does not reach.
+func TestFeedbackAccountingSurvivesRequestCancellation(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := sqlitetest.Open(t)
+	putRegion(t, store.Regions(), 1)
+	alertID := publishAlert(t, store.Alerts(), 1, "Route 40 detour", false)
+	if err := store.PushRegs().Upsert(ctx, pushreg.Upsert{
+		RegionID: 1, Token: "tok", OperatingSystem: "ios",
+	}, base); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	enq := &alertpush.Enqueuer{Repo: store.AlertPushes(), Alerts: store.Alerts(), PushRegs: store.PushRegs()}
+	p, err := enq.Enqueue(ctx, alertID, alertpush.AudienceAll, nil, base)
+	if err != nil {
+		t.Fatalf("enqueue: %v", err)
+	}
+	if err = store.AlertPushes().SetDeviceCount(ctx, p.ID, 1, base); err != nil {
+		t.Fatalf("SetDeviceCount: %v", err)
+	}
+	h := httpapi.NewRouter(httpapi.Deps{
+		PushRegs:    store.PushRegs(),
+		AlertPushes: store.AlertPushes(),
+		Regions:     store.Regions(),
+		Now:         func() time.Time { return base },
+		Logger:      slog.New(slog.DiscardHandler),
+	})
+
+	reqCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	body := fmt.Sprintf(`{"type":"failed-push","platform":"ios","token":"tok","error":"TooManyRequests","notif_id":%q}`,
+		alertpush.NotifID(p.ID))
+	req := httptest.NewRequestWithContext(reqCtx, http.MethodPost, "/webhooks/gorush", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	assertPushFailedCount(t, store.AlertPushes(), p.ID, 1, "after a bounce whose request was cancelled")
+}

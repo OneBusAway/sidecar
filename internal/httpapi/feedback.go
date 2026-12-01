@@ -150,7 +150,10 @@ func (h *feedbackHandler) recordAlertPushFailure(r *http.Request, fb gorushFeedb
 		return
 	}
 	reason := alertpush.CleanFailureReason(fb.Error)
-	if _, err := h.deps.AlertPushes.RecordFailure(r.Context(), pushID, fb.Token, reason, h.deps.Now()); err != nil {
+	// Detached from the request's cancellation for the same reason as
+	// receive's prunes: gorush never resends, so a hang-up mid-write would
+	// drop this bounce from the count for good.
+	if _, err := h.deps.AlertPushes.RecordFailure(context.WithoutCancel(r.Context()), pushID, fb.Token, reason, h.deps.Now()); err != nil {
 		h.deps.Logger.Info("httpapi: alert push feedback not recorded",
 			"push_id", pushID, "err", sanitizeToken(err, fb.Token))
 	}

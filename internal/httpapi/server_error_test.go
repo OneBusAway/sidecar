@@ -84,6 +84,26 @@ func TestResolveRegionDemotesCancellation(t *testing.T) {
 			assertLevel(t, buf.String(), tc.want, tc.wantNot)
 		})
 	}
+	// The cases above all wrap context.Canceled, which CancelLevel demotes
+	// whatever ctx it is handed, so they cannot tell r.Context() from
+	// context.Background(). An error carrying only the request context's
+	// cancellation cause is demoted solely by matching that ctx, so this case
+	// is the one that fails if a call site drops the request's ctx.
+	t.Run("store call failing with the request context's cause logs at Warn", func(t *testing.T) {
+		cause := errors.New("client went away")
+		ctx, cancel := context.WithCancelCause(context.Background())
+		cancel(cause)
+		var buf bytes.Buffer
+		srv := newVehiclesTestServerWithLogger(t, &fakeOBA{},
+			erroringRegions{err: fmt.Errorf("sqlite: get region 1: %w", cause)},
+			slog.New(slog.NewTextHandler(&buf, nil)))
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/regions/1/vehicles?query=436", nil))
+		if rec.Code != http.StatusInternalServerError {
+			t.Errorf("status = %d, want 500", rec.Code)
+		}
+		assertLevel(t, buf.String(), "level=WARN", "level=ERROR")
+	})
 }
 
 // sanitizeToken rewrites an error whose text carries the token; the rewrite

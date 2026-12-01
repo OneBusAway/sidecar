@@ -315,14 +315,20 @@ func (c *client) Fleet(ctx context.Context, region regions.Region) ([]Vehicle, e
 		return nil, err
 	}
 
-	// The pacer's clock starts with the agencies-with-coverage request, which
-	// counts against the same per-key throttle as the fan-out below.
-	pace := newPacer(c.requestSpacing)
-	defer pace.stop()
 	agencies, err := c.agencies(ctx, sdk)
 	if err != nil {
 		return nil, err
 	}
+	// The agencies-with-coverage request counts against the same per-key
+	// throttle as the fan-out below, so the pacer's clock starts once it has
+	// answered, not when it was sent: that request usually dials a cold
+	// connection (Fleet runs once per fleet TTL, far past any keep-alive),
+	// and the DNS/TCP/TLS setup delays its arrival at the server. A clock
+	// started at send time would launch the first vehicles-for-agency call,
+	// reusing the now-warm connection, less than a gap after the server saw
+	// agencies-with-coverage. Its response proves its arrival is behind us.
+	pace := newPacer(c.requestSpacing)
+	defer pace.stop()
 
 	// Per-agency results are collected into a slice indexed by agency
 	// position, not appended as they arrive: parallel completion order is not
