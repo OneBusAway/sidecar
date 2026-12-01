@@ -248,3 +248,48 @@ func TestQuestionsEqual_IDs(t *testing.T) {
 		t.Error("an id-less question in place of a stored one is a change")
 	}
 }
+
+func TestQuestionDefinitionValidate(t *testing.T) {
+	t.Parallel()
+	ext := surveys.QuestionDefinition{
+		Required: true,
+		Content: surveys.Content{
+			Type:                   surveys.TypeExternalSurvey,
+			LabelText:              "Open",
+			URL:                    "https://example.org/s",
+			SDKConfigurationValues: json.RawMessage(" null "),
+		},
+	}
+	if err := ext.Validate(); err != nil {
+		t.Fatalf("external_survey Validate: %v", err)
+	}
+	if ext.Required {
+		t.Error("external_survey Required = true, want false")
+	}
+	if ext.Content.SDKConfigurationValues != nil {
+		t.Errorf("external_survey sdk_configuration_values = %q, want nil", ext.Content.SDKConfigurationValues)
+	}
+
+	lbl := surveys.QuestionDefinition{
+		Required: true,
+		Content:  surveys.Content{Type: surveys.TypeLabel, LabelText: "Thanks"},
+	}
+	if err := lbl.Validate(); err != nil {
+		t.Fatalf("label Validate: %v", err)
+	}
+	if lbl.Required {
+		t.Error("label Required = true, want false")
+	}
+
+	bad := surveys.QuestionDefinition{
+		Content: surveys.Content{
+			Type:                   surveys.TypeExternalSurvey,
+			LabelText:              "Open",
+			URL:                    "https://example.org/s",
+			SDKConfigurationValues: json.RawMessage(`{"a":`),
+		},
+	}
+	if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "sdk_configuration_values") {
+		t.Fatalf("invalid json Validate = %v, want sdk_configuration_values error", err)
+	}
+}

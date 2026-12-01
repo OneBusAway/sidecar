@@ -16,6 +16,7 @@ import (
 	"github.com/OneBusAway/sidecar/internal/regions"
 	"github.com/OneBusAway/sidecar/internal/store/sqlite"
 	"github.com/OneBusAway/sidecar/internal/store/sqlitetest"
+	"github.com/OneBusAway/sidecar/internal/surveys"
 )
 
 var importBase = time.Date(2026, 8, 28, 12, 0, 0, 0, time.UTC)
@@ -526,5 +527,107 @@ func TestImport_NonTestDeviceDescriptionDropped(t *testing.T) {
 	reg, err = store.PushRegs().Get(ctx, 1, "tok-ios")
 	if err != nil || reg.Description != "Aaron's phone" {
 		t.Fatalf("test device description lost: %q %v", reg.Description, err)
+	}
+}
+
+// TestImport_SurveyQuestionNormalization verifies that import applies the same
+// question normalization as surveys.Definition.Validate:
+//   - "sdk_configuration_values": null is folded to absent instead of failing
+//     Content.Validate (for both external_survey and other question types),
+//   - non-null sdk_configuration_values objects are canonicalized cleanly, and
+//   - Required is forced false on label and external_survey questions so
+//     subsequent scalar-only edits compare equal via QuestionsEqual.
+func TestImport_SurveyQuestionNormalization(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := sqlitetest.Open(t)
+	seedImportRegion(t, store)
+
+	doc := importDoc()
+	doc.Studies[0].Surveys[0].Questions = []export.Question{
+		{
+			ID: 700, Position: 1, Required: true,
+			Content: json.RawMessage(`{"type":"label","label_text":"Intro","sdk_configuration_values":null}`),
+		},
+		{
+			ID: 701, Position: 2, Required: true,
+			Content: json.RawMessage(`{"type":"external_survey","label_text":"Go","url":"https://example.org/s","sdk_configuration_values": null}`),
+		},
+		{
+			ID: 702, Position: 3, Required: true,
+			Content: json.RawMessage(`{"type":"external_survey","label_text":"Go 2","url":"https://example.org/s2","sdk_configuration_values":{"ref":"a&b<c>"}}`),
+		},
+		{
+			ID: 703, Position: 4, Required: true,
+			Content: json.RawMessage(`{"type":"text","label_text":"Why?","sdk_configuration_values":null}`),
+		},
+	}
+	doc.SurveyResponses = nil
+
+	if err := store.ValidateImport(ctx, doc, importBase); err != nil {
+		t.Fatalf("ValidateImport rejected normalized questions: %v", err)
+	}
+	if _, err := store.Import(ctx, doc, importBase); err != nil {
+		t.Fatalf("Import failed: %v", err)
+	}
+
+	got, err := store.Surveys().GetSurvey(ctx, 70)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Questions) != 4 {
+		t.Fatalf("got %d questions, want 4", len(got.Questions))
+	}
+	if got.Questions[0].Required || got.Questions[1].Required || got.Questions[2].Required {
+		t.Errorf("label/external_survey Required = (%v, %v, %v), want all false",
+			got.Questions[0].Required, got.Questions[1].Required, got.Questions[2].Required)
+	}
+	if !got.Questions[3].Required {
+		t.Error("text question Required = false, want true")
+	}
+	if got.Questions[0].Content.SDKConfigurationValues != nil || got.Questions[1].Content.SDKConfigurationValues != nil || got.Questions[3].Content.SDKConfigurationValues != nil {
+		t.Errorf("null sdk_configuration_values not cleared: %+v", got.Questions)
+	}
+
+	// Scalar-only edit round-trips through Definition.Validate without
+	// diverging on Required or sdk_configuration_values.
+	authorDoc := surveys.DocumentFromSurvey(got)
+	avail := false
+	authorDoc.Available = &avail
+	def, err := surveys.DefinitionFromDocument(authorDoc, func(s string) (time.Time, error) {
+		return time.Parse(time.RFC3339, s)
+	})
+	if err != nil {
+		t.Fatalf("DefinitionFromDocument: %v", err)
+	}
+	if !surveys.QuestionsEqual(got.Questions, def.Questions) {
+		t.Fatalf("QuestionsEqual = false after import round-trip:\nstored=%+v\ndef=%+v", got.Questions, def.Questions)
+	}
+	updated, err := store.Surveys().UpdateSurvey(ctx, got.ID, def, importBase.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("UpdateSurvey: %v", err)
+	}
+	if updated.Available || len(updated.Questions) != 4 || updated.Questions[1].Required {
+		t.Fatalf("unexpected updated survey: %+v", updated)
+	}
+
+	// Invalid sdk_configuration_values values are still rejected.
+	badCases := map[string]json.RawMessage{
+		"external_survey array": json.RawMessage(`{"type":"external_survey","label_text":"Go","url":"https://example.org/s","sdk_configuration_values":[1,2]}`),
+		"text object":           json.RawMessage(`{"type":"text","label_text":"Why?","sdk_configuration_values":{"a":1}}`),
+	}
+	for name, content := range badCases {
+		badDoc := importDoc()
+		badDoc.RegionID = 1
+		badDoc.Studies[0].ID = 8
+		badDoc.Studies[0].Surveys[0].ID = 71
+		badDoc.Studies[0].Surveys[0].Questions = []export.Question{{ID: 710, Position: 1, Content: content}}
+		badDoc.SurveyResponses = nil
+		if dryErr := store.ValidateImport(ctx, badDoc, importBase); dryErr == nil {
+			t.Errorf("%s: ValidateImport accepted invalid sdk_configuration_values", name)
+		}
+		if _, impErr := store.Import(ctx, badDoc, importBase); impErr == nil {
+			t.Errorf("%s: Import accepted invalid sdk_configuration_values", name)
+		}
 	}
 }
