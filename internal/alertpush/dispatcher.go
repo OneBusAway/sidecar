@@ -236,7 +236,7 @@ func (d *Dispatcher) sendPage(ctx context.Context, log *slog.Logger, p Push, pag
 		for _, rej := range res.Rejected {
 			// The error names only the push id; RecordFailure never puts a
 			// token in its error strings (design spec §2.8).
-			if _, err := d.Repo.RecordFailure(ctx, p.ID, rej.Token, rej.Reason, d.Now()); err != nil {
+			if _, err := d.Repo.RecordFailure(ctx, p.ID, rej.Token, CleanFailureReason(rej.Reason), d.Now()); err != nil {
 				log.Warn("alertpush: record inline rejection", "err", err)
 			}
 		}
