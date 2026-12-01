@@ -131,7 +131,7 @@ func (h *authMiddleware) authenticateSession(w http.ResponseWriter, r *http.Requ
 			// A broken store is not a logged-out user. Saying 401 here
 			// would send an operator hunting for an expired session that
 			// never expired.
-			serverErrorJSON(w, h.deps.Logger, "get session", err)
+			serverErrorJSON(r.Context(), w, h.deps.Logger, "get session", err)
 			return principal{}, false
 		}
 		h.unauthorized(w, "no live session for cookie")
@@ -144,7 +144,7 @@ func (h *authMiddleware) authenticateSession(w http.ResponseWriter, r *http.Requ
 	user, err := h.deps.Auth.GetUserByID(ctx, session.UserID)
 	if err != nil {
 		if !errors.Is(err, auth.ErrNotFound) {
-			serverErrorJSON(w, h.deps.Logger, "get session user", err)
+			serverErrorJSON(r.Context(), w, h.deps.Logger, "get session user", err)
 			return principal{}, false
 		}
 		// The user row is gone but its session outlived it. Treat it as

@@ -35,12 +35,12 @@ func (h *adminPushRegsHandler) count(w http.ResponseWriter, r *http.Request) {
 	}
 	all, err := h.deps.PushRegs.CountAudience(r.Context(), region.ID, false)
 	if err != nil {
-		serverErrorJSON(w, h.deps.Logger, "count push registrations", err)
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "count push registrations", err)
 		return
 	}
 	test, err := h.deps.PushRegs.CountAudience(r.Context(), region.ID, true)
 	if err != nil {
-		serverErrorJSON(w, h.deps.Logger, "count test push registrations", err)
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "count test push registrations", err)
 		return
 	}
 	writeJSON(w, h.deps.Logger, http.StatusOK, pushRegistrationCountJSON{
@@ -99,12 +99,12 @@ func (h *adminPushRegsHandler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	total, err := h.deps.PushRegs.CountAudience(r.Context(), region.ID, true)
 	if err != nil {
-		serverErrorJSON(w, h.deps.Logger, "count test devices", err)
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "count test devices", err)
 		return
 	}
 	list, err := h.deps.PushRegs.ListTestDevices(r.Context(), region.ID, limit, offset)
 	if err != nil {
-		serverErrorJSON(w, h.deps.Logger, "list test devices", err)
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "list test devices", err)
 		return
 	}
 	out := make([]testDeviceJSON, 0, len(list))

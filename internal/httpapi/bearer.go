@@ -89,7 +89,7 @@ func (h *authMiddleware) authenticateRegionKey(w http.ResponseWriter, r *http.Re
 		return h.rejectBearer(w, r, "unknown key",
 			"kind", string(apikey.KindRegion), "prefix_region_id", prefixRegion)
 	case err != nil:
-		serverErrorJSON(w, h.deps.Logger, "get region api key", err)
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "get region api key", err)
 		return principal{}, false
 	}
 	if key.RegionID != prefixRegion {
@@ -117,7 +117,7 @@ func (h *authMiddleware) authenticatePrincipalKey(w http.ResponseWriter, r *http
 	case errors.Is(err, apikey.ErrNotFound):
 		return h.rejectBearer(w, r, "unknown principal", "kind", string(apikey.KindPrincipal))
 	case err != nil:
-		serverErrorJSON(w, h.deps.Logger, "get service principal", err)
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "get service principal", err)
 		return principal{}, false
 	}
 	h.touch(r, p.LastUsedAt, func(now time.Time) error {

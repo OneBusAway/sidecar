@@ -113,7 +113,7 @@ func (h *surveysHandler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := h.deps.Surveys.ListActiveSurveys(r.Context(), region.ID, h.deps.Now())
 	if err != nil {
-		writeServerError(w, h.deps.Logger, region.ID, "list surveys", err)
+		writeServerError(r.Context(), w, h.deps.Logger, region.ID, "list surveys", err)
 		return
 	}
 	out := make([]surveyJSON, 0, len(list))
@@ -199,7 +199,7 @@ func (h *surveysHandler) create(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, h.deps.Logger, http.StatusNotFound, surveyNotFoundBody)
 			return
 		}
-		writeServerError(w, h.deps.Logger, 0, fmt.Sprintf("get survey %d for response", surveyID), err)
+		writeServerError(r.Context(), w, h.deps.Logger, 0, fmt.Sprintf("get survey %d for response", surveyID), err)
 		return
 	}
 	if !survey.ActiveAt(h.deps.Now()) {
@@ -226,7 +226,7 @@ func (h *surveysHandler) create(w http.ResponseWriter, r *http.Request) {
 		limit = MaxResponsesPerRiderMultiple
 	}
 	if n, countErr := h.deps.Surveys.CountResponsesByUser(r.Context(), survey.ID, in.UserIdentifier); countErr != nil {
-		writeServerError(w, h.deps.Logger, 0, "count rider responses", fmt.Errorf("survey %d: %w", survey.ID, countErr))
+		writeServerError(r.Context(), w, h.deps.Logger, 0, "count rider responses", fmt.Errorf("survey %d: %w", survey.ID, countErr))
 		return
 	} else if n >= limit {
 		h.deps.Logger.Info("httpapi: rejected survey response", "survey_id", survey.ID, "reason", "per-rider cap")
@@ -236,7 +236,7 @@ func (h *surveysHandler) create(w http.ResponseWriter, r *http.Request) {
 
 	in.SurveyID = survey.ID
 	if in.PublicID, err = securetoken.New(); err != nil {
-		writeServerError(w, h.deps.Logger, 0, "mint survey response id", err)
+		writeServerError(r.Context(), w, h.deps.Logger, 0, "mint survey response id", err)
 		return
 	}
 	// The per-rider cap is enforced atomically inside the write transaction
@@ -260,7 +260,7 @@ func (h *surveysHandler) create(w http.ResponseWriter, r *http.Request) {
 		// (internal/store/sqlite/surveys.go), so the real cause is safe
 		// to log and worth keeping for diagnosability (surveys design
 		// spec §4.5).
-		writeServerError(w, h.deps.Logger, 0, "create survey response", fmt.Errorf("survey %d: %w", survey.ID, err))
+		writeServerError(r.Context(), w, h.deps.Logger, 0, "create survey response", fmt.Errorf("survey %d: %w", survey.ID, err))
 		return
 	}
 	writeJSON(w, h.deps.Logger, http.StatusCreated, responseBody(resp))
@@ -343,7 +343,7 @@ func (h *surveysHandler) amend(w http.ResponseWriter, r *http.Request) {
 		default:
 			// Same rationale as create: the adapter's error text is safe
 			// to log verbatim.
-			writeServerError(w, h.deps.Logger, 0, "amend survey response", fmt.Errorf("response %s: %w", publicID, err))
+			writeServerError(r.Context(), w, h.deps.Logger, 0, "amend survey response", fmt.Errorf("response %s: %w", publicID, err))
 		}
 		return
 	}

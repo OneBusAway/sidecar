@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/OneBusAway/sidecar/internal/errreport"
 	"github.com/OneBusAway/sidecar/internal/regions"
 )
 
@@ -56,8 +58,13 @@ func writeRegionNotFound(w http.ResponseWriter, logger *slog.Logger) {
 // serverErrorJSON logs op with its underlying error and writes a generic 500.
 // Store errors are for the operator's log, never the client's screen (design
 // spec §5).
-func serverErrorJSON(w http.ResponseWriter, logger *slog.Logger, op string, err error) {
-	logger.Error("httpapi: "+op, "err", err)
+//
+// ctx is the request's: a store call cut off because the client went away
+// fails with context.Canceled, which is routine traffic rather than a server
+// fault, so errreport.CancelLevel logs it at Warn and keeps it out of the
+// error tracker (Sentry SIDECAR-2).
+func serverErrorJSON(ctx context.Context, w http.ResponseWriter, logger *slog.Logger, op string, err error) {
+	logger.Log(ctx, errreport.CancelLevel(ctx, err), "httpapi: "+op, "err", err)
 	writeJSONError(w, logger, http.StatusInternalServerError, "internal error")
 }
 
@@ -130,8 +137,10 @@ var errTrailingJSON = errors.New("invalid JSON body: unexpected data after the J
 // of them quietly grows a body, or logs under a different key, and nothing
 // notices. Note this is deliberately NOT serverErrorJSON, which writes an
 // {"error": ...} body -- a different wire contract used by the admin API.
-func writeServerError(w http.ResponseWriter, logger *slog.Logger, regionID int64, op string, err error) {
-	logger.Error("httpapi: "+op, "region_id", regionID, "err", err)
+// ctx is the request's, for the same cancellation demotion serverErrorJSON
+// applies.
+func writeServerError(ctx context.Context, w http.ResponseWriter, logger *slog.Logger, regionID int64, op string, err error) {
+	logger.Log(ctx, errreport.CancelLevel(ctx, err), "httpapi: "+op, "region_id", regionID, "err", err)
 	w.WriteHeader(http.StatusInternalServerError)
 }
 
@@ -154,7 +163,7 @@ func resolveRegion(w http.ResponseWriter, r *http.Request, deps Deps) (regions.R
 			writeRegionNotFound(w, deps.Logger)
 			return regions.Region{}, false
 		}
-		writeServerError(w, deps.Logger, id, "get region", err)
+		writeServerError(r.Context(), w, deps.Logger, id, "get region", err)
 		return regions.Region{}, false
 	}
 	return region, true

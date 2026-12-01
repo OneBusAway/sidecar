@@ -47,12 +47,12 @@ func (h *adminGatewayHandler) get(w http.ResponseWriter, r *http.Request) {
 	var out gatewayJSON
 	probe, ok, err := h.deps.Gateway.LatestProbe(r.Context())
 	if err != nil {
-		serverErrorJSON(w, h.deps.Logger, "latest gateway probe", err)
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "latest gateway probe", err)
 		return
 	}
 	up, total, err := h.deps.Gateway.Uptime(r.Context(), now.Add(-24*time.Hour))
 	if err != nil {
-		serverErrorJSON(w, h.deps.Logger, "gateway uptime", err)
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "gateway uptime", err)
 		return
 	}
 	if total > 0 {

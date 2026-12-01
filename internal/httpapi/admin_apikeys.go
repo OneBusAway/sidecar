@@ -124,12 +124,12 @@ func (h *adminAPIKeysHandler) create(w http.ResponseWriter, r *http.Request) {
 
 	raw, hash, err := apikey.NewRegionKey(region.ID)
 	if err != nil {
-		serverErrorJSON(w, h.deps.Logger, "mint region api key", err)
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "mint region api key", err)
 		return
 	}
 	created, err := h.deps.APIKeys.CreateRegionKey(r.Context(), region.ID, name, hash, scopes, p.actor(), h.deps.Now())
 	if err != nil {
-		serverErrorJSON(w, h.deps.Logger, "create region api key", err)
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "create region api key", err)
 		return
 	}
 	// created (an apikey.RegionKey) is logged, never raw: RegionKey.LogValue
@@ -153,7 +153,7 @@ func (h *adminAPIKeysHandler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	keys, err := h.deps.APIKeys.ListRegionKeys(r.Context(), region.ID)
 	if err != nil {
-		serverErrorJSON(w, h.deps.Logger, "list region api keys", err)
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "list region api keys", err)
 		return
 	}
 	// make, not nil: an empty result must marshal as [], not null.
@@ -187,6 +187,6 @@ func (h *adminAPIKeysHandler) revoke(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, apikey.ErrNotFound):
 		writeJSONError(w, h.deps.Logger, http.StatusNotFound, "api key not found")
 	default:
-		serverErrorJSON(w, h.deps.Logger, "revoke region api key", err)
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "revoke region api key", err)
 	}
 }

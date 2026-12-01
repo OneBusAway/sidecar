@@ -76,7 +76,7 @@ func (h *ghostBusHandler) create(w http.ResponseWriter, r *http.Request) {
 
 	for attempt := 0; ; attempt++ {
 		if in.PublicID, err = securetoken.New(); err != nil {
-			writeServerError(w, h.deps.Logger, region.ID, "ghostbus: mint token", err)
+			writeServerError(r.Context(), w, h.deps.Logger, region.ID, "ghostbus: mint token", err)
 			return
 		}
 		_, err = h.deps.GhostBus.Create(r.Context(), in, h.deps.Now())
@@ -95,7 +95,7 @@ func (h *ghostBusHandler) create(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, ghostbus.ErrTokenCollision) && attempt == 0:
 			continue // astronomically unlikely; re-mint once
 		default:
-			writeServerError(w, h.deps.Logger, region.ID, "ghostbus: create report", err)
+			writeServerError(r.Context(), w, h.deps.Logger, region.ID, "ghostbus: create report", err)
 			return
 		}
 	}

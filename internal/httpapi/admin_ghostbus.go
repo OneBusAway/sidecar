@@ -136,7 +136,7 @@ func (h *adminGhostBusHandler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := h.deps.GhostBus.ListForExportPage(r.Context(), region.ID, since, after, limit+1)
 	if err != nil {
-		serverErrorJSON(w, h.deps.Logger, "list ghost bus reports", err)
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "list ghost bus reports", err)
 		return
 	}
 	list = trimPage(w, list, limit, func(rep ghostbus.Report) string { return strconv.FormatInt(rep.ID, 10) })
@@ -167,13 +167,13 @@ func (h *adminGhostBusHandler) csv(w http.ResponseWriter, r *http.Request) {
 	// precede the headers can still fail cleanly with a 500.
 	counts, err := h.deps.GhostBus.TripReportCounts(r.Context(), region.ID, since)
 	if err != nil {
-		serverErrorJSON(w, h.deps.Logger, "count ghost bus reports", err)
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "count ghost bus reports", err)
 		return
 	}
 	pageSize := h.deps.adminListCap()
 	first, err := h.deps.GhostBus.ListForExportPage(r.Context(), region.ID, since, 0, pageSize)
 	if err != nil {
-		serverErrorJSON(w, h.deps.Logger, "list ghost bus reports", err)
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "list ghost bus reports", err)
 		return
 	}
 	writeCSVHeaders(w, fmt.Sprintf("ghost-bus-reports-%d.csv", region.ID))

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -141,7 +142,7 @@ func (h *adminAlertsHandler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := h.deps.Alerts.List(r.Context(), alerts.ListFilter{RegionID: &region.ID, WithTranslations: withTranslations})
 	if err != nil {
-		h.storeError(w, "list alerts", err)
+		h.storeError(r.Context(), w, "list alerts", err)
 		return
 	}
 
@@ -286,7 +287,7 @@ func (h *adminAlertsHandler) create(w http.ResponseWriter, r *http.Request) {
 		IsTest:          req.IsTest,
 	}, h.deps.Now())
 	if err != nil {
-		h.storeError(w, "create alert", err)
+		h.storeError(r.Context(), w, "create alert", err)
 		return
 	}
 
@@ -420,7 +421,7 @@ func (h *adminAlertsHandler) patch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if _, updateErr := h.deps.Alerts.Update(ctx, current.ID, patch, h.deps.Now()); updateErr != nil {
-		h.storeError(w, "update alert", updateErr)
+		h.storeError(r.Context(), w, "update alert", updateErr)
 		return
 	}
 	h.respondWithAlert(w, r, current.ID, "get updated alert")
@@ -433,7 +434,7 @@ func (h *adminAlertsHandler) delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.deps.Alerts.Delete(r.Context(), a.ID); err != nil {
-		h.storeError(w, "delete alert", err)
+		h.storeError(r.Context(), w, "delete alert", err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -452,7 +453,7 @@ func (h *adminAlertsHandler) setPublished(published bool) http.HandlerFunc {
 			return
 		}
 		if err := h.deps.Alerts.SetPublished(r.Context(), a.ID, published, h.deps.Now()); err != nil {
-			h.storeError(w, op, err)
+			h.storeError(r.Context(), w, op, err)
 			return
 		}
 		h.respondWithAlert(w, r, a.ID, op)
@@ -522,7 +523,7 @@ func (h *adminAlertsHandler) putTranslation(w http.ResponseWriter, r *http.Reque
 			TranslatedAt: &translatedAt,
 		}, h.deps.Now())
 		if upsertErr != nil {
-			h.storeError(w, "upsert translation", upsertErr)
+			h.storeError(r.Context(), w, "upsert translation", upsertErr)
 			return
 		}
 	}
@@ -567,7 +568,7 @@ func (h *adminAlertsHandler) deleteTranslation(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if delErr := h.deps.Alerts.DeleteTranslation(r.Context(), a.ID, language); delErr != nil {
-		h.storeError(w, "delete translation", delErr)
+		h.storeError(r.Context(), w, "delete translation", delErr)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -580,7 +581,7 @@ func (h *adminAlertsHandler) deleteTranslation(w http.ResponseWriter, r *http.Re
 func (h *adminAlertsHandler) respondWithAlert(w http.ResponseWriter, r *http.Request, id int64, op string) {
 	a, err := h.deps.Alerts.Get(r.Context(), id)
 	if err != nil {
-		h.storeError(w, op, err)
+		h.storeError(r.Context(), w, op, err)
 		return
 	}
 	writeJSON(w, h.deps.Logger, http.StatusOK, toAlertJSON(a))
@@ -593,32 +594,32 @@ func (h *adminAlertsHandler) respondWithAlert(w http.ResponseWriter, r *http.Req
 // mistake: reporting it as a 400 would tell the operator their request was
 // wrong and hide the defect. Only the not-found sentinels are 4xx; everything
 // else is a logged 500 with a fixed body.
-func (h *adminAlertsHandler) storeError(w http.ResponseWriter, op string, err error) {
-	writeStoreError(w, h.deps.Logger, op, err)
+func (h *adminAlertsHandler) storeError(ctx context.Context, w http.ResponseWriter, op string, err error) {
+	writeStoreError(ctx, w, h.deps.Logger, op, err)
 }
 
 // writeStoreError is storeError's implementation, shared with the regions
 // handler.
-func writeStoreError(w http.ResponseWriter, logger *slog.Logger, op string, err error) {
+func writeStoreError(ctx context.Context, w http.ResponseWriter, logger *slog.Logger, op string, err error) {
 	switch {
 	case errors.Is(err, alerts.ErrNotFound):
 		writeJSONError(w, logger, http.StatusNotFound, "alert not found")
 	case errors.Is(err, regions.ErrNotFound):
 		writeJSONError(w, logger, http.StatusNotFound, "region not found")
 	default:
-		serverErrorJSON(w, logger, op, err)
+		serverErrorJSON(ctx, w, logger, op, err)
 	}
 }
 
 // writeRegionError is writeStoreError for the region lookups that know which
 // id was asked for -- the ones where the client typed the id and the message
 // is more useful for repeating it back.
-func writeRegionError(w http.ResponseWriter, logger *slog.Logger, op string, id int64, err error) {
+func writeRegionError(ctx context.Context, w http.ResponseWriter, logger *slog.Logger, op string, id int64, err error) {
 	if errors.Is(err, regions.ErrNotFound) {
 		writeJSONError(w, logger, http.StatusNotFound, fmt.Sprintf("region %d not found", id))
 		return
 	}
-	serverErrorJSON(w, logger, op, err)
+	serverErrorJSON(ctx, w, logger, op, err)
 }
 
 // toAlertJSON renders a stored alert for the API: timestamps as RFC 3339 UTC,

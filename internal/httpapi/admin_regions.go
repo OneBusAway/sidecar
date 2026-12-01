@@ -60,7 +60,7 @@ type adminRegionsHandler struct {
 func (h *adminRegionsHandler) list(w http.ResponseWriter, r *http.Request) {
 	list, err := h.deps.Regions.List(r.Context())
 	if err != nil {
-		writeStoreError(w, h.deps.Logger, "list regions", err)
+		writeStoreError(r.Context(), w, h.deps.Logger, "list regions", err)
 		return
 	}
 	out := make([]regionJSON, 0, len(list))
@@ -161,13 +161,13 @@ func (h *adminRegionsHandler) patch(w http.ResponseWriter, r *http.Request) {
 		Timezone:        timezone,
 		OBAAPIKey:       newKey,
 	}, h.deps.Now()); setErr != nil {
-		writeStoreError(w, h.deps.Logger, "set region local fields", setErr)
+		writeStoreError(r.Context(), w, h.deps.Logger, "set region local fields", setErr)
 		return
 	}
 
 	updated, err := h.deps.Regions.Get(ctx, id)
 	if err != nil {
-		writeRegionError(w, h.deps.Logger, "get updated region", id, err)
+		writeRegionError(r.Context(), w, h.deps.Logger, "get updated region", id, err)
 		return
 	}
 	writeJSON(w, h.deps.Logger, http.StatusOK, toRegionJSON(updated, h.deps.OBADefaultKeySet))

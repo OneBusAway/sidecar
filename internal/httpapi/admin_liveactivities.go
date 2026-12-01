@@ -77,12 +77,12 @@ func (h *adminLiveActivitiesHandler) list(w http.ResponseWriter, r *http.Request
 	now := h.deps.Now()
 	snap, err := h.deps.LiveActivities.Snapshot(r.Context(), region.ID, now, now.Add(-liveActivityStaleAfter))
 	if err != nil {
-		serverErrorJSON(w, h.deps.Logger, "live activity snapshot", err)
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "live activity snapshot", err)
 		return
 	}
 	list, err := h.deps.LiveActivities.ListActive(r.Context(), region.ID, now, limit, offset)
 	if err != nil {
-		serverErrorJSON(w, h.deps.Logger, "list live activities", err)
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "list live activities", err)
 		return
 	}
 	out := liveActivitiesJSON{

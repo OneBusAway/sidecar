@@ -73,7 +73,7 @@ func (h *pushRegsHandler) register(w http.ResponseWriter, r *http.Request) {
 	// The read-then-upsert race is benign: both writers carry full values.
 	stored, err := h.deps.PushRegs.Get(r.Context(), region.ID, token)
 	if err != nil && !errors.Is(err, pushreg.ErrNotFound) {
-		writeServerError(w, h.deps.Logger, region.ID, "get push registration", sanitizeToken(err, token))
+		writeServerError(r.Context(), w, h.deps.Logger, region.ID, "get push registration", sanitizeToken(err, token))
 		return
 	}
 	if locale, ok := p.str("locale"); ok && locale != "" {
@@ -122,7 +122,7 @@ func (h *pushRegsHandler) register(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.deps.PushRegs.Upsert(r.Context(), up, h.deps.Now()); err != nil {
-		writeServerError(w, h.deps.Logger, region.ID, "upsert push registration", sanitizeToken(err, token))
+		writeServerError(r.Context(), w, h.deps.Logger, region.ID, "upsert push registration", sanitizeToken(err, token))
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -160,7 +160,7 @@ func (h *pushRegsHandler) unregister(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// A failed delete must never masquerade as a 204 (spec §2.5).
-		writeServerError(w, h.deps.Logger, region.ID, "delete push registration", sanitizeToken(err, token))
+		writeServerError(r.Context(), w, h.deps.Logger, region.ID, "delete push registration", sanitizeToken(err, token))
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
