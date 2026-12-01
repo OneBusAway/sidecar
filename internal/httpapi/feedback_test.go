@@ -929,3 +929,25 @@ func TestFeedbackAccountingSurvivesRequestCancellation(t *testing.T) {
 	h.ServeHTTP(httptest.NewRecorder(), req)
 	assertPushFailedCount(t, store.AlertPushes(), p.ID, 1, "after a bounce whose request was cancelled")
 }
+
+// The Live Activity prune is detached from the request's cancellation too: a
+// row left behind is pushed to every minute until it expires, and gorush
+// never resends the bounce that would have removed it.
+func TestFeedbackLiveActivityPruneSurvivesRequestCancellation(t *testing.T) {
+	t.Parallel()
+	store := sqlitetest.Open(t)
+	seedLiveActivity(t, store.LiveActivities(), store.Regions(), "dead-tok")
+	h := httpapi.NewRouter(httpapi.Deps{
+		LiveActivities: store.LiveActivities(), Regions: store.Regions(),
+		Now: func() time.Time { return base }, Logger: slog.New(slog.DiscardHandler),
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/webhooks/gorush",
+		strings.NewReader(`{"type":"failed-push","platform":"ios","token":"dead-tok","error":"Unregistered"}`))
+	req.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if list, _ := store.LiveActivities().List(context.Background()); len(list) != 0 {
+		t.Errorf("live activity survived a terminal bounce whose request was cancelled: %+v", list)
+	}
+}
