@@ -31,6 +31,23 @@ describe('localInputToRFC3339', () => {
 			'2026-07-15T14:00:00-07:00',
 		);
 	});
+	it('does not throw when the input has no T / no time part', () => {
+		expect(localInputToRFC3339('2026-01-15', 'America/Los_Angeles')).toBe(
+			'2026-01-15T00:00:00-08:00',
+		);
+		expect(localInputToRFC3339('2026-01-15T', 'America/Los_Angeles')).toBe(
+			'2026-01-15T00:00:00-08:00',
+		);
+	});
+	it('preserves seconds and does not append a stray :00', () => {
+		expect(
+			localInputToRFC3339('2026-01-15T14:00:30', 'America/Los_Angeles'),
+		).toBe('2026-01-15T14:00:30-08:00');
+		// not ...SS:00 +/-HH:MM
+		expect(
+			localInputToRFC3339('2026-01-15T14:00:30', 'America/Los_Angeles'),
+		).not.toMatch(/:30:00[-+]\d{2}:\d{2}$/);
+	});
 	it('handles positive offsets', () => {
 		expect(localInputToRFC3339('2026-08-15T09:30', 'Asia/Kathmandu')).toBe(
 			'2026-08-15T09:30:00+05:45',
@@ -47,7 +64,6 @@ describe('localInputToRFC3339', () => {
 		);
 	});
 });
-
 describe('instantToLocalInput', () => {
 	it('round-trips through the region timezone', () => {
 		expect(

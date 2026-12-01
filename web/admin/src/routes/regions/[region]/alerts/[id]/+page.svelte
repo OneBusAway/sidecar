@@ -187,6 +187,33 @@
 	 */
 	let pushAudience = $state<PushAudienceKind | null>(null);
 
+	/**
+	 * Reset per-alert transient state when navigating between alerts.
+	 * SvelteKit reuses this component across /regions/[region]/alerts/[id]
+	 * navigations, and only <AlertForm> is inside {#key}; these $state
+	 * would otherwise persist from the previous alert (a stale error banner,
+	 * a half-typed translation, or a chosen push audience on a different
+	 * alert). `alertId` is a separate primitive $derived, so the effect
+	 * re-runs ONLY when the id actually changes -- not on every
+	 * invalidateAll() reload that hands back a new alert object with the
+	 * same id (publish/unpublish, translation/push updates, the in-flight
+	 * push poll), which would otherwise wipe in-progress edits. The writes
+	 * don't re-trigger. (Here, not inside {#key}, because {#key}
+	 * re-creates only its contents, not this component's script-level
+	 * $state.)
+	 */
+	const alertId = $derived(alert.id);
+	$effect(() => {
+		void alertId; // re-run only when the id actually changes
+		actionError = '';
+		tLanguage = '';
+		tHeader = '';
+		tDescription = '';
+		tError = '';
+		pushError = '';
+		pushAudience = null;
+	});
+
 	const pushOptions = $derived(
 		data.audience === null ? [] : audienceOptions(data.audience),
 	);

@@ -39,10 +39,19 @@ export function offsetMinutes(instant: Date, timeZone: string): number {
  * must carry January's offset, or the alert fires an hour off.
  */
 export function localInputToRFC3339(input: string, timeZone: string): string {
-	const [d, t] = input.split('T');
+	const s = input.trim();
+	// Split date/time on 'T'. A missing 'T' or time part is tolerated
+	// (midnight) rather than throwing; seconds are optional in the time
+	// part and are preserved, not clobbered by an unconditional ":00".
+	// The date may be followed by seconds/fraction and/or an explicit
+	// offset in the input; the API offset below is what matters.
+	const [d, t = ''] = s.split('T');
 	const [y, mo, da] = d.split('-').map(Number);
-	const [hh, mm] = t.split(':').map(Number);
-	const naiveUTC = Date.UTC(y, mo - 1, da, hh, mm, 0);
+	const timeMatch = /^(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?/.exec(t);
+	const hh = timeMatch ? Number(timeMatch[1]) : 0;
+	const mm = timeMatch ? Number(timeMatch[2]) : 0;
+	const ss = timeMatch && timeMatch[3] ? Number(timeMatch[3]) : 0;
+	const naiveUTC = Date.UTC(y, mo - 1, da, hh, mm, ss);
 	// The offset at the target wall time may differ from the offset at the
 	// naive instant (DST boundary); one refinement pass settles it.
 	let off = offsetMinutes(new Date(naiveUTC), timeZone);
@@ -51,7 +60,9 @@ export function localInputToRFC3339(input: string, timeZone: string): string {
 	const abs = Math.abs(off);
 	const oh = String(Math.floor(abs / 60)).padStart(2, '0');
 	const om = String(abs % 60).padStart(2, '0');
-	return `${d}T${t}:00${sign}${oh}:${om}`;
+	const pad = (n: number) => String(n).padStart(2, '0');
+	const time = `${pad(hh)}:${pad(mm)}:${pad(ss)}`;
+	return `${d}T${time}${sign}${oh}:${om}`;
 }
 
 /**
