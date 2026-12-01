@@ -141,6 +141,12 @@ func englishOnly(english string) *gtfs.TranslatedString {
 // non-stale translation of field, sorted by language tag. english must be the
 // alert's own text for field.
 //
+// "en" is skipped: English is already emitted first by englishOnly, and the
+// schema refuses an "en" row, so an in-memory or non-SQLite Alert carrying one
+// must not produce a duplicate English entry. Tags are normalized (lowercased,
+// trimmed) before comparison, matching alertpush.BuildMessages, so "EN" and
+// " en " are treated as English too.
+//
 // Sorting matters: ranging a map would vary the wire output between runs.
 // Whether a translation is fresh is TranslationStale's judgement and only its
 // judgement: what the feed withholds and what the admin API reports as "stale"
@@ -148,18 +154,26 @@ func englishOnly(english string) *gtfs.TranslatedString {
 func (a Alert) translated(english string, field Field) *gtfs.TranslatedString {
 	out := englishOnly(english)
 
-	fresh := make([]Translation, 0, len(a.Translations))
+	type tagged struct {
+		lang string
+		t    Translation
+	}
+	fresh := make([]tagged, 0, len(a.Translations))
 	for _, t := range a.Translations {
+		lang := NormalizeLanguage(t.Language)
+		if lang == "" || lang == englishTag {
+			continue
+		}
 		if t.Field == field && !a.TranslationStale(t) {
-			fresh = append(fresh, t)
+			fresh = append(fresh, tagged{lang: lang, t: t})
 		}
 	}
-	sort.Slice(fresh, func(i, j int) bool { return fresh[i].Language < fresh[j].Language })
+	sort.Slice(fresh, func(i, j int) bool { return fresh[i].lang < fresh[j].lang })
 
 	for i := range fresh {
 		out.Translation = append(out.Translation, &gtfs.TranslatedString_Translation{
-			Language: &fresh[i].Language,
-			Text:     &fresh[i].Text,
+			Language: &fresh[i].lang,
+			Text:     &fresh[i].t.Text,
 		})
 	}
 	return out

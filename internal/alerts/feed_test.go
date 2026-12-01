@@ -118,18 +118,35 @@ func TestEnglishFirstAndFreshTranslationsEmitted(t *testing.T) {
 	a := base()
 	a.Translations = []alerts.Translation{
 		{Language: "fr", Field: alerts.FieldHeader, Text: "Link retarde", SourceSHA256: alerts.SourceHash(a.HeaderText)},
-		{Language: "es", Field: alerts.FieldHeader, Text: "Link retrasado", SourceSHA256: alerts.SourceHash(a.HeaderText)},
+		// " es " (with spaces) is normalized/trimmed to "es" by NormalizeLanguage;
+		// the expected output tag is "es", so reverting &fresh[i].lang to
+		// &fresh[i].t.Language would emit " es " and make this test fail.
+		{Language: " es ", Field: alerts.FieldHeader, Text: "Link retrasado", SourceSHA256: alerts.SourceHash(a.HeaderText)},
+		// English appears exactly once (from englishOnly); a stored
+		// "en"/"EN" row is skipped so it does not produce a duplicate.
+		{Language: "en", Field: alerts.FieldHeader, Text: "Link delayed", SourceSHA256: alerts.SourceHash(a.HeaderText)},
+		{Language: "EN", Field: alerts.FieldHeader, Text: "Link delayed", SourceSHA256: alerts.SourceHash(a.HeaderText)},
 	}
 
 	got := alerts.BuildFeed([]alerts.Alert{a}, opts()).GetEntity()[0].GetAlert().GetHeaderText().GetTranslation()
 
-	want := []struct{ lang, text string }{
+	// sorted by tag, so output is byte-stable
+	assertTranslations(t, got, []wantTranslation{
 		{"en", "Link delayed"},
-		{"es", "Link retrasado"}, // sorted by tag, so output is byte-stable
+		{"es", "Link retrasado"},
 		{"fr", "Link retarde"},
-	}
+	})
+}
+
+// wantTranslation is one expected translation pair in assertTranslations.
+type wantTranslation struct{ lang, text string }
+
+// assertTranslations checks got has exactly want, in order, by language/tag
+// and text.
+func assertTranslations(t *testing.T, got []*gtfs.TranslatedString_Translation, want []wantTranslation) {
+	t.Helper()
 	if len(got) != len(want) {
-		t.Fatalf("translation count = %d, want %d", len(got), len(want))
+		t.Fatalf("translation count = %d, want %d: %+v", len(got), len(want), got)
 	}
 	for i, w := range want {
 		if got[i].GetLanguage() != w.lang || got[i].GetText() != w.text {
