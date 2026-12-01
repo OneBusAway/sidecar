@@ -24,12 +24,33 @@ import (
 
 const sentinelKey = "SENTINEL-API-KEY-do-not-log"
 
+// productionRequestSpacing is defaultRequestSpacing as the package declares
+// it, captured before TestMain zeroes it.
+var productionRequestSpacing = defaultRequestSpacing
+
 // TestMain zeroes the production request spacing so the suite's many Fleet
 // calls are not each slowed by a gap per agency. Tests of the spacing itself
 // set client.requestSpacing explicitly.
 func TestMain(m *testing.M) {
 	defaultRequestSpacing = 0
 	os.Exit(m.Run())
+}
+
+// The spacing tests set client.requestSpacing by hand, so without this a
+// client that stopped picking up defaultRequestSpacing -- or a default of
+// zero -- would bring SIDECAR-1 back with every test still passing.
+func TestNewClientSpacesFleetRequestsByDefault(t *testing.T) {
+	if productionRequestSpacing <= 0 {
+		t.Fatalf("defaultRequestSpacing = %v, want > 0", productionRequestSpacing)
+	}
+	// Not parallel: defaultRequestSpacing is package state the other tests
+	// read through newClient.
+	defaultRequestSpacing = productionRequestSpacing
+	t.Cleanup(func() { defaultRequestSpacing = 0 })
+	c := newClient("", http.DefaultClient, slog.New(slog.DiscardHandler), MaxResponseBytes)
+	if c.requestSpacing != productionRequestSpacing {
+		t.Errorf("newClient requestSpacing = %v, want defaultRequestSpacing %v", c.requestSpacing, productionRequestSpacing)
+	}
 }
 
 // obaServer stands in for a region's OBA REST API server. vehicleStatus lets

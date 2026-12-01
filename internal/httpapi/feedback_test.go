@@ -31,6 +31,8 @@ type fakePushRepo struct {
 	deleteByTokenCalled bool
 	deleteByTokenToken  string
 	deleteByTokenErr    error
+	// deleteByTokenCtxErr is the ctx.Err() DeleteByToken was called with.
+	deleteByTokenCtxErr error
 }
 
 func (f *fakePushRepo) Get(ctx context.Context, regionID int64, token string) (pushreg.Registration, error) {
@@ -48,6 +50,7 @@ func (f *fakePushRepo) Delete(ctx context.Context, regionID int64, token string)
 func (f *fakePushRepo) DeleteByToken(ctx context.Context, token string) (int64, error) {
 	f.deleteByTokenCalled = true
 	f.deleteByTokenToken = token
+	f.deleteByTokenCtxErr = ctx.Err()
 	if f.deleteByTokenErr != nil {
 		return 0, f.deleteByTokenErr
 	}
@@ -825,18 +828,17 @@ func TestFeedbackFlipsDeliveryRows(t *testing.T) {
 	}
 }
 
-// A delete cut off because gorush hung up mid-request is not a store fault:
-// it logs at Warn so it stays out of the error tracker, while a real store
-// failure stays at Error. Same rule as SIDECAR-2's serverErrorJSON fix.
+// A failed dead-token delete is a dropped prune gorush will never resend, so
+// it logs at Error whatever the error wraps: the deletes run detached from the
+// request, so even a context.Canceled from the store is not a hang-up.
 func TestFeedbackDeleteFailureLevel(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		name          string
-		err           error
-		want, wantNot string
+		name string
+		err  error
 	}{
-		{"cancelled", fmt.Errorf("sqlite: delete: %w", context.Canceled), "level=WARN", "level=ERROR"},
-		{"store failure", errors.New("sqlite: database is locked"), "level=ERROR", "level=WARN"},
+		{"cancelled", fmt.Errorf("sqlite: delete: %w", context.Canceled)},
+		{"store failure", errors.New("sqlite: database is locked")},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -850,11 +852,40 @@ func TestFeedbackDeleteFailureLevel(t *testing.T) {
 				Now:      func() time.Time { return base },
 				Logger:   slog.New(slog.NewTextHandler(&buf, nil)),
 			})
-			feedbackRequest(t, h, `{"type":"failed-push","platform":"ios","token":"tok1","error":"Unregistered"}`)
-			got := buf.String()
-			if !strings.Contains(got, tc.want) || strings.Contains(got, tc.wantNot) {
-				t.Errorf("log = %q, want %s and not %s", got, tc.want, tc.wantNot)
+			rec := feedbackRequest(t, h, `{"type":"failed-push","platform":"ios","token":"tok1","error":"Unregistered"}`)
+			if rec.Code != http.StatusInternalServerError {
+				t.Errorf("status = %d, want 500", rec.Code)
+			}
+			if got := buf.String(); !strings.Contains(got, "level=ERROR") || strings.Contains(got, "level=WARN") {
+				t.Errorf("log = %q, want level=ERROR and not level=WARN", got)
 			}
 		})
+	}
+}
+
+// gorush hanging up mid-request must not abandon the prune: the delete runs
+// on a context the request's cancellation does not reach.
+func TestFeedbackDeleteSurvivesRequestCancellation(t *testing.T) {
+	t.Parallel()
+	store := sqlitetest.Open(t)
+	putRegion(t, store.Regions(), 1)
+	repo := &fakePushRepo{real: store.PushRegs()}
+	h := httpapi.NewRouter(httpapi.Deps{
+		PushRegs: repo,
+		Regions:  store.Regions(),
+		Now:      func() time.Time { return base },
+		Logger:   slog.New(slog.DiscardHandler),
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/webhooks/gorush",
+		strings.NewReader(`{"type":"failed-push","platform":"ios","token":"tok1","error":"Unregistered"}`))
+	req.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if !repo.deleteByTokenCalled {
+		t.Fatal("DeleteByToken was not called")
+	}
+	if repo.deleteByTokenCtxErr != nil {
+		t.Errorf("DeleteByToken ran on a cancelled context (%v); a gorush hang-up would abandon the prune", repo.deleteByTokenCtxErr)
 	}
 }

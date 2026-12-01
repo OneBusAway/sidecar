@@ -8,7 +8,6 @@ import (
 	"sync/atomic"
 
 	"github.com/OneBusAway/sidecar/internal/alertpush"
-	"github.com/OneBusAway/sidecar/internal/errreport"
 	"github.com/OneBusAway/sidecar/internal/push"
 )
 
@@ -90,14 +89,16 @@ func (h *feedbackHandler) receive(w http.ResponseWriter, r *http.Request) {
 	//
 	// For the same reason the deletes run detached from the request's
 	// cancellation: gorush hanging up mid-request must not abandon a prune
-	// it will never resend.
+	// it will never resend. That also means a failed delete here is never a
+	// hang-up, so it logs at Error unconditionally rather than through
+	// errreport.CancelLevel: a dropped prune is a real fault.
 	failed := false
 	pruneCtx := context.WithoutCancel(r.Context())
 	if h.deps.PushRegs != nil {
 		n, err := h.deps.PushRegs.DeleteByToken(pruneCtx, fb.Token)
 		switch {
 		case err != nil:
-			h.deps.Logger.Log(r.Context(), errreport.CancelLevel(r.Context(), err), "httpapi: delete registration from feedback", "err", sanitizeToken(err, fb.Token))
+			h.deps.Logger.Error("httpapi: delete registration from feedback", "err", sanitizeToken(err, fb.Token))
 			failed = true
 		case n > 0:
 			h.deps.Logger.Info("httpapi: pruned dead push token",
@@ -110,7 +111,7 @@ func (h *feedbackHandler) receive(w http.ResponseWriter, r *http.Request) {
 		n, err := h.deps.LiveActivities.DeleteByPushToken(pruneCtx, fb.Token)
 		switch {
 		case err != nil:
-			h.deps.Logger.Log(r.Context(), errreport.CancelLevel(r.Context(), err), "httpapi: delete live activity from feedback", "err", sanitizeToken(err, fb.Token))
+			h.deps.Logger.Error("httpapi: delete live activity from feedback", "err", sanitizeToken(err, fb.Token))
 			failed = true
 		case n > 0:
 			h.deps.Logger.Info("httpapi: retired live activity for dead token",
