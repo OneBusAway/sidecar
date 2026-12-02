@@ -25,6 +25,10 @@ const maxImportBytes = 256 << 20
 // errDocumentTooLarge is what cappedReader returns past its limit.
 var errDocumentTooLarge = errors.New("document is too large")
 
+// errTrailingJSON is returned when trailing non-whitespace content or a
+// second JSON value follows the document.
+var errTrailingJSON = errors.New("unexpected content after the document")
+
 // cappedReader reads at most n bytes and then fails with
 // errDocumentTooLarge rather than a plain EOF, so an oversized document is
 // reported as such and not as truncated JSON.
@@ -54,24 +58,35 @@ func (c *cappedReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// decodeSingleJSON reads exactly one strict JSON value of at most limit bytes
+// into dst. DisallowUnknownFields catches misspelled keys such as
+// "show_on_maps", and the trailing Token check refuses concatenated documents
+// or non-whitespace garbage before io.EOF.
+func decodeSingleJSON(r io.Reader, limit int64, dst any) error {
+	dec := json.NewDecoder(&cappedReader{r: r, n: limit})
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		if errors.Is(err, errDocumentTooLarge) {
+			return fmt.Errorf("document is larger than %d bytes", limit)
+		}
+		return err
+	}
+	// One document per input: a second JSON value would otherwise be read
+	// past silently and never applied.
+	if _, trailingErr := dec.Token(); !errors.Is(trailingErr, io.EOF) {
+		if errors.Is(trailingErr, errDocumentTooLarge) {
+			return fmt.Errorf("document is larger than %d bytes", limit)
+		}
+		return errTrailingJSON
+	}
+	return nil
+}
+
 // decodeDocument reads exactly one export document of at most limit bytes.
 func decodeDocument(r io.Reader, source string, limit int64) (export.Document, error) {
 	var doc export.Document
-	dec := json.NewDecoder(&cappedReader{r: r, n: limit})
-	dec.DisallowUnknownFields()
-	if decodeErr := dec.Decode(&doc); decodeErr != nil {
-		if errors.Is(decodeErr, errDocumentTooLarge) {
-			return doc, fmt.Errorf("import: %s: document is larger than %d bytes", source, limit)
-		}
-		return doc, fmt.Errorf("import: %s: %w", source, decodeErr)
-	}
-	// One document per input: a second JSON value would otherwise be read
-	// past silently and never imported.
-	if _, trailingErr := dec.Token(); !errors.Is(trailingErr, io.EOF) {
-		if errors.Is(trailingErr, errDocumentTooLarge) {
-			return doc, fmt.Errorf("import: %s: document is larger than %d bytes", source, limit)
-		}
-		return doc, fmt.Errorf("import: %s: unexpected content after the document", source)
+	if err := decodeSingleJSON(r, limit, &doc); err != nil {
+		return doc, fmt.Errorf("import: %s: %w", source, err)
 	}
 	if !doc.HasRegionID() {
 		return doc, fmt.Errorf("import: %s: document has no region_id", source)
