@@ -13,6 +13,7 @@ import (
 
 	"github.com/OneBusAway/sidecar/internal/alerts"
 	"github.com/OneBusAway/sidecar/internal/export"
+	"github.com/OneBusAway/sidecar/internal/pushreg"
 	"github.com/OneBusAway/sidecar/internal/regions"
 	"github.com/OneBusAway/sidecar/internal/store/sqlite"
 	"github.com/OneBusAway/sidecar/internal/store/sqlitetest"
@@ -629,5 +630,53 @@ func TestImport_SurveyQuestionNormalization(t *testing.T) {
 		if _, impErr := store.Import(ctx, badDoc, importBase); impErr == nil {
 			t.Errorf("%s: Import accepted invalid sdk_configuration_values", name)
 		}
+	}
+}
+
+// TestImport_PushRegistrationTokenRedaction verifies that import validation
+// errors never echo the full push token even when len(token) <= 8, matching
+// deliveries.TokenSuffix across the rest of the codebase.
+func TestImport_PushRegistrationTokenRedaction(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := sqlitetest.Open(t)
+	seedImportRegion(t, store)
+
+	longDesc := strings.Repeat("d", pushreg.MaxDescriptionLen+1)
+	cases := []struct {
+		name, token, wantSuffix string
+	}{
+		{"single byte", "a", ""},
+		{"short 3 bytes", "abc", "c"},
+		{"short 7 bytes", "tok-ios", "ios"},
+		{"exact 8 bytes", "12345678", "5678"},
+		{"long 16 bytes", "0123456789abcdef", "89abcdef"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := importDoc()
+			doc.PushRegistrations = []export.PushRegistration{{
+				Token:           tc.token,
+				OperatingSystem: "ios",
+				TestDevice:      true,
+				Description:     longDesc,
+				LastSeenAt:      importBase,
+			}}
+			wantPrefix := "export: push registration …" + tc.wantSuffix + ": "
+			for _, op := range []struct {
+				name string
+				err  error
+			}{
+				{"ValidateImport", store.ValidateImport(ctx, doc, importBase)},
+				{"Import", func() error { _, err := store.Import(ctx, doc, importBase); return err }()},
+			} {
+				if op.err == nil {
+					t.Fatalf("%s: expected error, got nil", op.name)
+				}
+				if !strings.HasPrefix(op.err.Error(), wantPrefix) {
+					t.Errorf("%s err = %q, want prefix %q", op.name, op.err.Error(), wantPrefix)
+				}
+			}
+		})
 	}
 }
