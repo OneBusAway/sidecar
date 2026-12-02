@@ -25,7 +25,7 @@ func ghostBusCmd(ctx context.Context, stdout io.Writer, store *sqlite.Store, arg
 	fs.SetOutput(io.Discard)
 	regionID := fs.Int64("region", 0, "region id to export")
 	since := fs.String("since", "", "only reports created at or after this RFC 3339 instant")
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := parseFlagSet(fs, args[1:]); err != nil {
 		return err
 	}
 	// flag.Parse stops at the first non-flag argument, so trailing

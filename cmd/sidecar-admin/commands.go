@@ -87,32 +87,39 @@ func run(stdin io.Reader, stdout, stderr io.Writer, args []string) error {
 	ctx := context.Background()
 	now := time.Now()
 
+	var cmdErr error
 	switch cmd {
 	case "region":
-		return runRegion(ctx, stdin, stdout, store, *regionsURL, now, cmdArgs)
+		cmdErr = runRegion(ctx, stdin, stdout, store, *regionsURL, now, cmdArgs)
 	case "alert":
-		return runAlert(ctx, stdout, store, now, cmdArgs)
+		cmdErr = runAlert(ctx, stdout, store, now, cmdArgs)
 	case "study":
-		return runStudy(ctx, stdout, store, now, cmdArgs)
+		cmdErr = runStudy(ctx, stdout, store, now, cmdArgs)
 	case "survey":
-		return runSurvey(ctx, stdin, stdout, store, now, cmdArgs)
+		cmdErr = runSurvey(ctx, stdin, stdout, store, now, cmdArgs)
 	case "ghostbus":
-		return ghostBusCmd(ctx, stdout, store, cmdArgs)
+		cmdErr = ghostBusCmd(ctx, stdout, store, cmdArgs)
 	case "import":
-		return runImport(ctx, stdin, stdout, store, now, cmdArgs)
+		cmdErr = runImport(ctx, stdin, stdout, store, now, cmdArgs)
 	case "migrate":
-		return runMigrate(ctx, stdout, store, cmdArgs)
+		cmdErr = runMigrate(ctx, stdout, store, cmdArgs)
 	case "sequence":
-		return runSequence(ctx, stdout, store, cmdArgs)
+		cmdErr = runSequence(ctx, stdout, store, cmdArgs)
 	case "user":
-		return runUser(ctx, stdin, stdout, stderr, store, now, cmdArgs)
+		cmdErr = runUser(ctx, stdin, stdout, stderr, store, now, cmdArgs)
 	case "key":
-		return runKey(ctx, stdout, store, now, cmdArgs)
+		cmdErr = runKey(ctx, stdout, store, now, cmdArgs)
 	case "principal":
-		return runPrincipal(ctx, stdout, store, now, cmdArgs)
+		cmdErr = runPrincipal(ctx, stdout, store, now, cmdArgs)
 	default:
 		return fmt.Errorf("unknown command %q; expected region, alert, study, survey, ghostbus, import, migrate, sequence, user, key, or principal", cmd)
 	}
+	var helpErr subcommandHelpError
+	if errors.As(cmdErr, &helpErr) {
+		_, writeErr := io.WriteString(stdout, helpErr.usage)
+		return writeErr
+	}
+	return cmdErr
 }
 
 // envOrDefault returns the value of the environment variable key, or def if
@@ -133,11 +140,42 @@ func visitedFlags(fs *flag.FlagSet) map[string]bool {
 	return seen
 }
 
+// subcommandHelpError carries formatted usage text produced when a subcommand
+// FlagSet receives -h or --help. run unwraps it to write usage to stdout and
+// return nil, matching top-level --help.
+type subcommandHelpError struct {
+	usage string
+}
+
+func (e subcommandHelpError) Error() string { return flag.ErrHelp.Error() }
+func (e subcommandHelpError) Unwrap() error { return flag.ErrHelp }
+
+// isHelpFlag reports whether arg invokes flag.FlagSet help handling.
+func isHelpFlag(arg string) bool {
+	return arg == "-h" || arg == "--h" || arg == "--help" || arg == "-help"
+}
+
+// parseFlagSet parses args with fs. On -h/--help it captures fs.Usage() rather
+// than letting io.Discard swallow usage and failing with "flag: help requested".
+func parseFlagSet(fs *flag.FlagSet, args []string) error {
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			var buf strings.Builder
+			fs.SetOutput(&buf)
+			fs.Usage()
+			fs.SetOutput(io.Discard)
+			return subcommandHelpError{usage: buf.String()}
+		}
+		return err
+	}
+	return nil
+}
+
 // parseSubcommandFlags parses args with fs and refuses unexpected trailing
 // positional arguments: flag.Parse stops at the first non-flag token, so a
 // typo such as `dry-run` or `test` without `--` would otherwise run silently.
 func parseSubcommandFlags(fs *flag.FlagSet, args []string) error {
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlagSet(fs, args); err != nil {
 		return err
 	}
 	return rejectExtraArgs(fs.Name(), fs.Args())
@@ -195,6 +233,22 @@ func parseIDArg(op, noun string, args []string) (int64, error) {
 }
 
 func parseAlertIDArg(op string, args []string) (int64, error) { return parseIDArg(op, "alert", args) }
+
+// parseIDAndFlags parses a leading positional id followed by fs flags, while
+// still handling a leading -h/--help before an id is given.
+func parseIDAndFlags(op, noun string, fs *flag.FlagSet, args []string) (int64, error) {
+	if len(args) > 0 && isHelpFlag(args[0]) {
+		return 0, parseFlagSet(fs, args[:1])
+	}
+	id, err := parseIDArg(op, noun, args)
+	if err != nil {
+		return 0, err
+	}
+	if parseErr := parseSubcommandFlags(fs, args[1:]); parseErr != nil {
+		return 0, parseErr
+	}
+	return id, nil
+}
 
 // parseSingleIDArg is parseIDArg for subcommands that accept no trailing flags
 // or positional arguments after the id.
@@ -675,11 +729,6 @@ func alertShow(ctx context.Context, stdout io.Writer, store alertShowStore, args
 // view -- current row plus patch -- before any write, so e.g. editing only
 // --end still gets checked against the alert's existing start.
 func alertEdit(ctx context.Context, store *sqlite.Store, now time.Time, args []string) error {
-	id, err := parseAlertIDArg("alert edit", args)
-	if err != nil {
-		return err
-	}
-
 	fs := flag.NewFlagSet("alert edit", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	header := fs.String("header", "", "alert header text")
@@ -694,8 +743,9 @@ func alertEdit(ctx context.Context, store *sqlite.Store, now time.Time, args []s
 	severity := fs.String("severity", "", "GTFS-realtime severity")
 	test := fs.Bool("test", false, "mark this alert as a test alert")
 	noTest := fs.Bool("no-test", false, "unmark this alert as a test alert")
-	if parseErr := parseSubcommandFlags(fs, args[1:]); parseErr != nil {
-		return parseErr
+	id, err := parseIDAndFlags("alert edit", "alert", fs, args)
+	if err != nil {
+		return err
 	}
 	seen := visitedFlags(fs)
 
@@ -865,18 +915,14 @@ func translateLanguage(given bool, raw string) (string, error) {
 // which makes the translation stale and the feed withholds it -- see
 // internal/alerts/feed.go's translated().
 func alertTranslate(ctx context.Context, store *sqlite.Store, now time.Time, args []string) error {
-	id, err := parseAlertIDArg("alert translate", args)
-	if err != nil {
-		return err
-	}
-
 	fs := flag.NewFlagSet("alert translate", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	language := fs.String("language", "", "BCP-47 language tag (required)")
 	header := fs.String("header", "", "translated header text")
 	description := fs.String("description", "", "translated description text")
-	if parseErr := parseSubcommandFlags(fs, args[1:]); parseErr != nil {
-		return parseErr
+	id, err := parseIDAndFlags("alert translate", "alert", fs, args)
+	if err != nil {
+		return err
 	}
 	seen := visitedFlags(fs)
 
@@ -935,16 +981,18 @@ func alertTranslate(ctx context.Context, store *sqlite.Store, now time.Time, arg
 // first, as it does for every other alert subcommand: `alert push 3
 // --audience test`.
 func alertPush(ctx context.Context, stdout io.Writer, store *sqlite.Store, now time.Time, args []string) error {
-	id, err := parseAlertIDArg(alertPushCmd, args)
-	if err != nil {
-		return err
-	}
-
 	fs := flag.NewFlagSet(alertPushCmd, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	audienceFlag := fs.String("audience", string(alertpush.AudienceAll),
 		"who receives it: all (every registered device in the region) or test (admin-marked test devices only); a test alert always uses test")
-	if parseErr := fs.Parse(args[1:]); parseErr != nil {
+	if len(args) > 0 && isHelpFlag(args[0]) {
+		return parseFlagSet(fs, args[:1])
+	}
+	id, err := parseAlertIDArg(alertPushCmd, args)
+	if err != nil {
+		return err
+	}
+	if parseErr := parseFlagSet(fs, args[1:]); parseErr != nil {
 		return fmt.Errorf("%s: %w", alertPushCmd, parseErr)
 	}
 	if extraErr := rejectExtraArgs(alertPushCmd, fs.Args()); extraErr != nil {
