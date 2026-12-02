@@ -6,6 +6,7 @@ import (
 	"math"
 	"unicode/utf8"
 
+	"github.com/OneBusAway/sidecar/internal/deliveries"
 	"github.com/OneBusAway/sidecar/internal/export"
 	"github.com/OneBusAway/sidecar/internal/ghostbus"
 	"github.com/OneBusAway/sidecar/internal/pushreg"
@@ -36,8 +37,10 @@ func validateRiderRows(doc *export.Document) error {
 		}
 	}
 	for _, p := range doc.PushRegistrations {
-		// The token is a secret; name the row by its tail only.
-		row := fmt.Sprintf("push registration …%s", tail(p.Token, 8))
+		// The token is a secret; name the row by its suffix only so short tokens
+		// are never echoed in full (deliveries.TokenSuffix caps <=8-byte tokens at
+		// half length).
+		row := fmt.Sprintf("push registration …%s", deliveries.TokenSuffix(p.Token))
 		if err := maxBytes(row, "token", p.Token, pushreg.MaxTokenLen); err != nil {
 			return err
 		}
@@ -106,11 +109,4 @@ func inRange(row, field string, v *float64, limit float64) error {
 		return fmt.Errorf("export: %s: %s %v is outside -%v..%v", row, field, *v, limit, limit)
 	}
 	return nil
-}
-
-func tail(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[len(s)-n:]
 }
