@@ -20,6 +20,11 @@ type Reporter interface {
 	Report(ctx context.Context, msg string, attrs map[string]any)
 }
 
+type scopedAttr struct {
+	group string
+	attr  slog.Attr
+}
+
 // Handler is a slog.Handler that passes every record to next and, for
 // records at slog.LevelError or above, also to the Reporter -- even when
 // next is configured to drop them, so an error always reaches the tracker.
@@ -27,7 +32,7 @@ type Reporter interface {
 type Handler struct {
 	next     slog.Handler
 	reporter Reporter
-	attrs    []slog.Attr
+	attrs    []scopedAttr
 	group    string
 }
 
@@ -45,11 +50,11 @@ func (h *Handler) Enabled(ctx context.Context, level slog.Level) bool {
 func (h *Handler) Handle(ctx context.Context, r slog.Record) error {
 	if r.Level >= slog.LevelError {
 		attrs := make(map[string]any, r.NumAttrs()+len(h.attrs))
-		for _, a := range h.attrs {
-			attrs[a.Key] = a.Value.Resolve().Any()
+		for _, sa := range h.attrs {
+			flattenAttr(attrs, sa.group, sa.attr)
 		}
 		r.Attrs(func(a slog.Attr) bool {
-			attrs[h.key(a.Key)] = a.Value.Resolve().Any()
+			flattenAttr(attrs, h.group, a)
 			return true
 		})
 		h.reporter.Report(ctx, r.Message, attrs)
@@ -60,31 +65,60 @@ func (h *Handler) Handle(ctx context.Context, r slog.Record) error {
 	return h.next.Handle(ctx, r)
 }
 
-func (h *Handler) key(k string) string {
-	if h.group == "" {
+func qualifyKey(prefix, k string) string {
+	if prefix == "" {
 		return k
 	}
-	return h.group + "." + k
+	return prefix + "." + k
+}
+
+func flattenAttr(dst map[string]any, prefix string, a slog.Attr) {
+	if a.Equal(slog.Attr{}) {
+		return
+	}
+	v := a.Value.Resolve()
+	if v.Kind() == slog.KindGroup {
+		// Groups with an empty key inline their members at the current prefix.
+		if a.Key != "" {
+			prefix = qualifyKey(prefix, a.Key)
+		}
+		for _, sub := range v.Group() {
+			flattenAttr(dst, prefix, sub)
+		}
+		return
+	}
+	dst[qualifyKey(prefix, a.Key)] = v.Any()
 }
 
 // WithAttrs implements slog.Handler.
 func (h *Handler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	var add []scopedAttr
+	for _, a := range attrs {
+		if !a.Equal(slog.Attr{}) {
+			// Remember the group open when these attrs were attached, matching
+			// how slog's built-in handlers scope earlier WithAttrs calls.
+			add = append(add, scopedAttr{group: h.group, attr: a})
+		}
+	}
+	if len(add) == 0 {
+		return h
+	}
 	c := *h
 	c.next = h.next.WithAttrs(attrs)
-	// Keys are qualified with the group open at the time they were added,
-	// matching how slog's own handlers scope earlier attrs.
-	c.attrs = append([]slog.Attr(nil), h.attrs...)
-	for _, a := range attrs {
-		c.attrs = append(c.attrs, slog.Attr{Key: h.key(a.Key), Value: a.Value})
-	}
+	c.attrs = make([]scopedAttr, len(h.attrs)+len(add))
+	copy(c.attrs, h.attrs)
+	copy(c.attrs[len(h.attrs):], add)
 	return &c
 }
 
 // WithGroup implements slog.Handler.
 func (h *Handler) WithGroup(name string) slog.Handler {
+	if name == "" {
+		return h
+	}
 	c := *h
 	c.next = h.next.WithGroup(name)
-	c.group = h.key(name)
+	c.group = qualifyKey(h.group, name)
 	return &c
 }
 
