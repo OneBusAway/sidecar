@@ -109,9 +109,14 @@ func runSurvey(ctx context.Context, stdin io.Reader, stdout io.Writer, store *sq
 	}
 }
 
-// readDocument loads a survey document (surveys.Document, design spec 2.13)
-// from path, or stdin for "-". Unknown fields are rejected so a typo like
-// "show_on_maps" cannot silently become a hidden survey.
+// maxSurveyDocBytes matches adminSurveysHandler's 256 KB cap on a survey
+// authoring document: generous headroom for large surveys while refusing
+// runaway stdin or pasted payloads before they reach storage.
+const maxSurveyDocBytes = 256 << 10
+
+// readDocument loads a single survey document (surveys.Document, design
+// spec 2.13) of at most maxSurveyDocBytes from path, or stdin for "-". Unknown
+// fields and trailing content after the object are rejected.
 func readDocument(stdin io.Reader, path string) (surveys.Document, error) {
 	r := stdin
 	if path != "-" {
@@ -122,10 +127,8 @@ func readDocument(stdin io.Reader, path string) (surveys.Document, error) {
 		defer func() { _ = f.Close() }()
 		r = f
 	}
-	dec := json.NewDecoder(r)
-	dec.DisallowUnknownFields()
 	var doc surveys.Document
-	if err := dec.Decode(&doc); err != nil {
+	if err := decodeSingleJSON(r, maxSurveyDocBytes, &doc); err != nil {
 		return surveys.Document{}, fmt.Errorf("parse survey document: %w", err)
 	}
 	return doc, nil

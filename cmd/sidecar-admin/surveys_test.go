@@ -148,6 +148,76 @@ func TestSurveyCreateRejectsBadDocuments(t *testing.T) {
 	}
 }
 
+// TestSurveyReadDocument_TrailingAndSizeCap pins that CLI survey authoring
+// rejects concatenated JSON values, trailing non-whitespace tokens, and inputs
+// larger than maxSurveyDocBytes on both files and stdin (matching POST/PUT
+// /surveys and import), while allowing valid documents up to the cap and
+// trailing whitespace before EOF.
+func TestSurveyReadDocument_TrailingAndSizeCap(t *testing.T) {
+	t.Parallel()
+	dbPath, store := newDB(t)
+	seedRegion(t, store.Regions(), 1)
+	st := createStudy(t, dbPath)
+
+	seedID := createSurvey(t, dbPath, st, `{"name":"Original"}`)
+
+	const wrapper = `{"name":""}`
+	overCap := `{"name":"` + strings.Repeat("a", maxSurveyDocBytes-len(wrapper)+1) + `"}`
+	trailingOverCap := `{"name":"ok"}` + strings.Repeat(" ", maxSurveyDocBytes)
+
+	rejectCases := []struct {
+		name    string
+		viaFile bool
+		args    []string
+		body    string
+		wantErr string
+	}{
+		{"create file trailing object", true, []string{"survey", "create", "--study", itoa(st)}, "{\"name\":\"First\"}\n{\"name\":\"Second\"}", "after the document"},
+		{"create stdin trailing token", false, []string{"survey", "create", "--study", itoa(st)}, `{"name":"First"} bogus`, "after the document"},
+		{"edit stdin trailing object", false, []string{"survey", "edit", itoa(seedID)}, `{"name":"Overwrite"}{}`, "after the document"},
+		{"create file over cap", true, []string{"survey", "create", "--study", itoa(st)}, overCap, "larger than"},
+		{"edit stdin over cap", false, []string{"survey", "edit", itoa(seedID)}, overCap, "larger than"},
+		{"create stdin trailing whitespace over cap", false, []string{"survey", "create", "--study", itoa(st)}, trailingOverCap, "larger than"},
+	}
+	for _, tc := range rejectCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var err error
+			if tc.viaFile {
+				_, _, err = cli(t, dbPath, append(tc.args, "--file", writeDoc(t, tc.body))...)
+			} else {
+				_, _, err = cliStdin(t, strings.NewReader(tc.body), dbPath, append(tc.args, "--file", "-")...)
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("err = %v, want containing %q", err, tc.wantErr)
+			}
+		})
+	}
+
+	gotSeed, getErr := store.Surveys().GetSurvey(context.Background(), seedID)
+	if getErr != nil {
+		t.Fatal(getErr)
+	}
+	if gotSeed.Name != "Original" {
+		t.Fatalf("rejected edit changed survey name to %q, want %q", gotSeed.Name, "Original")
+	}
+
+	atCap := `{"name":"` + strings.Repeat("a", maxSurveyDocBytes-len(wrapper)) + `"}`
+	if _, _, createErr := cli(t, dbPath, "survey", "create", "--study", itoa(st), "--file", writeDoc(t, atCap)); createErr != nil {
+		t.Fatalf("document at exact maxSurveyDocBytes rejected: %v", createErr)
+	}
+	if _, _, wsErr := cliStdin(t, strings.NewReader("{\"name\":\"TrailingWS\"}\n  \t "), dbPath, "survey", "create", "--study", itoa(st), "--file", "-"); wsErr != nil {
+		t.Fatalf("document with trailing whitespace rejected: %v", wsErr)
+	}
+
+	list, listErr := store.Surveys().ListSurveys(context.Background(), 1)
+	if listErr != nil {
+		t.Fatal(listErr)
+	}
+	if len(list) != 3 {
+		t.Fatalf("stored surveys = %d, want 3 (Original + atCap + TrailingWS)", len(list))
+	}
+}
+
 // TestSurveyCreateNaiveDateNamesRegionTimezone pins the one thing
 // definitionFromDocument still does that the shared codec cannot:
 // wire the CLI's own parseInstant(s, region) into DefinitionFromDocument, so
