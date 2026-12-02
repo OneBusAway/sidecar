@@ -2,18 +2,10 @@ package httpapi
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/OneBusAway/sidecar/internal/apikey"
-	"github.com/OneBusAway/sidecar/internal/regions"
 )
-
-// maxKeyNameBytes is the cap on a key's name, in BYTES rather than runes:
-// the value is a display label with no structure, and a byte cap is the one
-// a storage layer can also enforce.
-const maxKeyNameBytes = 100
 
 // actorJSON is who minted or revoked a key. Kind and id rather than a
 // resolved username: the columns are deliberately not foreign keys, so the
@@ -107,12 +99,9 @@ func (h *adminAPIKeysHandler) create(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
 		return
 	}
-	// Strip first, then trim: a name that is only control characters must
-	// come out empty rather than passing a length check on invisible bytes.
-	name := strings.TrimSpace(regions.StripControlChars(req.Name))
-	if name == "" || len(name) > maxKeyNameBytes {
-		writeJSONError(w, h.deps.Logger, http.StatusUnprocessableEntity,
-			fmt.Sprintf("name must be 1-%d bytes after trimming", maxKeyNameBytes))
+	name, err := apikey.NormalizeName(req.Name)
+	if err != nil {
+		writeJSONError(w, h.deps.Logger, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 	scopes, err := apikey.ParseScopes(req.Scopes)

@@ -3,9 +3,36 @@ package apikey
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"strings"
 	"time"
+
+	"github.com/OneBusAway/sidecar/internal/regions"
 )
+
+// MaxNameBytes is the cap on a region key or service principal name, in
+// BYTES rather than runes: the value is a display label with no structure,
+// and a byte cap is the one a storage layer can also enforce.
+const MaxNameBytes = 100
+
+// ErrInvalidName is returned by NormalizeName when a name is empty or exceeds
+// MaxNameBytes after stripping control characters and trimming whitespace.
+var ErrInvalidName = fmt.Errorf("name must be 1-%d bytes after trimming", MaxNameBytes)
+
+// NormalizeName strips ASCII control characters and trims surrounding
+// whitespace from raw, then verifies the result is 1..MaxNameBytes bytes.
+// Both the HTTP admin API (§5.6) and the CLI share this helper so they cannot
+// drift apart.
+func NormalizeName(raw string) (string, error) {
+	// Strip first, then trim: a name that is only control characters must
+	// come out empty rather than passing a length check on invisible bytes.
+	name := strings.TrimSpace(regions.StripControlChars(raw))
+	if name == "" || len(name) > MaxNameBytes {
+		return "", ErrInvalidName
+	}
+	return name, nil
+}
 
 var (
 	// ErrNotFound is returned when no row matches an id or a key hash.

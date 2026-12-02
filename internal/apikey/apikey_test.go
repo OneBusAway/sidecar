@@ -2,6 +2,7 @@ package apikey_test
 
 import (
 	"bytes"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
@@ -37,6 +38,45 @@ func TestLogValueOmitsHashes(t *testing.T) {
 	for _, want := range []string{"id=3", "region_id=1", "name=obacloud"} {
 		if !strings.Contains(buf.String(), want) {
 			t.Errorf("log output missing %q:\n%s", want, buf.String())
+		}
+	}
+}
+
+func TestNormalizeName(t *testing.T) {
+	t.Parallel()
+
+	valid := []struct {
+		in   string
+		want string
+	}{
+		{"obacloud", "obacloud"},
+		{"  ob\x1b[2Jacloud\n ", "ob[2Jacloud"},
+		{strings.Repeat("a", apikey.MaxNameBytes), strings.Repeat("a", apikey.MaxNameBytes)},
+		// 33 * 3 + 1 = 100 bytes
+		{strings.Repeat("中", 33) + "a", strings.Repeat("中", 33) + "a"},
+	}
+	for _, tc := range valid {
+		got, err := apikey.NormalizeName(tc.in)
+		if err != nil {
+			t.Errorf("NormalizeName(%q): unexpected err = %v", tc.in, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("NormalizeName(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	invalid := []string{
+		"",
+		"  \t\n ",
+		"\x00\x07\x1b\x7f",
+		strings.Repeat("a", apikey.MaxNameBytes+1),
+		strings.Repeat("中", 34), // 102 bytes
+	}
+	for _, in := range invalid {
+		got, err := apikey.NormalizeName(in)
+		if !errors.Is(err, apikey.ErrInvalidName) {
+			t.Errorf("NormalizeName(%q) = (%q, %v), want ErrInvalidName", in, got, err)
 		}
 	}
 }
