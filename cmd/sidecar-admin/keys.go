@@ -61,22 +61,6 @@ func formatScopes(s apikey.Scopes) string {
 	return strings.Join(s.Strings(), ",")
 }
 
-// maxKeyNameBytes matches the HTTP admin API's §5.6 cap on region key and
-// service principal labels (in bytes, not runes).
-const maxKeyNameBytes = 100
-
-// normalizeKeyName strips ASCII control characters and trims surrounding
-// whitespace before requiring 1-maxKeyNameBytes bytes, matching §5.6 on the
-// admin API so CLI-created keys and principals cannot store blank labels or raw
-// terminal escapes printed directly by key create and principal create.
-func normalizeKeyName(op, raw string) (string, error) {
-	name := strings.TrimSpace(regions.StripControlChars(raw))
-	if name == "" || len(name) > maxKeyNameBytes {
-		return "", fmt.Errorf("%s: --name must be 1-%d bytes after trimming", op, maxKeyNameBytes)
-	}
-	return name, nil
-}
-
 // runKey dispatches `sidecar-admin key`'s subcommands.
 func runKey(ctx context.Context, stdout io.Writer, store *sqlite.Store, now time.Time, args []string) error {
 	if len(args) == 0 {
@@ -120,9 +104,9 @@ func keyCreate(ctx context.Context, stdout io.Writer, store *sqlite.Store, now t
 	if len(missing) > 0 {
 		return fmt.Errorf("key create requires %s", strings.Join(missing, ", "))
 	}
-	cleanName, nameErr := normalizeKeyName("key create", *name)
+	cleanName, nameErr := apikey.NormalizeName(*name)
 	if nameErr != nil {
-		return nameErr
+		return fmt.Errorf("key create: --%w", nameErr)
 	}
 
 	// Regions come from OBACloud's directory export (region sync); minting a
@@ -202,12 +186,11 @@ func keyList(ctx context.Context, stdout io.Writer, store *sqlite.Store, args []
 		if k.RevokedBy != nil {
 			revokedBy = formatActor(*k.RevokedBy)
 		}
-		// Names go through StripControlChars on the way out: the admin API
-		// already strips on the way in (§5.6), but a row written before that
-		// guard existed -- or by a future path that writes through the
-		// repository directly, as this CLI's own `key create` does -- must
-		// not repaint the terminal of the operator investigating a
-		// compromise.
+		// Names go through StripControlChars on the way out: both the admin API
+		// (§5.6) and this CLI strip on the way in via apikey.NormalizeName, but
+		// a row written before those guards existed -- or by a future path that
+		// writes through the repository directly -- must not repaint the
+		// terminal of the operator investigating a compromise.
 		fmt.Fprintf(stdout, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			k.ID, regions.StripControlChars(k.Name), formatActor(k.CreatedBy),
 			formatKeyInstant(k.CreatedAt), lastUsed, revoked, revokedBy, formatScopes(k.Scopes))
@@ -286,9 +269,9 @@ func principalCreate(ctx context.Context, stdout io.Writer, store *sqlite.Store,
 	if !seen["name"] {
 		return errors.New("principal create requires --name")
 	}
-	cleanName, nameErr := normalizeKeyName("principal create", *name)
+	cleanName, nameErr := apikey.NormalizeName(*name)
 	if nameErr != nil {
-		return nameErr
+		return fmt.Errorf("principal create: --%w", nameErr)
 	}
 
 	raw, hash, err := apikey.NewPrincipalKey()
