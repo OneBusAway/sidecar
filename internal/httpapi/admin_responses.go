@@ -89,7 +89,7 @@ func (h *adminResponsesHandler) listResponses(w http.ResponseWriter, r *http.Req
 	}
 	total, err := h.deps.Surveys.CountResponses(r.Context(), s.ID)
 	if err != nil {
-		writeSurveyStoreError(w, h.deps.Logger, "count survey responses", err)
+		writeSurveyStoreError(r.Context(), w, h.deps.Logger, "count survey responses", err)
 		return
 	}
 	var list []surveys.Response
@@ -99,7 +99,7 @@ func (h *adminResponsesHandler) listResponses(w http.ResponseWriter, r *http.Req
 		list, err = h.deps.Surveys.ListResponsesPage(r.Context(), s.ID, after, limit+1)
 	}
 	if err != nil {
-		writeSurveyStoreError(w, h.deps.Logger, "list survey responses", err)
+		writeSurveyStoreError(r.Context(), w, h.deps.Logger, "list survey responses", err)
 		return
 	}
 	if !offsetSet {
@@ -133,7 +133,7 @@ func (h *adminResponsesHandler) responsesCSV(w http.ResponseWriter, r *http.Requ
 	pageSize := h.deps.adminListCap()
 	first, err := h.deps.Surveys.ListResponsesPage(r.Context(), s.ID, surveys.ResponseCursor{}, pageSize)
 	if err != nil {
-		writeSurveyStoreError(w, h.deps.Logger, "list survey responses", err)
+		writeSurveyStoreError(r.Context(), w, h.deps.Logger, "list survey responses", err)
 		return
 	}
 	writeCSVHeaders(w, fmt.Sprintf("survey-%d-responses.csv", s.ID))

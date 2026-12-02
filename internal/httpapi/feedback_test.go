@@ -31,6 +31,8 @@ type fakePushRepo struct {
 	deleteByTokenCalled bool
 	deleteByTokenToken  string
 	deleteByTokenErr    error
+	// deleteByTokenCtxErr is the ctx.Err() DeleteByToken was called with.
+	deleteByTokenCtxErr error
 }
 
 func (f *fakePushRepo) Get(ctx context.Context, regionID int64, token string) (pushreg.Registration, error) {
@@ -48,6 +50,7 @@ func (f *fakePushRepo) Delete(ctx context.Context, regionID int64, token string)
 func (f *fakePushRepo) DeleteByToken(ctx context.Context, token string) (int64, error) {
 	f.deleteByTokenCalled = true
 	f.deleteByTokenToken = token
+	f.deleteByTokenCtxErr = ctx.Err()
 	if f.deleteByTokenErr != nil {
 		return 0, f.deleteByTokenErr
 	}
@@ -822,5 +825,129 @@ func TestFeedbackFlipsDeliveryRows(t *testing.T) {
 	}
 	if _, getErr := store.PushRegs().Get(ctx, 1, "alert-token-1"); !errors.Is(getErr, pushreg.ErrNotFound) {
 		t.Errorf("terminal bounce no longer prunes the registration: %v", getErr)
+	}
+}
+
+// A failed dead-token delete is a dropped prune gorush will never resend, so
+// it logs at Error whatever the error wraps: the deletes run detached from the
+// request, so even a context.Canceled from the store is not a hang-up.
+func TestFeedbackDeleteFailureLevel(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{"cancelled", fmt.Errorf("sqlite: delete: %w", context.Canceled)},
+		{"store failure", errors.New("sqlite: database is locked")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			store := sqlitetest.Open(t)
+			putRegion(t, store.Regions(), 1)
+			var buf bytes.Buffer
+			h := httpapi.NewRouter(httpapi.Deps{
+				PushRegs: &fakePushRepo{real: store.PushRegs(), deleteByTokenErr: tc.err},
+				Regions:  store.Regions(),
+				Now:      func() time.Time { return base },
+				Logger:   slog.New(slog.NewTextHandler(&buf, nil)),
+			})
+			rec := feedbackRequest(t, h, `{"type":"failed-push","platform":"ios","token":"tok1","error":"Unregistered"}`)
+			if rec.Code != http.StatusInternalServerError {
+				t.Errorf("status = %d, want 500", rec.Code)
+			}
+			if got := buf.String(); !strings.Contains(got, "level=ERROR") || strings.Contains(got, "level=WARN") {
+				t.Errorf("log = %q, want level=ERROR and not level=WARN", got)
+			}
+		})
+	}
+}
+
+// gorush hanging up mid-request must not abandon the prune: the delete runs
+// on a context the request's cancellation does not reach.
+func TestFeedbackDeleteSurvivesRequestCancellation(t *testing.T) {
+	t.Parallel()
+	store := sqlitetest.Open(t)
+	putRegion(t, store.Regions(), 1)
+	repo := &fakePushRepo{real: store.PushRegs()}
+	h := httpapi.NewRouter(httpapi.Deps{
+		PushRegs: repo,
+		Regions:  store.Regions(),
+		Now:      func() time.Time { return base },
+		Logger:   slog.New(slog.DiscardHandler),
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/webhooks/gorush",
+		strings.NewReader(`{"type":"failed-push","platform":"ios","token":"tok1","error":"Unregistered"}`))
+	req.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if !repo.deleteByTokenCalled {
+		t.Fatal("DeleteByToken was not called")
+	}
+	if repo.deleteByTokenCtxErr != nil {
+		t.Errorf("DeleteByToken ran on a cancelled context (%v); a gorush hang-up would abandon the prune", repo.deleteByTokenCtxErr)
+	}
+}
+
+// gorush hanging up mid-request must not drop the bounce from the alert
+// push's failure count either: gorush never resends, so the write runs on a
+// context the request's cancellation does not reach.
+func TestFeedbackAccountingSurvivesRequestCancellation(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := sqlitetest.Open(t)
+	putRegion(t, store.Regions(), 1)
+	alertID := publishAlert(t, store.Alerts(), 1, "Route 40 detour", false)
+	if err := store.PushRegs().Upsert(ctx, pushreg.Upsert{
+		RegionID: 1, Token: "tok", OperatingSystem: "ios",
+	}, base); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	enq := &alertpush.Enqueuer{Repo: store.AlertPushes(), Alerts: store.Alerts(), PushRegs: store.PushRegs()}
+	p, err := enq.Enqueue(ctx, alertID, alertpush.AudienceAll, nil, base)
+	if err != nil {
+		t.Fatalf("enqueue: %v", err)
+	}
+	if err = store.AlertPushes().SetDeviceCount(ctx, p.ID, 1, base); err != nil {
+		t.Fatalf("SetDeviceCount: %v", err)
+	}
+	h := httpapi.NewRouter(httpapi.Deps{
+		PushRegs:    store.PushRegs(),
+		AlertPushes: store.AlertPushes(),
+		Regions:     store.Regions(),
+		Now:         func() time.Time { return base },
+		Logger:      slog.New(slog.DiscardHandler),
+	})
+
+	reqCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	body := fmt.Sprintf(`{"type":"failed-push","platform":"ios","token":"tok","error":"TooManyRequests","notif_id":%q}`,
+		alertpush.NotifID(p.ID))
+	req := httptest.NewRequestWithContext(reqCtx, http.MethodPost, "/webhooks/gorush", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	assertPushFailedCount(t, store.AlertPushes(), p.ID, 1, "after a bounce whose request was cancelled")
+}
+
+// The Live Activity prune is detached from the request's cancellation too: a
+// row left behind is pushed to every minute until it expires, and gorush
+// never resends the bounce that would have removed it.
+func TestFeedbackLiveActivityPruneSurvivesRequestCancellation(t *testing.T) {
+	t.Parallel()
+	store := sqlitetest.Open(t)
+	seedLiveActivity(t, store.LiveActivities(), store.Regions(), "dead-tok")
+	h := httpapi.NewRouter(httpapi.Deps{
+		LiveActivities: store.LiveActivities(), Regions: store.Regions(),
+		Now: func() time.Time { return base }, Logger: slog.New(slog.DiscardHandler),
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/webhooks/gorush",
+		strings.NewReader(`{"type":"failed-push","platform":"ios","token":"dead-tok","error":"Unregistered"}`))
+	req.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if list, _ := store.LiveActivities().List(context.Background()); len(list) != 0 {
+		t.Errorf("live activity survived a terminal bounce whose request was cancelled: %+v", list)
 	}
 }

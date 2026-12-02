@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -144,7 +145,7 @@ func (h *adminPushesHandler) create(w http.ResponseWriter, r *http.Request) {
 
 	p, err := h.enqueuer().Enqueue(r.Context(), alert.ID, audience, req.Messages, h.deps.Now())
 	if err != nil {
-		h.enqueueError(w, err)
+		h.enqueueError(r.Context(), w, err)
 		return
 	}
 	// Non-nil by construction: these routes only exist when the waker does.
@@ -168,7 +169,7 @@ func (h *adminPushesHandler) list(w http.ResponseWriter, r *http.Request) {
 
 	pushes, err := h.deps.AlertPushes.ListByAlert(r.Context(), alert.ID)
 	if err != nil {
-		h.storeError(w, "list alert pushes", err)
+		h.storeError(r.Context(), w, "list alert pushes", err)
 		return
 	}
 	// make, not nil: the response is always an array.
@@ -202,12 +203,12 @@ func (h *adminPushesHandler) listRegion(w http.ResponseWriter, r *http.Request) 
 	}
 	total, err := h.deps.AlertPushes.CountByRegion(r.Context(), region.ID)
 	if err != nil {
-		h.storeError(w, "count region pushes", err)
+		h.storeError(r.Context(), w, "count region pushes", err)
 		return
 	}
 	pushes, err := h.deps.AlertPushes.ListByRegion(r.Context(), region.ID, limit, offset)
 	if err != nil {
-		h.storeError(w, "list region pushes", err)
+		h.storeError(r.Context(), w, "list region pushes", err)
 		return
 	}
 	out := make([]pushJSON, 0, len(pushes))
@@ -244,7 +245,7 @@ func (h *adminPushesHandler) cancel(w http.ResponseWriter, r *http.Request) {
 	p, err := h.deps.AlertPushes.Get(r.Context(), pushID)
 	if err != nil || p.AlertID != alert.ID || p.RegionID != region.ID {
 		if err != nil && !errors.Is(err, alertpush.ErrNotFound) {
-			serverErrorJSON(w, h.deps.Logger, "get alert push", err)
+			serverErrorJSON(r.Context(), w, h.deps.Logger, "get alert push", err)
 			return
 		}
 		writeJSONError(w, h.deps.Logger, http.StatusNotFound, pushNotFoundMessage)
@@ -262,7 +263,7 @@ func (h *adminPushesHandler) cancel(w http.ResponseWriter, r *http.Request) {
 		// the operator's log, not the client's screen (design spec §5).
 		writeJSONError(w, h.deps.Logger, http.StatusConflict, alertpush.ErrTerminal.Error())
 	default:
-		serverErrorJSON(w, h.deps.Logger, "cancel alert push", err)
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "cancel alert push", err)
 	}
 }
 
@@ -275,7 +276,7 @@ func (h *adminPushesHandler) audience(w http.ResponseWriter, r *http.Request) {
 	}
 	report, err := h.enqueuer().AudienceFor(r.Context(), alert.ID)
 	if err != nil {
-		h.storeError(w, "count push audience", err)
+		h.storeError(r.Context(), w, "count push audience", err)
 		return
 	}
 	writeJSON(w, h.deps.Logger, http.StatusOK, toAudienceJSON(report))
@@ -285,7 +286,7 @@ func (h *adminPushesHandler) audience(w http.ResponseWriter, r *http.Request) {
 // Every one of them is a fact about the alert or the region, not about the
 // request body, so they are 404/409 rather than 400 -- except
 // ErrInvalidMessages, which is the body.
-func (h *adminPushesHandler) enqueueError(w http.ResponseWriter, err error) {
+func (h *adminPushesHandler) enqueueError(ctx context.Context, w http.ResponseWriter, err error) {
 	if errors.Is(err, alertpush.ErrInvalidAudience) {
 		// Same 400 the standalone ParseAudience check returns; the Enqueuer
 		// re-validates defensively, so map it the same way.
@@ -319,17 +320,17 @@ func (h *adminPushesHandler) enqueueError(w http.ResponseWriter, err error) {
 			return
 		}
 	}
-	serverErrorJSON(w, h.deps.Logger, "enqueue alert push", err)
+	serverErrorJSON(ctx, w, h.deps.Logger, "enqueue alert push", err)
 }
 
 // storeError maps a repository error onto a response, sharing the alert and
 // region not-found mapping with the rest of the admin API.
-func (h *adminPushesHandler) storeError(w http.ResponseWriter, op string, err error) {
+func (h *adminPushesHandler) storeError(ctx context.Context, w http.ResponseWriter, op string, err error) {
 	if errors.Is(err, alertpush.ErrNotFound) {
 		writeJSONError(w, h.deps.Logger, http.StatusNotFound, pushNotFoundMessage)
 		return
 	}
-	writeStoreError(w, h.deps.Logger, op, err)
+	writeStoreError(ctx, w, h.deps.Logger, op, err)
 }
 
 // toPushJSON renders a stored push for the API: timestamps as RFC 3339 UTC,

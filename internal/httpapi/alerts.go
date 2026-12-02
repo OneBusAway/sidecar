@@ -40,7 +40,7 @@ func (h *alertsHandler) feedBinary(w http.ResponseWriter, r *http.Request) {
 
 	body, err := proto.Marshal(msg)
 	if err != nil {
-		writeServerError(w, h.deps.Logger, id, "marshal protobuf", err)
+		writeServerError(r.Context(), w, h.deps.Logger, id, "marshal protobuf", err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
@@ -59,7 +59,7 @@ func (h *alertsHandler) feedText(w http.ResponseWriter, r *http.Request) {
 
 	body, err := protojson.Marshal(msg)
 	if err != nil {
-		writeServerError(w, h.deps.Logger, id, "marshal pbtext", err)
+		writeServerError(r.Context(), w, h.deps.Logger, id, "marshal pbtext", err)
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain")
@@ -85,7 +85,7 @@ func (h *alertsHandler) buildFeed(w http.ResponseWriter, r *http.Request) (msg *
 
 	rows, err := h.deps.Alerts.Feed(ctx, id, includeTest(r), alerts.FeedLimit)
 	if err != nil {
-		writeServerError(w, h.deps.Logger, id, "feed alerts", err)
+		writeServerError(r.Context(), w, h.deps.Logger, id, "feed alerts", err)
 		return nil, 0, false
 	}
 

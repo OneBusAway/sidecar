@@ -96,7 +96,7 @@ func (h *alarmsHandler) create(version int) http.HandlerFunc {
 			}
 		}
 		if full, capErr := h.deviceAtCap(r.Context(), userPushID); capErr != nil {
-			writeServerError(w, h.deps.Logger, region.ID, "count device alarms", sanitizeToken(capErr, userPushID))
+			writeServerError(r.Context(), w, h.deps.Logger, region.ID, "count device alarms", sanitizeToken(capErr, userPushID))
 			return
 		} else if full {
 			w.WriteHeader(http.StatusTooManyRequests)
@@ -107,7 +107,7 @@ func (h *alarmsHandler) create(version int) http.HandlerFunc {
 
 		token, err := securetoken.New()
 		if err != nil {
-			writeServerError(w, h.deps.Logger, region.ID, "mint alarm token", err)
+			writeServerError(r.Context(), w, h.deps.Logger, region.ID, "mint alarm token", err)
 			return
 		}
 		created, err := h.deps.Alarms.Create(r.Context(), alarms.NewAlarm{
@@ -128,7 +128,7 @@ func (h *alarmsHandler) create(version int) http.HandlerFunc {
 			// Both secrets can appear in a store error: user_push_id is a
 			// query key on the failed insert, and the freshly minted alarm
 			// token is a column value on the same row.
-			writeServerError(w, h.deps.Logger, region.ID, "create alarm",
+			writeServerError(r.Context(), w, h.deps.Logger, region.ID, "create alarm",
 				sanitizeToken(sanitizeToken(err, userPushID), token))
 			return
 		}
@@ -216,7 +216,7 @@ func (h *alarmsHandler) respondExistingV1(w http.ResponseWriter, r *http.Request
 	case errors.Is(err, alarms.ErrNotFound):
 		return false
 	default:
-		writeServerError(w, h.deps.Logger, region.ID, "find v1 alarm", sanitizeToken(err, key.UserPushID))
+		writeServerError(r.Context(), w, h.deps.Logger, region.ID, "find v1 alarm", sanitizeToken(err, key.UserPushID))
 		return true
 	}
 }
@@ -276,7 +276,7 @@ func (h *alarmsHandler) delete(w http.ResponseWriter, r *http.Request) {
 		// must surface as a 5xx, never a false positive. The store error can
 		// embed the path token (it's the delete's WHERE-clause value); never
 		// log it raw.
-		writeServerError(w, h.deps.Logger, region.ID, "delete alarm", sanitizeToken(err, token))
+		writeServerError(r.Context(), w, h.deps.Logger, region.ID, "delete alarm", sanitizeToken(err, token))
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}

@@ -115,7 +115,7 @@ func (h *adminAlarmsHandler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	total, err := h.deps.Alarms.CountByRegion(r.Context(), region.ID)
 	if err != nil {
-		serverErrorJSON(w, h.deps.Logger, "count alarms", err)
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "count alarms", err)
 		return
 	}
 	var list []alarms.Alarm
@@ -125,7 +125,7 @@ func (h *adminAlarmsHandler) list(w http.ResponseWriter, r *http.Request) {
 		list, err = h.deps.Alarms.ListByRegionPage(r.Context(), region.ID, after, limit+1)
 	}
 	if err != nil {
-		serverErrorJSON(w, h.deps.Logger, "list alarms", err)
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "list alarms", err)
 		return
 	}
 	if !offsetSet && !newestFirst {

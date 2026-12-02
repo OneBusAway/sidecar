@@ -78,7 +78,7 @@ func (h *liveActivitiesHandler) register(w http.ResponseWriter, r *http.Request)
 
 	usage, err := h.deps.LiveActivities.Usage(r.Context(), region.ID, activityID, pushToken, stopID)
 	if err != nil {
-		writeServerError(w, h.deps.Logger, region.ID, "live activity usage", sanitizeToken(err, pushToken))
+		writeServerError(r.Context(), w, h.deps.Logger, region.ID, "live activity usage", sanitizeToken(err, pushToken))
 		return
 	}
 	switch h.deps.LiveActivityCaps.Check(usage, stopID) {
@@ -95,7 +95,7 @@ func (h *liveActivitiesHandler) register(w http.ResponseWriter, r *http.Request)
 
 	token, err := securetoken.New()
 	if err != nil {
-		writeServerError(w, h.deps.Logger, region.ID, "mint live activity token", err)
+		writeServerError(r.Context(), w, h.deps.Logger, region.ID, "mint live activity token", err)
 		return
 	}
 	now := h.deps.Now()
@@ -112,7 +112,7 @@ func (h *liveActivitiesHandler) register(w http.ResponseWriter, r *http.Request)
 		la, err = h.deps.LiveActivities.Upsert(r.Context(), in, now)
 	}
 	if err != nil {
-		writeServerError(w, h.deps.Logger, region.ID, "upsert live activity",
+		writeServerError(r.Context(), w, h.deps.Logger, region.ID, "upsert live activity",
 			sanitizeToken(sanitizeToken(err, pushToken), token))
 		return
 	}
@@ -134,7 +134,7 @@ func (h *liveActivitiesHandler) delete(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, liveactivities.ErrNotFound):
 		w.WriteHeader(http.StatusNotFound)
 	case err != nil:
-		writeServerError(w, h.deps.Logger, region.ID, "delete live activity", sanitizeToken(err, token))
+		writeServerError(r.Context(), w, h.deps.Logger, region.ID, "delete live activity", sanitizeToken(err, token))
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}

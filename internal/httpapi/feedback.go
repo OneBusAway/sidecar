@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/subtle"
 	"net/http"
 	"strings"
@@ -85,9 +86,16 @@ func (h *feedbackHandler) receive(w http.ResponseWriter, r *http.Request) {
 	// that never happens -- and a Live Activity row left behind is pushed to
 	// every minute until it expires. The response is 500 if any delete
 	// failed so the failure is at least visible in gorush's log.
+	//
+	// For the same reason the deletes run detached from the request's
+	// cancellation: gorush hanging up mid-request must not abandon a prune
+	// it will never resend. That also means a failed delete here is never a
+	// hang-up, so it logs at Error unconditionally rather than through
+	// errreport.CancelLevel: a dropped prune is a real fault.
 	failed := false
+	pruneCtx := context.WithoutCancel(r.Context())
 	if h.deps.PushRegs != nil {
-		n, err := h.deps.PushRegs.DeleteByToken(r.Context(), fb.Token)
+		n, err := h.deps.PushRegs.DeleteByToken(pruneCtx, fb.Token)
 		switch {
 		case err != nil:
 			h.deps.Logger.Error("httpapi: delete registration from feedback", "err", sanitizeToken(err, fb.Token))
@@ -100,7 +108,7 @@ func (h *feedbackHandler) receive(w http.ResponseWriter, r *http.Request) {
 	if h.deps.LiveActivities != nil {
 		// A terminal ActivityKit token means every future update would
 		// bounce: delete the subscription, no end push (spec §6.4/§6.5).
-		n, err := h.deps.LiveActivities.DeleteByPushToken(r.Context(), fb.Token)
+		n, err := h.deps.LiveActivities.DeleteByPushToken(pruneCtx, fb.Token)
 		switch {
 		case err != nil:
 			h.deps.Logger.Error("httpapi: delete live activity from feedback", "err", sanitizeToken(err, fb.Token))
@@ -142,7 +150,10 @@ func (h *feedbackHandler) recordAlertPushFailure(r *http.Request, fb gorushFeedb
 		return
 	}
 	reason := alertpush.CleanFailureReason(fb.Error)
-	if _, err := h.deps.AlertPushes.RecordFailure(r.Context(), pushID, fb.Token, reason, h.deps.Now()); err != nil {
+	// Detached from the request's cancellation for the same reason as
+	// receive's prunes: gorush never resends, so a hang-up mid-write would
+	// drop this bounce from the count for good.
+	if _, err := h.deps.AlertPushes.RecordFailure(context.WithoutCancel(r.Context()), pushID, fb.Token, reason, h.deps.Now()); err != nil {
 		h.deps.Logger.Info("httpapi: alert push feedback not recorded",
 			"push_id", pushID, "err", sanitizeToken(err, fb.Token))
 	}

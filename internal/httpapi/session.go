@@ -70,7 +70,7 @@ func (h *sessionHandler) login(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	user, err := h.deps.Auth.GetUserByUsername(ctx, req.Username)
 	if err != nil && !errors.Is(err, auth.ErrNotFound) {
-		serverErrorJSON(w, h.deps.Logger, "get user", err)
+		serverErrorJSON(ctx, w, h.deps.Logger, "get user", err)
 		return
 	}
 	known := err == nil
@@ -101,7 +101,7 @@ func (h *sessionHandler) login(w http.ResponseWriter, r *http.Request) {
 	ok, err = h.deps.VerifyPassword(user.PasswordHash, req.Password)
 	release()
 	if err != nil {
-		serverErrorJSON(w, h.deps.Logger, "verify password", err)
+		serverErrorJSON(ctx, w, h.deps.Logger, "verify password", err)
 		return
 	}
 	if !ok {
@@ -111,7 +111,7 @@ func (h *sessionHandler) login(w http.ResponseWriter, r *http.Request) {
 
 	token, tokenHash, err := auth.NewToken()
 	if err != nil {
-		serverErrorJSON(w, h.deps.Logger, "mint session token", err)
+		serverErrorJSON(ctx, w, h.deps.Logger, "mint session token", err)
 		return
 	}
 	now := h.deps.Now()
@@ -126,7 +126,7 @@ func (h *sessionHandler) login(w http.ResponseWriter, r *http.Request) {
 			fail()
 			return
 		}
-		serverErrorJSON(w, h.deps.Logger, "create session", err)
+		serverErrorJSON(ctx, w, h.deps.Logger, "create session", err)
 		return
 	}
 
@@ -164,7 +164,7 @@ func (h *sessionHandler) logout(w http.ResponseWriter, r *http.Request) {
 			// The row is still there, so the token is still live. Clearing
 			// the cookie now would take away the only handle the operator has
 			// on a session they just asked to revoke.
-			serverErrorJSON(w, h.deps.Logger, "delete session", err)
+			serverErrorJSON(r.Context(), w, h.deps.Logger, "delete session", err)
 			return
 		}
 	}
@@ -184,7 +184,7 @@ func (h *sessionHandler) whoami(w http.ResponseWriter, r *http.Request) {
 		// Unreachable through the router: this route is registered behind
 		// requirePrincipal. Reaching it means a route lost its middleware,
 		// and answering 200 with an empty username would hide that.
-		serverErrorJSON(w, h.deps.Logger, "whoami reached without an authenticated principal",
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "whoami reached without an authenticated principal",
 			errors.New("no principal on request context"))
 		return
 	}
@@ -193,7 +193,7 @@ func (h *sessionHandler) whoami(w http.ResponseWriter, r *http.Request) {
 		// only an operator has a username to report. A non-operator here
 		// means the route lost its allow-list, which a 200 carrying an empty
 		// username would hide just as effectively.
-		serverErrorJSON(w, h.deps.Logger, "whoami reached by a non-operator principal",
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "whoami reached by a non-operator principal",
 			errors.New("principal kind "+p.kind.String()))
 		return
 	}

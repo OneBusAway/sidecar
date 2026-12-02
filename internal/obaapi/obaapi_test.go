@@ -10,8 +10,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,12 +24,69 @@ import (
 
 const sentinelKey = "SENTINEL-API-KEY-do-not-log"
 
+// productionRequestSpacing is defaultRequestSpacing as the package declares
+// it, captured before TestMain zeroes it.
+var productionRequestSpacing = defaultRequestSpacing
+
+// TestMain zeroes the production request spacing so the suite's many Fleet
+// calls are not each slowed by a gap per agency. Tests of the spacing itself
+// set client.requestSpacing explicitly.
+func TestMain(m *testing.M) {
+	defaultRequestSpacing = 0
+	os.Exit(m.Run())
+}
+
+// The spacing tests set client.requestSpacing by hand, so without this a
+// client that stopped picking up defaultRequestSpacing -- or a default of
+// zero -- would bring SIDECAR-1 back with every test still passing.
+func TestNewClientSpacesFleetRequestsByDefault(t *testing.T) {
+	if productionRequestSpacing <= 0 {
+		t.Fatalf("defaultRequestSpacing = %v, want > 0", productionRequestSpacing)
+	}
+	// Not parallel: defaultRequestSpacing is package state the other tests
+	// read through newClient.
+	defaultRequestSpacing = productionRequestSpacing
+	t.Cleanup(func() { defaultRequestSpacing = 0 })
+	c := newClient("", http.DefaultClient, slog.New(slog.DiscardHandler), MaxResponseBytes)
+	if c.requestSpacing != productionRequestSpacing {
+		t.Errorf("newClient requestSpacing = %v, want defaultRequestSpacing %v", c.requestSpacing, productionRequestSpacing)
+	}
+}
+
 // obaServer stands in for a region's OBA REST API server. vehicleStatus lets
 // a test make one agency's call fail with a specific code.
 type obaServer struct {
 	*httptest.Server
 	agencyCalls   atomic.Int64
 	vehicleStatus map[string]int
+
+	// minInterval, when set, emulates the OBA server's per-key throttle
+	// described on defaultRequestSpacing, including a refused request
+	// resetting the key's clock.
+	minInterval time.Duration
+	throttleMu  sync.Mutex
+	lastVisit   time.Time
+	throttled   atomic.Int64
+}
+
+// throttle wraps next in the emulated per-key throttle described on
+// obaServer.minInterval.
+func (s *obaServer) throttle(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.minInterval > 0 {
+			s.throttleMu.Lock()
+			now := time.Now()
+			allowed := s.lastVisit.IsZero() || !s.lastVisit.Add(s.minInterval).After(now)
+			s.lastVisit = now
+			s.throttleMu.Unlock()
+			if !allowed {
+				s.throttled.Add(1)
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func newOBAServer(t *testing.T, agencies []struct{ ID, Name string }, vehicles map[string][]string) *obaServer {
@@ -69,7 +128,7 @@ func newOBAServer(t *testing.T, agencies []struct{ ID, Name string }, vehicles m
 		})
 	})
 
-	s.Server = httptest.NewServer(mux)
+	s.Server = httptest.NewServer(s.throttle(mux))
 	t.Cleanup(s.Close)
 	return s
 }
@@ -218,6 +277,79 @@ func TestFleetFailsOn429FromOneAgency(t *testing.T) {
 	if _, err := New("", srv.Client(), slog.New(slog.DiscardHandler)).
 		Fleet(context.Background(), testRegion(srv.URL, sentinelKey)); err == nil {
 		t.Fatal("Fleet succeeded, want an error when an agency returns 429")
+	}
+}
+
+// TestFleetSpacesRequestsUnderPerKeyThrottle is the regression test for
+// Sentry SIDECAR-1 (see defaultRequestSpacing): with request starts spaced
+// wider than the key's interval, the whole fetch must get through.
+func TestFleetSpacesRequestsUnderPerKeyThrottle(t *testing.T) {
+	agencies := []struct{ ID, Name string }{{"1", "A"}, {"2", "B"}, {"3", "C"}, {"4", "D"}}
+	srv := newOBAServer(t, agencies,
+		map[string][]string{"1": {"1_1"}, "2": {"2_1"}, "3": {"3_1"}, "4": {"4_1"}})
+	srv.minInterval = 20 * time.Millisecond
+
+	c := newClient("", srv.Client(), slog.New(slog.DiscardHandler), MaxResponseBytes)
+	c.requestSpacing = 100 * time.Millisecond
+
+	got, err := c.Fleet(context.Background(), testRegion(srv.URL, sentinelKey))
+	if err != nil {
+		t.Fatalf("Fleet: %v (throttled %d requests)", err, srv.throttled.Load())
+	}
+	if len(got) != len(agencies) {
+		t.Errorf("got %d vehicles, want %d", len(got), len(agencies))
+	}
+}
+
+// slowFirstDial delays only the first request it carries, standing in for
+// the DNS/TCP/TLS setup of the cold connection Fleet's first request dials.
+type slowFirstDial struct {
+	next  http.RoundTripper
+	delay time.Duration
+	once  sync.Once
+}
+
+func (s *slowFirstDial) RoundTrip(r *http.Request) (*http.Response, error) {
+	s.once.Do(func() { time.Sleep(s.delay) })
+	return s.next.RoundTrip(r)
+}
+
+// The agencies-with-coverage request reaches the server late when its
+// connection is cold. Spacing measured from when it was sent would put the
+// first vehicles-for-agency call, on the now-warm connection, inside the
+// key's interval; the pacer must count from its response instead.
+func TestFleetSpacingCountsFromAgenciesResponse(t *testing.T) {
+	agencies := []struct{ ID, Name string }{{"1", "A"}}
+	srv := newOBAServer(t, agencies, map[string][]string{"1": {"1_1"}})
+	srv.minInterval = 60 * time.Millisecond
+
+	hc := &http.Client{Transport: &slowFirstDial{next: srv.Client().Transport, delay: 80 * time.Millisecond}}
+	c := newClient("", hc, slog.New(slog.DiscardHandler), MaxResponseBytes)
+	c.requestSpacing = 100 * time.Millisecond
+
+	got, err := c.Fleet(context.Background(), testRegion(srv.URL, sentinelKey))
+	if err != nil {
+		t.Fatalf("Fleet: %v (throttled %d requests)", err, srv.throttled.Load())
+	}
+	if len(got) != 1 {
+		t.Errorf("got %d vehicles, want 1", len(got))
+	}
+}
+
+// A context ending while Fleet is still spacing out its dispatch must fail
+// the fetch: returning what had been dispatched so far would cache a fleet
+// with agencies silently missing.
+func TestFleetContextEndingMidDispatchFails(t *testing.T) {
+	srv := newOBAServer(t, []struct{ ID, Name string }{{"1", "A"}, {"2", "B"}},
+		map[string][]string{"1": {"1_1"}, "2": {"2_1"}})
+	c := newClient("", srv.Client(), slog.New(slog.DiscardHandler), MaxResponseBytes)
+	c.requestSpacing = time.Hour
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	got, err := c.Fleet(ctx, testRegion(srv.URL, sentinelKey))
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Fleet = %v, %v; want context.DeadlineExceeded", got, err)
 	}
 }
 

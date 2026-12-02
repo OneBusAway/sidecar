@@ -157,16 +157,74 @@ const (
 	// maxRetries is zero deliberately; see perRequestTimeout.
 	maxRetries = 0
 
-	// agencyConcurrency bounds the vehicles-for-agency fan-out. Twelve keeps
-	// every region that exists today to a single round while staying polite
-	// to the upstream server.
+	// agencyConcurrency bounds the vehicles-for-agency requests in flight at
+	// once. With starts spaced by defaultRequestSpacing it binds only when
+	// responses are very slow; it remains as a cap, not a pacing mechanism.
 	agencyConcurrency = 12
 )
+
+// defaultRequestSpacing is the minimum gap between the starts of Fleet's
+// upstream requests. The OBA server throttles per API key: a request arriving
+// sooner than the key's minApiRequestInterval after the key's previous request
+// is refused with 429, and the refused request still resets the key's clock
+// (app-modules ApiKeyPermissionServiceImpl.getPermission). Firing every
+// agency's vehicles-for-agency call at once therefore failed the whole fetch
+// on any key with a nonzero interval -- Sentry SIDECAR-1, region 0 -- and
+// because a failed fetch is not cached, every following keystroke repeated
+// the burst and kept the key locked out. 250ms is an assumption that every
+// region's key interval is at most that; the interval itself is configured
+// per key on each OBA server and is not discoverable from here.
+//
+// A var, not a const, only so this package's tests can zero it; production
+// code never assigns it.
+var defaultRequestSpacing = 250 * time.Millisecond
+
+// pacer spaces request starts at least gap apart. Each wait counts from the
+// previous request's start (the clock runs from newPacer, then restarts as
+// each wait returns), so time a request already spent in flight counts toward
+// the gap. A gap of zero or less never waits.
+type pacer struct {
+	gap time.Duration
+	t   *time.Timer
+}
+
+func newPacer(gap time.Duration) *pacer {
+	p := &pacer{gap: gap}
+	if gap > 0 {
+		p.t = time.NewTimer(gap)
+	}
+	return p
+}
+
+// wait blocks until the next request may start, or returns ctx's error if
+// ctx ends first.
+func (p *pacer) wait(ctx context.Context) error {
+	if p.t == nil {
+		return ctx.Err()
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-p.t.C:
+		p.t.Reset(p.gap)
+		return nil
+	}
+}
+
+func (p *pacer) stop() {
+	if p.t != nil {
+		p.t.Stop()
+	}
+}
 
 type client struct {
 	defaultKey string
 	http       *http.Client
 	logger     *slog.Logger
+
+	// requestSpacing is the minimum gap between the starts of Fleet's
+	// upstream requests; see defaultRequestSpacing.
+	requestSpacing time.Duration
 
 	// sdks memoizes one *oba.Client per (base URL, key) pair. oba.NewClient
 	// builds out the SDK's full set of sub-service structs, and
@@ -205,6 +263,8 @@ func newClient(defaultKey string, httpClient *http.Client, logger *slog.Logger, 
 		http:       httpx.CapResponseBodies(httpx.NoRedirectClient(httpClient), maxBody),
 		logger:     logger,
 		sdks:       make(map[string]*oba.Client),
+
+		requestSpacing: defaultRequestSpacing,
 	}
 }
 
@@ -259,6 +319,16 @@ func (c *client) Fleet(ctx context.Context, region regions.Region) ([]Vehicle, e
 	if err != nil {
 		return nil, err
 	}
+	// The agencies-with-coverage request counts against the same per-key
+	// throttle as the fan-out below, so the pacer's clock starts once it has
+	// answered, not when it was sent: that request usually dials a cold
+	// connection (Fleet runs once per fleet TTL, far past any keep-alive),
+	// and the DNS/TCP/TLS setup delays its arrival at the server. A clock
+	// started at send time would launch the first vehicles-for-agency call,
+	// reusing the now-warm connection, less than a gap after the server saw
+	// agencies-with-coverage. Its response proves its arrival is behind us.
+	pace := newPacer(c.requestSpacing)
+	defer pace.stop()
 
 	// Per-agency results are collected into a slice indexed by agency
 	// position, not appended as they arrive: parallel completion order is not
@@ -268,10 +338,29 @@ func (c *client) Fleet(ctx context.Context, region regions.Region) ([]Vehicle, e
 	// warning after g.Wait below.
 	var tolerated atomic.Int64
 
+	// The concurrency slot is taken before the pacer wait, not inside g.Go:
+	// with errgroup.SetLimit, a g.Go blocked on a full group would start its
+	// request whenever a slot freed, after the pacer's clock had already
+	// restarted, so two slots freeing together would launch two requests
+	// back to back and trip the per-key throttle.
 	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(agencyConcurrency)
+	slots := make(chan struct{}, agencyConcurrency)
+	var paceErr error
 	for i, agency := range agencies {
+		select {
+		case slots <- struct{}{}:
+		case <-gctx.Done():
+			paceErr = gctx.Err()
+		}
+		if paceErr != nil {
+			break
+		}
+		if paceErr = pace.wait(gctx); paceErr != nil {
+			<-slots
+			break
+		}
 		g.Go(func() error {
+			defer func() { <-slots }()
 			list, err := sdk.VehiclesForAgency.List(gctx, agency.ID, oba.VehiclesForAgencyListParams{})
 			if err != nil {
 				// An agency listed in agencies-with-coverage but with no
@@ -310,6 +399,11 @@ func (c *client) Fleet(ctx context.Context, region regions.Region) ([]Vehicle, e
 	}
 	if err := g.Wait(); err != nil {
 		return nil, err
+	}
+	// Dispatch stopped early with no agency failing, so ctx itself ended:
+	// return its error rather than a fleet with agencies silently missing.
+	if paceErr != nil {
+		return nil, paceErr
 	}
 
 	// Every agency answered 4xx, so the fleet is empty and vehicle search will

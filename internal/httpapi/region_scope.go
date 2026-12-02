@@ -76,7 +76,7 @@ func (h *authMiddleware) scopedRegion(next http.Handler, keyAdmin bool) http.Han
 			// Unreachable through the router: requirePrincipal always runs
 			// first. Reaching it means a route lost its middleware, and
 			// serving the request would be worse than failing loudly.
-			serverErrorJSON(w, h.deps.Logger, "region scope reached without a principal",
+			serverErrorJSON(r.Context(), w, h.deps.Logger, "region scope reached without a principal",
 				errors.New("no principal on request context"))
 			return
 		}
@@ -110,7 +110,7 @@ func (h *authMiddleware) scopedRegion(next http.Handler, keyAdmin bool) http.Han
 				h.regionNotFound(w, r, "no such region")
 				return
 			}
-			serverErrorJSON(w, h.deps.Logger, "get region", err)
+			serverErrorJSON(r.Context(), w, h.deps.Logger, "get region", err)
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), regionContextKey, region)))
@@ -140,7 +140,7 @@ func regionFrom(ctx context.Context) (regions.Region, bool) {
 func mustRegion(w http.ResponseWriter, r *http.Request, deps Deps) (regions.Region, bool) {
 	region, ok := regionFrom(r.Context())
 	if !ok {
-		serverErrorJSON(w, deps.Logger, "handler reached without a scoped region",
+		serverErrorJSON(r.Context(), w, deps.Logger, "handler reached without a scoped region",
 			errors.New("no region on request context"))
 		return regions.Region{}, false
 	}
@@ -176,7 +176,7 @@ func loadAlert(w http.ResponseWriter, r *http.Request, deps Deps) (alerts.Alert,
 	}
 	a, err := deps.Alerts.Get(r.Context(), id)
 	if err != nil {
-		writeStoreError(w, deps.Logger, "get alert", err)
+		writeStoreError(r.Context(), w, deps.Logger, "get alert", err)
 		return alerts.Alert{}, false
 	}
 	if a.RegionID != region.ID {
@@ -207,7 +207,7 @@ func loadStudy(w http.ResponseWriter, r *http.Request, deps Deps) (surveys.Study
 			writeJSONError(w, deps.Logger, http.StatusNotFound, "study not found")
 			return surveys.Study{}, false
 		}
-		serverErrorJSON(w, deps.Logger, "get study", err)
+		serverErrorJSON(r.Context(), w, deps.Logger, "get study", err)
 		return surveys.Study{}, false
 	}
 	if st.RegionID != region.ID {
@@ -237,7 +237,7 @@ func loadSurvey(w http.ResponseWriter, r *http.Request, deps Deps) (surveys.Surv
 			writeJSONError(w, deps.Logger, http.StatusNotFound, "survey not found")
 			return surveys.Survey{}, false
 		}
-		serverErrorJSON(w, deps.Logger, "get survey", err)
+		serverErrorJSON(r.Context(), w, deps.Logger, "get survey", err)
 		return surveys.Survey{}, false
 	}
 	if s.Study.RegionID != region.ID {
@@ -265,7 +265,7 @@ func loadResponse(w http.ResponseWriter, r *http.Request, deps Deps) (surveys.Re
 			writeJSONError(w, deps.Logger, http.StatusNotFound, "response not found")
 			return surveys.Response{}, false
 		}
-		serverErrorJSON(w, deps.Logger, "get survey response", err)
+		serverErrorJSON(r.Context(), w, deps.Logger, "get survey response", err)
 		return surveys.Response{}, false
 	}
 	return resp, true
@@ -289,7 +289,7 @@ func loadReport(w http.ResponseWriter, r *http.Request, deps Deps) (ghostbus.Rep
 			writeJSONError(w, deps.Logger, http.StatusNotFound, "ghost bus report not found")
 			return ghostbus.Report{}, false
 		}
-		serverErrorJSON(w, deps.Logger, "get ghost bus report", err)
+		serverErrorJSON(r.Context(), w, deps.Logger, "get ghost bus report", err)
 		return ghostbus.Report{}, false
 	}
 	return rep, true
@@ -316,7 +316,7 @@ func loadAlarm(w http.ResponseWriter, r *http.Request, deps Deps) (alarms.Alarm,
 			writeJSONError(w, deps.Logger, http.StatusNotFound, "alarm not found")
 			return alarms.Alarm{}, false
 		}
-		serverErrorJSON(w, deps.Logger, "get alarm", err)
+		serverErrorJSON(r.Context(), w, deps.Logger, "get alarm", err)
 		return alarms.Alarm{}, false
 	}
 	return a, true

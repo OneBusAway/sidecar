@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -151,7 +152,7 @@ func (h *adminSurveysHandler) listStudies(w http.ResponseWriter, r *http.Request
 	}
 	list, err := h.deps.Surveys.ListStudies(r.Context(), region.ID)
 	if err != nil {
-		writeSurveyStoreError(w, h.deps.Logger, "list studies", err)
+		writeSurveyStoreError(r.Context(), w, h.deps.Logger, "list studies", err)
 		return
 	}
 	out := make([]adminStudyJSON, 0, len(list))
@@ -181,7 +182,7 @@ func (h *adminSurveysHandler) createStudy(w http.ResponseWriter, r *http.Request
 	}
 	created, err := h.deps.Surveys.CreateStudy(r.Context(), region.ID, name, strings.TrimSpace(req.Description), h.deps.Now())
 	if err != nil {
-		writeSurveyStoreError(w, h.deps.Logger, "create study", err)
+		writeSurveyStoreError(r.Context(), w, h.deps.Logger, "create study", err)
 		return
 	}
 	w.Header().Set("Location", fmt.Sprintf("/api/admin/v1/regions/%d/studies/%d", region.ID, created.ID))
@@ -228,7 +229,7 @@ func (h *adminSurveysHandler) patchStudy(w http.ResponseWriter, r *http.Request)
 	}
 	updated, err := h.deps.Surveys.UpdateStudy(r.Context(), region.ID, current.ID, name, description, h.deps.Now())
 	if err != nil {
-		writeSurveyStoreError(w, h.deps.Logger, "update study", err)
+		writeSurveyStoreError(r.Context(), w, h.deps.Logger, "update study", err)
 		return
 	}
 	writeJSON(w, h.deps.Logger, http.StatusOK, toAdminStudyJSON(updated))
@@ -251,7 +252,7 @@ func (h *adminSurveysHandler) deleteStudy(w http.ResponseWriter, r *http.Request
 	// nothing is left to say what went with it.
 	all, err := h.deps.Surveys.ListSurveys(r.Context(), region.ID)
 	if err != nil {
-		writeSurveyStoreError(w, h.deps.Logger, "list surveys for study delete", err)
+		writeSurveyStoreError(r.Context(), w, h.deps.Logger, "list surveys for study delete", err)
 		return
 	}
 	var surveysDeleted, responsesDeleted int64
@@ -261,7 +262,7 @@ func (h *adminSurveysHandler) deleteStudy(w http.ResponseWriter, r *http.Request
 		}
 		n, countErr := h.deps.Surveys.CountResponses(r.Context(), s.ID)
 		if countErr != nil {
-			writeSurveyStoreError(w, h.deps.Logger, "count responses for study delete", countErr)
+			writeSurveyStoreError(r.Context(), w, h.deps.Logger, "count responses for study delete", countErr)
 			return
 		}
 		surveysDeleted++
@@ -272,7 +273,7 @@ func (h *adminSurveysHandler) deleteStudy(w http.ResponseWriter, r *http.Request
 			writeJSONError(w, h.deps.Logger, http.StatusNotFound, "study not found")
 			return
 		}
-		writeSurveyStoreError(w, h.deps.Logger, "delete study", err)
+		writeSurveyStoreError(r.Context(), w, h.deps.Logger, "delete study", err)
 		return
 	}
 	auditDelete(r, h.deps.Logger, "admin: study deleted",
@@ -289,7 +290,7 @@ func (h *adminSurveysHandler) listSurveys(w http.ResponseWriter, r *http.Request
 	}
 	list, err := h.deps.Surveys.ListSurveys(r.Context(), region.ID)
 	if err != nil {
-		writeSurveyStoreError(w, h.deps.Logger, "list surveys", err)
+		writeSurveyStoreError(r.Context(), w, h.deps.Logger, "list surveys", err)
 		return
 	}
 	ctx := r.Context()
@@ -297,7 +298,7 @@ func (h *adminSurveysHandler) listSurveys(w http.ResponseWriter, r *http.Request
 	for _, s := range list {
 		n, countErr := h.deps.Surveys.CountResponses(ctx, s.ID)
 		if countErr != nil {
-			writeSurveyStoreError(w, h.deps.Logger, "count survey responses", countErr)
+			writeSurveyStoreError(r.Context(), w, h.deps.Logger, "count survey responses", countErr)
 			return
 		}
 		out = append(out, toAdminSurveySummaryJSON(s, n))
@@ -356,7 +357,7 @@ func (h *adminSurveysHandler) createSurvey(w http.ResponseWriter, r *http.Reques
 			writeJSONError(w, h.deps.Logger, http.StatusNotFound, "study not found")
 			return
 		}
-		writeSurveyStoreError(w, h.deps.Logger, "create survey", err)
+		writeSurveyStoreError(r.Context(), w, h.deps.Logger, "create survey", err)
 		return
 	}
 	w.Header().Set("Location", fmt.Sprintf("/api/admin/v1/regions/%d/surveys/%d", region.ID, created.ID))
@@ -408,7 +409,7 @@ func (h *adminSurveysHandler) putSurvey(w http.ResponseWriter, r *http.Request) 
 	}
 	updated, err := h.deps.Surveys.UpdateSurvey(r.Context(), current.ID, def, h.deps.Now())
 	if err != nil {
-		writeSurveyStoreError(w, h.deps.Logger, "update survey", err)
+		writeSurveyStoreError(r.Context(), w, h.deps.Logger, "update survey", err)
 		return
 	}
 	writeJSON(w, h.deps.Logger, http.StatusOK, surveys.DocumentFromSurvey(updated))
@@ -424,11 +425,11 @@ func (h *adminSurveysHandler) deleteSurvey(w http.ResponseWriter, r *http.Reques
 	}
 	responses, err := h.deps.Surveys.CountResponses(r.Context(), s.ID)
 	if err != nil {
-		writeSurveyStoreError(w, h.deps.Logger, "count responses for survey delete", err)
+		writeSurveyStoreError(r.Context(), w, h.deps.Logger, "count responses for survey delete", err)
 		return
 	}
 	if err := h.deps.Surveys.DeleteSurvey(r.Context(), s.ID); err != nil {
-		writeSurveyStoreError(w, h.deps.Logger, "delete survey", err)
+		writeSurveyStoreError(r.Context(), w, h.deps.Logger, "delete survey", err)
 		return
 	}
 	auditDelete(r, h.deps.Logger, "admin: survey deleted",
@@ -463,7 +464,7 @@ func auditDelete(r *http.Request, logger *slog.Logger, msg string, attrs ...slog
 // never err.Error(): the repository wraps it in the failing SQL statement,
 // which is exactly the internal detail design spec section 5 says a 4xx
 // body must not carry.
-func writeSurveyStoreError(w http.ResponseWriter, logger *slog.Logger, op string, err error) {
+func writeSurveyStoreError(ctx context.Context, w http.ResponseWriter, logger *slog.Logger, op string, err error) {
 	switch {
 	case errors.Is(err, surveys.ErrNotFound):
 		writeJSONError(w, logger, http.StatusNotFound, "not found")
@@ -473,6 +474,6 @@ func writeSurveyStoreError(w http.ResponseWriter, logger *slog.Logger, op string
 		// section 5).
 		writeJSONError(w, logger, http.StatusUnprocessableEntity, surveys.ErrUnknownQuestion.Error())
 	default:
-		serverErrorJSON(w, logger, op, err)
+		serverErrorJSON(ctx, w, logger, op, err)
 	}
 }

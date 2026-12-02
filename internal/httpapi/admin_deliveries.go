@@ -148,17 +148,17 @@ func (h *adminDeliveriesHandler) summary(w http.ResponseWriter, r *http.Request)
 	ctx := r.Context()
 	counts, err := h.deps.Deliveries.Buckets(ctx, region.ID, since, until, step)
 	if err != nil {
-		serverErrorJSON(w, h.deps.Logger, "delivery buckets", err)
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "delivery buckets", err)
 		return
 	}
 	reasons, err := h.deps.Deliveries.TopReasons(ctx, region.ID, since, until, false, deliveries.MaxReasons)
 	if err != nil {
-		serverErrorJSON(w, h.deps.Logger, "delivery failure reasons", err)
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "delivery failure reasons", err)
 		return
 	}
 	liveReasons, err := h.deps.Deliveries.TopReasons(ctx, region.ID, since, until, true, deliveries.MaxReasons)
 	if err != nil {
-		serverErrorJSON(w, h.deps.Logger, "live activity failure reasons", err)
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "live activity failure reasons", err)
 		return
 	}
 	writeJSON(w, h.deps.Logger, http.StatusOK, toDeliverySummaryJSON(deliveries.BuildSummary(counts, reasons, liveReasons, since, until, step)))
@@ -248,12 +248,12 @@ func (h *adminDeliveriesHandler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	total, err := h.deps.Deliveries.Count(r.Context(), f)
 	if err != nil {
-		serverErrorJSON(w, h.deps.Logger, "count deliveries", err)
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "count deliveries", err)
 		return
 	}
 	rows, err := h.deps.Deliveries.List(r.Context(), f, limit, offset)
 	if err != nil {
-		serverErrorJSON(w, h.deps.Logger, "list deliveries", err)
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "list deliveries", err)
 		return
 	}
 	out := make([]deliveryJSON, 0, len(rows))

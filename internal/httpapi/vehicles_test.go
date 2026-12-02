@@ -87,6 +87,13 @@ func newTestRegions(t *testing.T, regs ...regions.Region) regions.Repository {
 
 func newVehiclesTestServer(t *testing.T, oba obaapi.Client, regs regions.Repository) http.Handler {
 	t.Helper()
+	return newVehiclesTestServerWithLogger(t, oba, regs, discardLogger())
+}
+
+// newVehiclesTestServerWithLogger is newVehiclesTestServer with the router's
+// logger supplied, for tests that assert on what gets logged.
+func newVehiclesTestServerWithLogger(t *testing.T, oba obaapi.Client, regs regions.Repository, logger *slog.Logger) http.Handler {
+	t.Helper()
 	now := func() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }
 	svc := vehicles.NewService(oba,
 		cache.New[[]obaapi.Vehicle](30*time.Minute, 8, 12*time.Second, now),
@@ -97,7 +104,7 @@ func newVehiclesTestServer(t *testing.T, oba obaapi.Client, regs regions.Reposit
 		Regions:  regs,
 		Vehicles: svc,
 		Now:      now,
-		Logger:   discardLogger(),
+		Logger:   logger,
 	})
 }
 
@@ -320,12 +327,7 @@ func TestVehiclesLogsCancellationAtWarnOnly(t *testing.T) {
 			if rec.Code != http.StatusBadGateway {
 				t.Fatalf("status = %d, want 502", rec.Code)
 			}
-			if got := buf.String(); !strings.Contains(got, tt.want) {
-				t.Errorf("log output = %q, want it to contain %q", got, tt.want)
-			}
-			if got := buf.String(); strings.Contains(got, tt.wantNot) {
-				t.Errorf("log output = %q, want it NOT to contain %q", got, tt.wantNot)
-			}
+			assertLevel(t, buf.String(), tt.want, tt.wantNot)
 			if got := buf.String(); strings.Contains(got, sentinelKey) {
 				t.Errorf("log output leaks the region's API key: %s", got)
 			}
