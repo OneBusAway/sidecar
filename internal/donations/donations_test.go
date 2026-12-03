@@ -157,3 +157,41 @@ func TestValidateBoundsAmountAndContact(t *testing.T) {
 		}
 	}
 }
+
+func TestCreateGuardsNilDependencies(t *testing.T) {
+	validReq := donations.Request{AmountCents: 500, Email: "jane@example.com", Name: "Jane"}
+
+	var nilSvc *donations.Service
+	if _, err := nilSvc.Create(context.Background(), validReq); err == nil || errors.Is(err, donations.ErrInvalid) {
+		t.Fatalf("nil service: err = %v, want non-nil non-ErrInvalid error", err)
+	}
+
+	// Nil live gateway fails before touching any gateway.
+	if _, err := (&donations.Service{NewID: func() string { return "id" }}).Create(context.Background(), validReq); err == nil || errors.Is(err, donations.ErrInvalid) {
+		t.Fatalf("nil Live gateway: err = %v, want non-nil non-ErrInvalid error", err)
+	}
+
+	// Nil NewID fails before calling CreateCustomer so no Stripe customer is orphaned.
+	live := &fake{name: "live"}
+	if _, err := (&donations.Service{Live: live}).Create(context.Background(), validReq); err == nil || errors.Is(err, donations.ErrInvalid) {
+		t.Fatalf("nil NewID (live): err = %v, want non-nil non-ErrInvalid error", err)
+	}
+	if len(live.calls) != 0 {
+		t.Fatalf("nil NewID still called gateway: %v", live.calls)
+	}
+
+	test := &fake{name: "test"}
+	testReq := validReq
+	testReq.TestMode = true
+	if _, err := (&donations.Service{Test: test}).Create(context.Background(), testReq); err == nil || errors.Is(err, donations.ErrInvalid) {
+		t.Fatalf("nil NewID (test): err = %v, want non-nil non-ErrInvalid error", err)
+	}
+	if len(test.calls) != 0 {
+		t.Fatalf("nil NewID still called test gateway: %v", test.calls)
+	}
+
+	// test_mode with nil Test still reports ErrTestModeUnavailable.
+	if _, err := (&donations.Service{Live: live}).Create(context.Background(), testReq); !errors.Is(err, donations.ErrTestModeUnavailable) {
+		t.Fatalf("nil Test gateway: err = %v, want ErrTestModeUnavailable", err)
+	}
+}

@@ -89,12 +89,23 @@ func (s *Service) Create(ctx context.Context, req Request) (Response, error) {
 	if err := req.Validate(); err != nil {
 		return Response{}, err
 	}
-	gw := s.Live
-	if req.TestMode {
-		gw = s.Test
-		if gw == nil {
+	if s == nil {
+		return Response{}, errors.New("donations: service is nil")
+	}
+	var gw Gateway
+	switch {
+	case req.TestMode:
+		if s.Test == nil {
 			return Response{}, ErrTestModeUnavailable
 		}
+		gw = s.Test
+	case s.Live == nil:
+		return Response{}, errors.New("donations: live gateway is not configured")
+	default:
+		gw = s.Live
+	}
+	if s.NewID == nil {
+		return Response{}, errors.New("donations: NewID is not configured")
 	}
 	customerID, err := gw.CreateCustomer(ctx, req.Email, req.Name)
 	if err != nil {
