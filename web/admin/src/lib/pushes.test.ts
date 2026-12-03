@@ -57,6 +57,7 @@ describe('progressLabel', () => {
 	it('reports submitted/failed of devices', () => {
 		expect(
 			progressLabel({
+				status: 'sending',
 				device_count: 1200,
 				submitted_count: 500,
 				failed_count: 2,
@@ -65,9 +66,35 @@ describe('progressLabel', () => {
 	});
 
 	it('says pending while the count is unknown', () => {
-		expect(
-			progressLabel({ device_count: 0, submitted_count: 0, failed_count: 0 }),
-		).toBe('pending');
+		for (const status of ['queued', 'sending'] as const) {
+			expect(
+				progressLabel({
+					status,
+					device_count: 0,
+					submitted_count: 0,
+					failed_count: 0,
+				}),
+			).toBe('pending');
+		}
+	});
+
+	// A push can finish without the dispatcher ever fixing its audience: an
+	// operator cancels it while queued, the alert is unpublished or deleted
+	// before the claim, or there is no push transport configured. Its
+	// device_count stays 0 for good, and "pending" beside a terminal badge
+	// would promise progress that is never coming.
+	it('does not say pending for a push that finished before counting', () => {
+		for (const status of ['sent', 'failed', 'canceled'] as const) {
+			expect(
+				progressLabel({
+					status,
+					device_count: 0,
+					submitted_count: 0,
+					failed_count: 0,
+				}),
+				status,
+			).toBe('—');
+		}
 	});
 
 	// A resumed page can submit a bounded duplicate, so submitted may exceed
@@ -75,7 +102,12 @@ describe('progressLabel', () => {
 	// rather than clamping them and hiding it.
 	it('prints the numbers when more were submitted than there are devices', () => {
 		expect(
-			progressLabel({ device_count: 10, submitted_count: 12, failed_count: 1 }),
+			progressLabel({
+				status: 'sent',
+				device_count: 10,
+				submitted_count: 12,
+				failed_count: 1,
+			}),
 		).toBe('12 sent · 1 failed · of 10');
 	});
 });
