@@ -1289,3 +1289,71 @@ func TestAlertPushErrorsIncludeCommandPrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestSubcommandsSupportHelp(t *testing.T) {
+	t.Parallel()
+	dbPath, store := newDB(t)
+	seedRegion(t, store.Regions(), 1)
+
+	cases := []struct {
+		name      string
+		args      []string
+		usageName string
+		wantFlag  string
+	}{
+		{"region set", []string{"region", "set", "--help"}, "region set", "-timezone"},
+		{"alert create", []string{"alert", "create", "-h"}, "alert create", "-header"},
+		{"alert list", []string{"alert", "list", "--help"}, "alert list", "-all"},
+		{"alert edit before id", []string{"alert", "edit", "--help"}, "alert edit", "-no-end"},
+		{"alert edit --h before id", []string{"alert", "edit", "--h"}, "alert edit", "-no-end"},
+		{"alert edit after id", []string{"alert", "edit", "1", "-h"}, "alert edit", "-no-test"},
+		{"alert translate before id", []string{"alert", "translate", "-h"}, "alert translate", "-language"},
+		{"alert translate after id", []string{"alert", "translate", "1", "--help"}, "alert translate", "-description"},
+		{"alert push before id", []string{"alert", "push", "--help"}, "alert push", "-audience"},
+		{"alert push after id", []string{"alert", "push", "1", "-h"}, "alert push", "-audience"},
+		{"study create", []string{"study", "create", "-h"}, "study create", "-description"},
+		{"study list", []string{"study", "list", "--help"}, "study list", "-region"},
+		{"survey create", []string{"survey", "create", "--help"}, "survey create", "-study"},
+		{"survey list", []string{"survey", "list", "-h"}, "survey list", "-region"},
+		{"survey edit before id", []string{"survey", "edit", "--help"}, "survey edit", "-file"},
+		{"survey edit after id", []string{"survey", "edit", "1", "-h"}, "survey edit", "-file"},
+		{"survey delete before id", []string{"survey", "delete", "-h"}, "survey delete", "-force"},
+		{"survey delete after id", []string{"survey", "delete", "1", "--help"}, "survey delete", "-force"},
+		{"ghostbus export", []string{"ghostbus", "export", "--help"}, "ghostbus export", "-since"},
+		{"import", []string{"import", "--help"}, "import", "-dry-run"},
+		{"sequence show", []string{"sequence", "show", "-h"}, "sequence show", ""},
+		{"sequence bump", []string{"sequence", "bump", "--help"}, "sequence bump", "-min"},
+		{"user create", []string{"user", "create", "--help"}, "user create", "-password-stdin"},
+		{"user passwd", []string{"user", "passwd", "-h"}, "user passwd", "-username"},
+		{"user list", []string{"user", "list", "--help"}, "user list", ""},
+		{"user delete", []string{"user", "delete", "--help"}, "user delete", "-force"},
+		{"user sessions", []string{"user", "sessions", "-h"}, "user sessions", "-username"},
+		{"user revoke", []string{"user", "revoke", "--help"}, "user revoke", "-session"},
+		{"key create", []string{"key", "create", "--help"}, "key create", "-scope"},
+		{"key list", []string{"key", "list", "-h"}, "key list", "-minted-by-principal"},
+		{"key revoke", []string{"key", "revoke", "--help"}, "key revoke", "-id"},
+		{"principal create", []string{"principal", "create", "-h"}, "principal create", "-name"},
+		{"principal list", []string{"principal", "list", "--help"}, "principal list", ""},
+		{"principal revoke", []string{"principal", "revoke", "--help"}, "principal revoke", "-keep-keys"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, stderr, err := cli(t, dbPath, tc.args...)
+			if err != nil {
+				t.Fatalf("%v: err = %v, want nil", tc.args, err)
+			}
+			if stderr != "" {
+				t.Errorf("%v: stderr = %q, want empty", tc.args, stderr)
+			}
+			wantHeader := "Usage of " + tc.usageName + ":"
+			if !strings.Contains(stdout, wantHeader) {
+				t.Errorf("%v: stdout = %q, want %q", tc.args, stdout, wantHeader)
+			}
+			if tc.wantFlag != "" && !strings.Contains(stdout, tc.wantFlag) {
+				t.Errorf("%v: stdout = %q, want flag %q", tc.args, stdout, tc.wantFlag)
+			}
+		})
+	}
+	assertNoAlerts(t, store, 1)
+}

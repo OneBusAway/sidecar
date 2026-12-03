@@ -145,8 +145,6 @@ func definitionFromDocument(doc surveys.Document, region regions.Region) (survey
 	})
 }
 
-func parseSurveyIDArg(op string, args []string) (int64, error) { return parseIDArg(op, "survey", args) }
-
 // wrapSurveyErr is wrapAlertErr for surveys: "survey show 7: survey not
 // found" rather than "survey show 7: sqlite: get survey 7: not found".
 func wrapSurveyErr(op string, id int64, err error) error {
@@ -253,14 +251,11 @@ func surveyShow(ctx context.Context, stdout io.Writer, store *sqlite.Store, args
 }
 
 func surveyEdit(ctx context.Context, stdin io.Reader, store *sqlite.Store, now time.Time, args []string) error {
-	id, err := parseSurveyIDArg("survey edit", args)
-	if err != nil {
-		return err
-	}
 	fs := flag.NewFlagSet("survey edit", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	file := fs.String("file", "", "survey document path, or - for stdin (required)")
-	if err = parseSubcommandFlags(fs, args[1:]); err != nil {
+	id, err := parseIDAndFlags("survey edit", "survey", fs, args)
+	if err != nil {
 		return err
 	}
 	if !visitedFlags(fs)["file"] {
@@ -289,14 +284,11 @@ func surveyEdit(ctx context.Context, stdin io.Reader, store *sqlite.Store, now t
 }
 
 func surveyDelete(ctx context.Context, store *sqlite.Store, args []string) error {
-	id, err := parseSurveyIDArg("survey delete", args)
-	if err != nil {
-		return err
-	}
 	fs := flag.NewFlagSet("survey delete", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	force := fs.Bool("force", false, "delete the survey even though it has responses (they are deleted with it)")
-	if err = parseSubcommandFlags(fs, args[1:]); err != nil {
+	id, err := parseIDAndFlags("survey delete", "survey", fs, args)
+	if err != nil {
 		return err
 	}
 	// Responses go with the survey (ON DELETE CASCADE; Postgres parity), so
