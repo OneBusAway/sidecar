@@ -66,15 +66,23 @@ export function isInFlight(p: Pick<AlertPush, 'status'>): boolean {
  * progressLabel summarises one push's delivery counts.
  *
  * `device_count` is 0 until the dispatcher fixes the audience, which reads as
- * "pending" rather than as "0 sent of 0". The numbers are otherwise printed as
- * they arrive, including a `submitted_count` larger than `device_count`: a
- * resumed page re-sends a bounded duplicate batch, and clamping that to look
- * tidy would hide the duplicate from the only person who can act on it.
+ * "pending" rather than as "0 sent of 0" -- but only while the push is still
+ * in flight. A push can also finish with the count never fixed (canceled while
+ * queued, its alert unpublished or deleted before the claim, no push
+ * transport), and "pending" beside that terminal badge would promise progress
+ * that is never coming, so it reads as a dash. The numbers are otherwise
+ * printed as they arrive, including a `submitted_count` larger than
+ * `device_count`: a resumed page re-sends a bounded duplicate batch, and
+ * clamping that to look tidy would hide the duplicate from the only person
+ * who can act on it.
  */
 export function progressLabel(
-	p: Pick<AlertPush, 'device_count' | 'submitted_count' | 'failed_count'>,
+	p: Pick<
+		AlertPush,
+		'status' | 'device_count' | 'submitted_count' | 'failed_count'
+	>,
 ): string {
-	if (p.device_count === 0) return 'pending';
+	if (p.device_count === 0) return isInFlight(p) ? 'pending' : '—';
 	return `${count(p.submitted_count)} sent · ${count(p.failed_count)} failed · of ${count(p.device_count)}`;
 }
 
