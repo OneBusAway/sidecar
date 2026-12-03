@@ -51,6 +51,13 @@ func TestParseAnswers(t *testing.T) {
 		{"non-numeric string id", `[{"question_id":"abc"}]`, nil, surveys.ErrMalformedAnswers},
 		{"large integral id", `[{"question_id":5000000000000,"answer":"x"}]`, []surveys.Answer{{QuestionID: 5000000000000, Answer: "x"}}, nil},
 		{"id beyond float64 exactness", `[{"question_id":1e17}]`, nil, surveys.ErrMalformedAnswers},
+		// 2^53+1 decodes to the float64 2^53, so the id the client sent and
+		// the id stored would differ by one. 2^53 itself is just as ambiguous:
+		// it is what both 2^53 and 2^53+1 decode to. 2^53-1 is the largest
+		// id a float64 decode cannot have rounded.
+		{"id just past float64 exactness", `[{"question_id":9007199254740993}]`, nil, surveys.ErrMalformedAnswers},
+		{"id at 2^53 is ambiguous", `[{"question_id":9007199254740992}]`, nil, surveys.ErrMalformedAnswers},
+		{"largest exact id", `[{"question_id":9007199254740991,"answer":"x"}]`, []surveys.Answer{{QuestionID: 9007199254740991, Answer: "x"}}, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

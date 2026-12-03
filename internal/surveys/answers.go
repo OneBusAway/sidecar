@@ -87,9 +87,10 @@ func questionID(raw json.RawMessage) (int64, bool) {
 	}
 	var f float64
 	if err := json.Unmarshal(raw, &f); err == nil {
-		// Beyond 2^53 a float64 cannot represent the integer exactly, so the id
-		// the client meant is unknowable; reject to prevent silent corruption.
-		if f != math.Trunc(f) || math.Abs(f) > 1<<53 {
+		// From 2^53 up a float64 cannot represent every integer exactly, so
+		// the id the client meant is unknowable; reject to prevent silent
+		// corruption. 2^53 itself is excluded too: 2^53+1 decodes to it.
+		if f != math.Trunc(f) || math.Abs(f) >= 1<<53 {
 			return 0, false
 		}
 		return int64(f), true
