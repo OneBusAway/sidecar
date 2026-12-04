@@ -999,6 +999,28 @@ func TestRegionSet_OBAAPIKeyIsNeverPrinted(t *testing.T) {
 // An explicit empty value clears the key and restores the process-default
 // fallback. This is why the flag is read through visitedFlags rather than by
 // testing for the empty string.
+func TestRegionSet_OBAAPIKeyIsTrimmedAndNotBlank(t *testing.T) {
+	t.Parallel()
+	dbPath, store := newDB(t)
+	seedRegion(t, store.Regions(), 1)
+
+	if _, _, err := cli(t, dbPath, "region", "set", "--id", "1", "--oba-api-key", " abc123\n"); err != nil {
+		t.Fatalf("region set: %v", err)
+	}
+	_, _, err := cli(t, dbPath, "region", "set", "--id", "1", "--oba-api-key", " \t")
+	if err == nil || !strings.Contains(err.Error(), "--oba-api-key") {
+		t.Errorf("region set --oba-api-key blank: error = %v, want one naming --oba-api-key", err)
+	}
+
+	got, err := store.Regions().Get(context.Background(), 1)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.OBAAPIKey != "abc123" {
+		t.Errorf("OBAAPIKey = %q, want the trimmed abc123, untouched by the blank set", got.OBAAPIKey)
+	}
+}
+
 func TestRegionSet_EmptyOBAAPIKeyClears(t *testing.T) {
 	t.Parallel()
 	dbPath, store := newDB(t)
