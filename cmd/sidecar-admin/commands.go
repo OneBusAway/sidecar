@@ -422,7 +422,10 @@ func regionSet(ctx context.Context, stdin io.Reader, repo regions.Repository, no
 	// and silently wipe the key on every unrelated `region set`.
 	newKey := current.OBAAPIKey
 	if keyFlagSet {
-		newKey = *obaKey
+		if *obaKey != "" && strings.TrimSpace(*obaKey) == "" {
+			return errors.New(`region set: --oba-api-key must not be whitespace only; pass "" to clear it`)
+		}
+		newKey = strings.TrimSpace(*obaKey)
 	}
 	if *obaKeyStdin {
 		key, keyErr := readRegionKey(stdin)

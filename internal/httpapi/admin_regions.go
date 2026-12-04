@@ -145,8 +145,18 @@ func (h *adminRegionsHandler) patch(w http.ResponseWriter, r *http.Request) {
 	// A nil OBAAPIKey means unchanged -- carrying the current value through
 	// here is what keeps this PATCH from silently wiping a key an operator
 	// already configured on an unrelated edit. An explicit "" clears it.
+	// The key is trimmed the way the SPA and `region set --oba-api-key-stdin`
+	// already trim it: a pasted trailing newline would otherwise be sent to
+	// OBA, and a whitespace-only key would shadow the server default while
+	// GET reports the region as having its own key.
 	newKey := current.OBAAPIKey
 	if req.OBAAPIKey != nil {
+		if *req.OBAAPIKey != "" && strings.TrimSpace(*req.OBAAPIKey) == "" {
+			writeJSONError(w, h.deps.Logger, http.StatusBadRequest,
+				`oba_api_key must not be whitespace only; send "" to clear it`)
+			return
+		}
+		*req.OBAAPIKey = strings.TrimSpace(*req.OBAAPIKey)
 		switch *req.OBAAPIKey {
 		case keyStatusRegion, keyStatusDefault, keyStatusNone:
 			writeJSONError(w, h.deps.Logger, http.StatusBadRequest,

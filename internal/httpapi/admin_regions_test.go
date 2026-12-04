@@ -182,6 +182,17 @@ func TestAdminRegions_PatchSetsOnlyWhatWasSent(t *testing.T) {
 		}
 	})
 
+	t.Run("a padded key is stored trimmed", func(t *testing.T) {
+		object(t, f.do(http.MethodPatch, "/api/admin/v1/regions/2", `{"oba_api_key":"  abc123\n"}`), http.StatusOK)
+		stored, err := f.store.Regions().Get(context.Background(), regionBare)
+		if err != nil {
+			t.Fatalf("stored region: %v", err)
+		}
+		if stored.OBAAPIKey != "abc123" {
+			t.Errorf("stored OBAAPIKey = %q, want abc123", stored.OBAAPIKey)
+		}
+	})
+
 	t.Run("clearing the default agency id is allowed", func(t *testing.T) {
 		got := object(t, f.do(http.MethodPatch, "/api/admin/v1/regions/2", `{"default_agency_id":""}`), http.StatusOK)
 		if v := str(t, got, "default_agency_id"); v != "" {
@@ -216,6 +227,7 @@ func TestAdminRegions_PatchRejections(t *testing.T) {
 		{"invalid timezone", "/api/admin/v1/regions/1", `{"timezone":"Mars/Olympus_Mons"}`, http.StatusBadRequest, []string{"timezone", "Mars/Olympus_Mons"}},
 		{"empty timezone", "/api/admin/v1/regions/1", `{"timezone":""}`, http.StatusBadRequest, []string{"timezone"}},
 		{"blank default agency id", "/api/admin/v1/regions/1", `{"default_agency_id":" \t"}`, http.StatusBadRequest, []string{"default_agency_id", "whitespace"}},
+		{"blank oba api key", "/api/admin/v1/regions/1", `{"oba_api_key":" \t"}`, http.StatusBadRequest, []string{"oba_api_key", "whitespace"}},
 		{
 			// time.LoadLocation accepts "Local" and resolves it to whatever
 			// zone the server happens to run in -- exactly the machine-local
