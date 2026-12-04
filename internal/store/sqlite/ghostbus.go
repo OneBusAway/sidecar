@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/OneBusAway/sidecar/internal/ghostbus"
@@ -115,11 +114,10 @@ func (r *ghostBusRepo) Create(ctx context.Context, in ghostbus.NewReport, now ti
 		Now:                      now.Unix(),
 	})
 	if err != nil {
-		msg := err.Error()
 		switch {
-		case strings.Contains(msg, "ghost_bus_reports.region_id"):
+		case isUniqueViolation(err, "ghost_bus_reports.region_id"):
 			return ghostbus.Report{}, fmt.Errorf("sqlite: create ghost bus report (region %d): %w", in.RegionID, ghostbus.ErrDuplicate)
-		case strings.Contains(msg, "ghost_bus_reports.public_identifier"):
+		case isUniqueViolation(err, "ghost_bus_reports.public_identifier"):
 			return ghostbus.Report{}, fmt.Errorf("sqlite: create ghost bus report (region %d): %w", in.RegionID, ghostbus.ErrTokenCollision)
 		}
 		return ghostbus.Report{}, fmt.Errorf("sqlite: create ghost bus report (region %d): %w", in.RegionID, err)
