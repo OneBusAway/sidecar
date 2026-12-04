@@ -431,6 +431,7 @@ func NewRouter(deps Deps) http.Handler {
 	// Donations (spec section 11) are optional: nil Donations means the route
 	// is not registered and the apps hide the UI on the resulting 404.
 	if deps.Donations != nil {
+		requireDeps("Deps.Donations is set", map[string]bool{depNow: deps.Now == nil})
 		if deps.DonationLimiter == nil {
 			deps.DonationLimiter = ratelimit.New(donationsPerMinute, time.Minute)
 		}
