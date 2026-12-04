@@ -996,9 +996,8 @@ func TestRegionSet_OBAAPIKeyIsNeverPrinted(t *testing.T) {
 	}
 }
 
-// An explicit empty value clears the key and restores the process-default
-// fallback. This is why the flag is read through visitedFlags rather than by
-// testing for the empty string.
+// A padded key is stored trimmed, and a whitespace-only key is refused without
+// touching the stored key.
 func TestRegionSet_OBAAPIKeyIsTrimmedAndNotBlank(t *testing.T) {
 	t.Parallel()
 	dbPath, store := newDB(t)
@@ -1021,6 +1020,9 @@ func TestRegionSet_OBAAPIKeyIsTrimmedAndNotBlank(t *testing.T) {
 	}
 }
 
+// An explicit empty value clears the key and restores the process-default
+// fallback. This is why the flag is read through visitedFlags rather than by
+// testing for the empty string.
 func TestRegionSet_EmptyOBAAPIKeyClears(t *testing.T) {
 	t.Parallel()
 	dbPath, store := newDB(t)
