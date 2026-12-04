@@ -296,3 +296,47 @@ func TestDonations_CancellationLogging(t *testing.T) {
 		})
 	}
 }
+
+// TestNewRouter_DonationsRequireNow verifies that wiring Deps.Donations without
+// Deps.Now fails loudly at router construction rather than panicking inside the
+// first POST /api/v1/payment_intents handler via throttleByIP or DailyLimiter.
+func TestNewRouter_DonationsRequireNow(t *testing.T) {
+	t.Parallel()
+
+	svc := &donations.Service{
+		Live:  &donationGateway{},
+		NewID: func() string { return "id" },
+	}
+
+	t.Run("donations without now panics", func(t *testing.T) {
+		t.Parallel()
+		defer func() {
+			r := recover()
+			if r == nil {
+				t.Fatal("NewRouter returned normally with Donations set and Now nil")
+			}
+			msg, ok := r.(string)
+			if !ok || !strings.Contains(msg, "Deps.Now") || !strings.Contains(msg, "Deps.Donations") {
+				t.Errorf("panic value = %v, want a message naming Deps.Now and Deps.Donations", r)
+			}
+		}()
+		httpapi.NewRouter(httpapi.Deps{
+			Donations: svc,
+			Logger:    slog.New(slog.DiscardHandler),
+		})
+	})
+
+	t.Run("donations with now succeeds", func(t *testing.T) {
+		t.Parallel()
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("NewRouter panicked with Donations and Now set: %v", r)
+			}
+		}()
+		httpapi.NewRouter(httpapi.Deps{
+			Donations: svc,
+			Now:       func() time.Time { return base },
+			Logger:    slog.New(slog.DiscardHandler),
+		})
+	})
+}
