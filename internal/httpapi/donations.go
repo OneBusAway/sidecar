@@ -1,13 +1,13 @@
 package httpapi
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/OneBusAway/sidecar/internal/donations"
+	"github.com/OneBusAway/sidecar/internal/errreport"
 )
 
 // maxDonationBody bounds POST /api/v1/payment_intents. The body is five
@@ -87,7 +87,9 @@ func (h *donationsHandler) create(w http.ResponseWriter, r *http.Request) {
 		// each test-mode tap does not become a tracked error.
 		h.deps.Logger.Warn("httpapi: donation", "recurring", req.Recurring, "test_mode", true, "err", err)
 		w.WriteHeader(http.StatusInternalServerError)
-	case errors.Is(err, context.Canceled):
+	case errreport.IsCancel(r.Context(), err):
+		// Client disconnect or shutdown cause is routine cancellation, not a
+		// Stripe fault that should page error tracking.
 		h.deps.Logger.Info("httpapi: donation abandoned by client", "recurring", req.Recurring)
 		w.WriteHeader(http.StatusInternalServerError)
 	default:
