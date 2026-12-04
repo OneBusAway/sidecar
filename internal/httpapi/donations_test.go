@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,12 +19,16 @@ import (
 )
 
 type donationGateway struct {
-	last donations.Request // reconstructed from the calls
-	fail bool
+	last    donations.Request // reconstructed from the calls
+	fail    bool
+	failErr error
 }
 
 func (g *donationGateway) CreateCustomer(_ context.Context, email, name string) (string, error) {
 	g.last.Email, g.last.Name = email, name
+	if g.failErr != nil {
+		return "", g.failErr
+	}
 	if g.fail {
 		return "", errors.New("stripe down")
 	}
@@ -232,5 +237,62 @@ func TestDonations_GlobalDailyCap(t *testing.T) {
 	}
 	if live.last != (donations.Request{}) {
 		t.Errorf("gateway called past the daily cap: %+v", live.last)
+	}
+}
+
+// TestDonations_CancellationLogging verifies that client disconnects and
+// request-context cause cancellations log at Info rather than Error (keeping
+// shutdown/disconnects out of error tracking), while timeouts and real Stripe
+// failures still log at Error.
+func TestDonations_CancellationLogging(t *testing.T) {
+	t.Parallel()
+
+	shutdownCause := errors.New("terminated signal received")
+	cancelledCtx, cancel := context.WithCancelCause(context.Background())
+	cancel(shutdownCause)
+
+	cases := []struct {
+		name    string
+		ctx     context.Context
+		failErr error
+		want    string
+		wantNot string
+	}{
+		{"context.Canceled logs Info", context.Background(), context.Canceled, `level=INFO msg="httpapi: donation abandoned by client"`, "level=ERROR"},
+		{"request context cause logs Info", cancelledCtx, shutdownCause, `level=INFO msg="httpapi: donation abandoned by client"`, "level=ERROR"},
+		{"deadline exceeded stays Error", context.Background(), context.DeadlineExceeded, `level=ERROR msg="httpapi: donation"`, "abandoned by client"},
+		{"unrelated error on cancelled ctx stays Error", cancelledCtx, errors.New("stripe 502"), `level=ERROR msg="httpapi: donation"`, "abandoned by client"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			store := sqlitetest.Open(t)
+			live := &donationGateway{failErr: tc.failErr}
+			h := httpapi.NewRouter(httpapi.Deps{
+				Alerts:          store.Alerts(),
+				Regions:         store.Regions(),
+				Donations:       &donations.Service{Live: live, NewID: func() string { return "id" }},
+				DonationLimiter: ratelimit.New(10, time.Minute),
+				Now:             func() time.Time { return base },
+				Logger:          slog.New(slog.NewTextHandler(&buf, nil)),
+			})
+			req := httptest.NewRequestWithContext(tc.ctx, http.MethodPost, "/api/v1/payment_intents", strings.NewReader(iosOneTime))
+			req.Header.Set("Content-Type", "application/json")
+			req.RemoteAddr = "203.0.113.10:1234"
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("status = %d, want 500", rec.Code)
+			}
+			gotLog := buf.String()
+			if !strings.Contains(gotLog, tc.want) {
+				t.Errorf("log = %q, want %q", gotLog, tc.want)
+			}
+			if strings.Contains(gotLog, tc.wantNot) {
+				t.Errorf("log = %q, must not contain %q", gotLog, tc.wantNot)
+			}
+		})
 	}
 }
