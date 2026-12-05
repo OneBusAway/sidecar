@@ -142,10 +142,9 @@ func (h *feedbackHandler) receive(w http.ResponseWriter, r *http.Request) {
 func (h *feedbackHandler) recordAlertPushFailure(r *http.Request, fb gorushFeedback) {
 	// Now is guaranteed by both blocks that register this route, but a nil
 	// clock must not turn accounting into a panic on a live webhook.
-	// Masked tokens cannot be matched to a real device's token_sha256 or
-	// reliably deduped in alert_push_failures (colliding on stars), matching
-	// recordDeliveryFailure's guard for alert delivery rows.
-	if fb.Token == "" || push.IsMaskedToken(fb.Token) || h.deps.AlertPushes == nil || h.deps.Now == nil {
+	// Count masked bounces too: gorush preserves the middle of real tokens,
+	// and RecordFailure hashes the reported token without a delivery lookup.
+	if fb.Token == "" || h.deps.AlertPushes == nil || h.deps.Now == nil {
 		return
 	}
 	pushID, ok := alertpush.ParseNotifID(fb.NotifID)

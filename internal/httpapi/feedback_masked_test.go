@@ -51,17 +51,16 @@ func TestFeedbackMaskedTokenWarnsOnce(t *testing.T) {
 	}
 }
 
-// TestFeedbackMaskedAlertPushDoesNotSkewAccounting verifies that async webhook
-// bounces carrying masked tokens do not record bogus/colliding hashes in
-// alert_push_failures or diverge from push_deliveries, while per-notif_id
-// delivery rows (alarms/live activities) still update normally.
-func TestFeedbackMaskedAlertPushDoesNotSkewAccounting(t *testing.T) {
+// TestFeedbackCountsMaskedAlertPushFailures verifies that distinct masked
+// bounces count toward the alert push total and that alarms update by notif_id.
+func TestFeedbackCountsMaskedAlertPushFailures(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	store := sqlitetest.Open(t)
 	putRegion(t, store.Regions(), 1)
 	alertID := publishAlert(t, store.Alerts(), 1, "Route 40 detour", false)
-	for _, tok := range []string{"tok-a", "tok-b"} {
+	tokens := []string{strings.Repeat("a", 64), strings.Repeat("b", 64)}
+	for _, tok := range tokens {
 		if err := store.PushRegs().Upsert(ctx, pushreg.Upsert{RegionID: 1, Token: tok, OperatingSystem: "ios"}, base); err != nil {
 			t.Fatal(err)
 		}
@@ -77,8 +76,8 @@ func TestFeedbackMaskedAlertPushDoesNotSkewAccounting(t *testing.T) {
 	pushID := p.ID
 	if recErr := store.Deliveries().Record(ctx, []deliveries.Delivery{
 		{RegionID: 1, Kind: deliveries.KindAlarm, Platform: deliveries.PlatformIOS, Status: deliveries.StatusSubmitted, NotifID: "delivery:alarm:a1"},
-		{RegionID: 1, Kind: deliveries.KindAlert, Platform: deliveries.PlatformIOS, Status: deliveries.StatusSubmitted, AlertPushID: &pushID, TokenHash: deliveries.TokenHash("tok-a")},
-		{RegionID: 1, Kind: deliveries.KindAlert, Platform: deliveries.PlatformIOS, Status: deliveries.StatusSubmitted, AlertPushID: &pushID, TokenHash: deliveries.TokenHash("tok-b")},
+		{RegionID: 1, Kind: deliveries.KindAlert, Platform: deliveries.PlatformIOS, Status: deliveries.StatusSubmitted, AlertPushID: &pushID, TokenHash: deliveries.TokenHash(tokens[0])},
+		{RegionID: 1, Kind: deliveries.KindAlert, Platform: deliveries.PlatformIOS, Status: deliveries.StatusSubmitted, AlertPushID: &pushID, TokenHash: deliveries.TokenHash(tokens[1])},
 	}, base); recErr != nil {
 		t.Fatal(recErr)
 	}
@@ -97,24 +96,33 @@ func TestFeedbackMaskedAlertPushDoesNotSkewAccounting(t *testing.T) {
 		Logger:           slog.New(slog.NewTextHandler(&logs, nil)),
 	})
 
-	feedbackOK(t, h, "masked alert bounce 1", fmt.Sprintf(`{"type":"failed-push","platform":"ios","token":"**********","error":"Unregistered","notif_id":%q}`, alertpush.NotifID(p.ID)))
-	feedbackOK(t, h, "masked alert bounce 2", fmt.Sprintf(`{"type":"failed-push","platform":"ios","token":"**********","error":"BadDeviceToken","notif_id":%q}`, alertpush.NotifID(p.ID)))
-	feedbackOK(t, h, "masked alarm bounce", `{"type":"failed-push","platform":"ios","token":"**********","error":"Unregistered","notif_id":"delivery:alarm:a1"}`)
+	mask := func(token string) string {
+		return "**********" + token[10:len(token)-10] + "**********"
+	}
+	for _, token := range tokens {
+		feedbackOK(t, h, "masked alert bounce", fmt.Sprintf(`{"type":"failed-push","platform":"ios","token":%q,"error":"Unregistered","notif_id":%q}`, mask(token), alertpush.NotifID(p.ID)))
+	}
+	feedbackOK(t, h, "masked alarm bounce", fmt.Sprintf(`{"type":"failed-push","platform":"ios","token":%q,"error":"Unregistered","notif_id":"delivery:alarm:a1"}`, mask(tokens[0])))
 	rec.Flush()
 
 	gotPush, err := store.AlertPushes().Get(ctx, p.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gotPush.FailedCount != 0 || len(gotPush.FailureReasons) != 0 {
-		t.Errorf("masked webhook altered alert push failures: count=%d reasons=%+v, want 0 and empty",
-			gotPush.FailedCount, gotPush.FailureReasons)
+	if gotPush.FailedCount != 2 {
+		t.Errorf("alert push failed count = %d, want 2", gotPush.FailedCount)
 	}
-	alertFailed, _ := store.Deliveries().Count(ctx, deliveries.Filter{RegionID: 1, Kind: deliveries.KindAlert, Status: string(deliveries.StatusFailed)})
+	alertFailed, err := store.Deliveries().Count(ctx, deliveries.Filter{RegionID: 1, Kind: deliveries.KindAlert, Status: string(deliveries.StatusFailed)})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if alertFailed != 0 {
 		t.Errorf("alert delivery failed count = %d, want 0", alertFailed)
 	}
-	alarmFailed, _ := store.Deliveries().Count(ctx, deliveries.Filter{RegionID: 1, Kind: deliveries.KindAlarm, Status: string(deliveries.StatusFailed)})
+	alarmFailed, err := store.Deliveries().Count(ctx, deliveries.Filter{RegionID: 1, Kind: deliveries.KindAlarm, Status: string(deliveries.StatusFailed)})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if alarmFailed != 1 {
 		t.Errorf("alarm delivery failed count = %d, want 1 (notif_id-keyed flip must still run)", alarmFailed)
 	}
