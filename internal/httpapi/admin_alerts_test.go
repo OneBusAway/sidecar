@@ -2257,3 +2257,189 @@ func assertUnconfiguredZoneReadsAsSentence(t *testing.T) {
 		t.Errorf("error still has the truncated clause: %v", err)
 	}
 }
+
+type sameSecondProvenanceCase struct {
+	name       string
+	initStatus string
+	step       time.Duration
+	patchBody  string
+	wantStatus string
+}
+
+// TestAdminAlerts_SameSecondPartialTranslationEditReadsEdited pins that a
+// partial human edit saved within the same whole-second SQLite tick as an
+// earlier machine translation reports "edited" on PUT, GET /alerts/{id}, and
+// GET /alerts?include=translations regardless of SQL field ordering.
+func TestAdminAlerts_SameSecondPartialTranslationEditReadsEdited(t *testing.T) {
+	t.Parallel()
+	cases := []sameSecondProvenanceCase{
+		{
+			name:       "header edited within same SQLite second",
+			initStatus: alerts.TranslationMachine,
+			step:       500 * time.Millisecond,
+			patchBody:  `{"header":"Encabezado editado"}`,
+			wantStatus: alerts.TranslationEdited,
+		},
+		{
+			name:       "description edited within same SQLite second",
+			initStatus: alerts.TranslationMachine,
+			step:       500 * time.Millisecond,
+			patchBody:  `{"description":"Detalle editado"}`,
+			wantStatus: alerts.TranslationEdited,
+		},
+		{
+			name:       "later second machine overwrite beats earlier edit",
+			initStatus: alerts.TranslationEdited,
+			step:       time.Second,
+			patchBody:  `{"header":"Auto","status":"machine"}`,
+			wantStatus: alerts.TranslationMachine,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			verifySameSecondProvenance(t, tc)
+		})
+	}
+}
+
+func verifySameSecondProvenance(t *testing.T, tc sameSecondProvenanceCase) {
+	t.Helper()
+	now := testNow
+	f := newAdminFixtureWithDeps(t, func(d *Deps) { d.Now = func() time.Time { return now } })
+	id := f.createAlertIn(t, regionPuget, `{"header":"English header","description":"English description","start_time":"2026-08-15T14:00:00-07:00"}`)
+
+	initBody := fmt.Sprintf(`{"header":"Encabezado","description":"Detalle","status":%q}`, tc.initStatus)
+	object(t, f.do(http.MethodPut, alertPath(regionPuget, id, "/translations/es"), initBody), http.StatusOK)
+
+	now = now.Add(tc.step)
+	wantAt := formatInstant(now.Truncate(time.Second))
+
+	putResp := object(t, f.do(http.MethodPut, alertPath(regionPuget, id, "/translations/es"), tc.patchBody), http.StatusOK)
+	assertLangProvenance(t, translationsOf(t, putResp), "PUT", tc.wantStatus, wantAt)
+
+	getResp := object(t, f.do(http.MethodGet, alertPath(regionPuget, id, ""), ""), http.StatusOK)
+	assertLangProvenance(t, translationsOf(t, getResp), "GET", tc.wantStatus, wantAt)
+
+	listResp := array(t, f.do(http.MethodGet, "/api/admin/v1/regions/1/alerts?include=translations", ""), http.StatusOK)
+	if len(listResp) != 1 {
+		t.Fatalf("list len = %d, want 1", len(listResp))
+	}
+	assertLangProvenance(t, translationsOf(t, listResp[0]), "LIST?include=translations", tc.wantStatus, wantAt)
+}
+
+func assertLangProvenance(t *testing.T, trs []map[string]any, source, wantStatus, wantAt string) {
+	t.Helper()
+	for _, tr := range trs {
+		if tr["language"] != "es" {
+			continue
+		}
+		if tr["status"] != wantStatus || tr["translated_at"] != wantAt {
+			t.Errorf("%s es provenance = (%v, %v), want (%q, %q)", source, tr["status"], tr["translated_at"], wantStatus, wantAt)
+		}
+		return
+	}
+	t.Fatalf("%s: no es translation in %v", source, trs)
+}
+
+type groupedProvenanceCase struct {
+	name       string
+	rows       []alerts.Translation
+	wantStatus string
+	wantAt     string
+}
+
+// TestGroupTranslations_ProvenanceTieBreaking directly verifies tie-breaking
+// and timestamp precedence in groupTranslations regardless of field ordering.
+func TestGroupTranslations_ProvenanceTieBreaking(t *testing.T) {
+	t.Parallel()
+	t0 := testNow
+	t1 := testNow.Add(time.Second)
+	cases := []groupedProvenanceCase{
+		{
+			name: "equal timestamps: description machine then header edited",
+			rows: []alerts.Translation{
+				{Language: "es", Field: alerts.FieldDescription, Text: "d", Status: alerts.TranslationMachine, TranslatedAt: &t0},
+				{Language: "es", Field: alerts.FieldHeader, Text: "h", Status: alerts.TranslationEdited, TranslatedAt: &t0},
+			},
+			wantStatus: alerts.TranslationEdited,
+			wantAt:     formatInstant(t0),
+		},
+		{
+			name: "equal timestamps: description edited then header machine",
+			rows: []alerts.Translation{
+				{Language: "es", Field: alerts.FieldDescription, Text: "d", Status: alerts.TranslationEdited, TranslatedAt: &t0},
+				{Language: "es", Field: alerts.FieldHeader, Text: "h", Status: alerts.TranslationMachine, TranslatedAt: &t0},
+			},
+			wantStatus: alerts.TranslationEdited,
+			wantAt:     formatInstant(t0),
+		},
+		{
+			name: "equal timestamps: unknown then machine",
+			rows: []alerts.Translation{
+				{Language: "es", Field: alerts.FieldDescription, Text: "d", Status: "", TranslatedAt: &t0},
+				{Language: "es", Field: alerts.FieldHeader, Text: "h", Status: alerts.TranslationMachine, TranslatedAt: &t0},
+			},
+			wantStatus: alerts.TranslationMachine,
+			wantAt:     formatInstant(t0),
+		},
+		{
+			name: "nil timestamps: description machine then header edited",
+			rows: []alerts.Translation{
+				{Language: "es", Field: alerts.FieldDescription, Text: "d", Status: alerts.TranslationMachine},
+				{Language: "es", Field: alerts.FieldHeader, Text: "h", Status: alerts.TranslationEdited},
+			},
+			wantStatus: alerts.TranslationEdited,
+		},
+		{
+			name: "nil timestamps: description unknown then header machine",
+			rows: []alerts.Translation{
+				{Language: "es", Field: alerts.FieldDescription, Text: "d"},
+				{Language: "es", Field: alerts.FieldHeader, Text: "h", Status: alerts.TranslationMachine},
+			},
+			wantStatus: alerts.TranslationMachine,
+		},
+		{
+			name: "stamped beats untimestamped even when stamped is machine",
+			rows: []alerts.Translation{
+				{Language: "es", Field: alerts.FieldDescription, Text: "d", Status: alerts.TranslationEdited},
+				{Language: "es", Field: alerts.FieldHeader, Text: "h", Status: alerts.TranslationMachine, TranslatedAt: &t0},
+			},
+			wantStatus: alerts.TranslationMachine,
+			wantAt:     formatInstant(t0),
+		},
+		{
+			name: "strictly newer timestamp beats edited",
+			rows: []alerts.Translation{
+				{Language: "es", Field: alerts.FieldDescription, Text: "d", Status: alerts.TranslationEdited, TranslatedAt: &t0},
+				{Language: "es", Field: alerts.FieldHeader, Text: "h", Status: alerts.TranslationMachine, TranslatedAt: &t1},
+			},
+			wantStatus: alerts.TranslationMachine,
+			wantAt:     formatInstant(t1),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assertGroupedProvenance(t, tc)
+		})
+	}
+}
+
+func assertGroupedProvenance(t *testing.T, tc groupedProvenanceCase) {
+	t.Helper()
+	got := groupTranslations(alerts.Alert{Translations: tc.rows})
+	if len(got) != 1 {
+		t.Fatalf("len(groupTranslations) = %d, want 1", len(got))
+	}
+	var gotStatus, gotAt string
+	if got[0].Status != nil {
+		gotStatus = *got[0].Status
+	}
+	if got[0].TranslatedAt != nil {
+		gotAt = *got[0].TranslatedAt
+	}
+	if gotStatus != tc.wantStatus || gotAt != tc.wantAt {
+		t.Errorf("provenance = (%q, %q), want (%q, %q)", gotStatus, gotAt, tc.wantStatus, tc.wantAt)
+	}
+}
