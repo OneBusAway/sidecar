@@ -680,3 +680,103 @@ func TestImport_PushRegistrationTokenRedaction(t *testing.T) {
 		})
 	}
 }
+
+// TestImport_TranslationProvenanceAndRequireStopID verifies that OBACloud-parity
+// fields added after the initial schema (alert translation status/translated_at
+// and survey require_stop_id_in_response) import cleanly when present, preserve
+// legacy defaults when omitted, and validate before opening a transaction.
+func TestImport_TranslationProvenanceAndRequireStopID(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := sqlitetest.Open(t)
+	seedImportRegion(t, store)
+
+	translatedAt := importBase.Add(-2 * time.Hour)
+	doc := importDoc()
+	doc.Alerts[0].Translations = []export.AlertTranslation{
+		{
+			Language: "es", HeaderText: "Ruta 44", DescriptionText: "Use la 43.",
+			SourceHeader: "Route 44 detoured", SourceDescription: "Use 43rd.",
+			Status: alerts.TranslationMachine, TranslatedAt: &translatedAt,
+		},
+		{
+			Language: "fr", HeaderText: "Ligne 44", SourceHeader: "Route 44 detoured",
+		},
+	}
+	doc.Studies[0].Surveys = []export.Survey{
+		doc.Studies[0].Surveys[0],
+		{
+			ID: 71, Name: "Stop required", Available: true,
+			ShowOnStops: true, ShowOnMap: false, RequireStopIDInResponse: true,
+			Questions: []export.Question{
+				{ID: 702, Position: 1, Content: json.RawMessage(`{"type":"text","label_text":"Stop?"}`)},
+			},
+		},
+	}
+	doc.Studies[0].Surveys[0].RequireStopIDInResponse = false
+
+	if _, err := store.Import(ctx, doc, importBase); err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+
+	gotAlert, err := store.Alerts().Get(ctx, 4242)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tr := range gotAlert.Translations {
+		switch tr.Language {
+		case "es":
+			if tr.Status != alerts.TranslationMachine || tr.TranslatedAt == nil || !tr.TranslatedAt.Equal(translatedAt) {
+				t.Errorf("es %s provenance = (%q, %v), want (%q, %v)", tr.Field, tr.Status, tr.TranslatedAt, alerts.TranslationMachine, translatedAt)
+			}
+		case "fr":
+			if tr.Status != "" || tr.TranslatedAt != nil {
+				t.Errorf("fr %s provenance = (%q, %v), want unknown", tr.Field, tr.Status, tr.TranslatedAt)
+			}
+		}
+	}
+
+	plain, err := store.Surveys().GetSurvey(ctx, 70)
+	if err != nil || plain.RequireStopIDInResponse {
+		t.Fatalf("survey 70 RequireStopIDInResponse = %v (err %v), want false", plain.RequireStopIDInResponse, err)
+	}
+	strict, err := store.Surveys().GetSurvey(ctx, 71)
+	if err != nil || !strict.RequireStopIDInResponse {
+		t.Fatalf("survey 71 RequireStopIDInResponse = %v (err %v), want true", strict.RequireStopIDInResponse, err)
+	}
+	if active, listErr := store.Surveys().ListActiveSurveys(ctx, 1, importBase); listErr != nil || len(active) != 2 || !active[1].RequireStopIDInResponse {
+		t.Fatalf("ListActiveSurveys = %+v (%v)", active, listErr)
+	}
+
+	// Pre-transaction validation rejects nonsensical require_stop_id_in_response
+	// combinations and invalid translation statuses without leaving partial rows.
+	badCases := map[string]func(*export.Document){
+		"require_stop_id without show_on_stops": func(d *export.Document) {
+			d.Studies[0].Surveys[0].ShowOnStops = false
+			d.Studies[0].Surveys[0].RequireStopIDInResponse = true
+		},
+		"require_stop_id with show_on_map": func(d *export.Document) {
+			d.Studies[0].Surveys[0].ShowOnStops = true
+			d.Studies[0].Surveys[0].ShowOnMap = true
+			d.Studies[0].Surveys[0].RequireStopIDInResponse = true
+		},
+		"invalid translation status": func(d *export.Document) {
+			d.Alerts[0].Translations[0].Status = "robot"
+		},
+	}
+	for name, mutate := range badCases {
+		badStore := sqlitetest.Open(t)
+		seedImportRegion(t, badStore)
+		badDoc := importDoc()
+		mutate(badDoc)
+		if err := badStore.ValidateImport(ctx, badDoc, importBase); err == nil {
+			t.Errorf("%s: ValidateImport accepted invalid document", name)
+		}
+		if _, err := badStore.Import(ctx, badDoc, importBase); err == nil {
+			t.Errorf("%s: Import accepted invalid document", name)
+		}
+		if _, err := badStore.Alerts().Get(ctx, 4242); err == nil {
+			t.Errorf("%s: rejected import left alert behind", name)
+		}
+	}
+}

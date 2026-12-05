@@ -168,7 +168,10 @@ func (im *importer) translations(a export.Alert) error {
 			}
 			n, err := im.q.ImportAlertTranslation(im.ctx, gen.ImportAlertTranslationParams{
 				AlertID: a.ID, Language: lang, Field: string(f.field), Text: f.text,
-				SourceSha256: alerts.SourceHash(f.source), CreatedAt: im.now, UpdatedAt: im.now,
+				SourceSha256: alerts.SourceHash(f.source),
+				Status:       sql.NullString{String: t.Status, Valid: t.Status != ""},
+				TranslatedAt: timeToNullUnix(t.TranslatedAt),
+				CreatedAt:    im.now, UpdatedAt: im.now,
 			})
 			if err != nil {
 				return fmt.Errorf("sqlite: import alert %d translation %s/%s: %w", a.ID, lang, f.field, err)
@@ -217,6 +220,7 @@ func (im *importer) survey(studyID int64, sv export.Survey) error {
 		StartTime: timeToNullUnix(sv.StartTime), EndTime: timeToNullUnix(sv.EndTime),
 		ShowOnMap: sv.ShowOnMap, ShowOnStops: sv.ShowOnStops, AlwaysVisible: sv.AlwaysVisible,
 		AllowsMultipleResponses: sv.AllowsMultipleResponses,
+		RequireStopIDInResponse: sv.RequireStopIDInResponse,
 		VisibleStopList:         sp.stops, VisibleRouteList: sp.routes,
 		CreatedAt: orNow(sv.CreatedAt, im.now), UpdatedAt: orNow(sv.UpdatedAt, im.now),
 		ImportedAt: im.stamp(),
@@ -476,6 +480,9 @@ func (p *preparedImport) prepareSurveys(doc *export.Document) error {
 	for _, st := range doc.Studies {
 		for _, sv := range st.Surveys {
 			if err := surveys.ValidateWindow(sv.StartTime, sv.EndTime); err != nil {
+				return fmt.Errorf("export: survey %d: %w", sv.ID, err)
+			}
+			if err := surveys.ValidateRequireStopID(sv.RequireStopIDInResponse, sv.ShowOnStops, sv.ShowOnMap); err != nil {
 				return fmt.Errorf("export: survey %d: %w", sv.ID, err)
 			}
 			stops, err := listToNull(sv.VisibleStopList)

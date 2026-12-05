@@ -88,3 +88,72 @@ func TestDocument_IDFloorNotOnTheWire(t *testing.T) {
 		t.Fatalf("IDFloor leaked into the wire format: %s", b)
 	}
 }
+
+// TestValidate_TranslationStatus pins the status values accepted on an
+// exported translation: "machine", "edited", or "" (unknown); anything else
+// fails Validate before a database transaction opens.
+func TestValidate_TranslationStatus(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{"", "machine", "edited"} {
+		d := validDoc()
+		d.Alerts[0].Translations = []export.AlertTranslation{{Language: "es", HeaderText: "h", Status: status}}
+		if err := d.Validate(); err != nil {
+			t.Errorf("status %q rejected: %v", status, err)
+		}
+	}
+	for _, bad := range []string{"robot", " ", "MACHINE"} {
+		d := validDoc()
+		d.Alerts[0].Translations = []export.AlertTranslation{{Language: "es", HeaderText: "h", Status: bad}}
+		if err := d.Validate(); err == nil {
+			t.Errorf("status %q accepted, want error", bad)
+		}
+	}
+}
+
+// TestUnmarshalJSON_ParityFields verifies strict JSON decoding accepts
+// translation provenance (including null) and require_stop_id_in_response
+// while still rejecting unknown fields.
+func TestUnmarshalJSON_ParityFields(t *testing.T) {
+	t.Parallel()
+	raw := `{
+		"format": "sidecar-export/1",
+		"exported_at": "2026-08-28T12:00:00Z",
+		"region_id": 1,
+		"alerts": [{
+			"id": 10, "agency_id": "1", "header_text": "h", "start_time": "2026-08-28T12:00:00Z",
+			"translations": [
+				{"language": "es", "header_text": "hola", "status": "machine", "translated_at": "2026-08-28T11:00:00Z"},
+				{"language": "fr", "header_text": "bonjour", "status": null, "translated_at": null}
+			]
+		}],
+		"studies": [{
+			"id": 20, "name": "s",
+			"surveys": [{
+				"id": 30, "name": "sv", "available": true, "show_on_stops": true,
+				"require_stop_id_in_response": true,
+				"questions": [{"id": 40, "position": 1, "content": {"type": "text", "label_text": "q"}}]
+			}]
+		}]
+	}`
+	var doc export.Document
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if got := doc.Alerts[0].Translations[0]; got.Status != "machine" || got.TranslatedAt == nil {
+		t.Fatalf("es provenance = %+v", got)
+	}
+	if got := doc.Alerts[0].Translations[1]; got.Status != "" || got.TranslatedAt != nil {
+		t.Fatalf("fr null provenance = %+v, want empty/nil", got)
+	}
+	if !doc.Studies[0].Surveys[0].RequireStopIDInResponse {
+		t.Fatal("RequireStopIDInResponse = false, want true")
+	}
+	if err := doc.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+
+	var bad export.Document
+	if err := json.Unmarshal([]byte(`{"format":"sidecar-export/1","region_id":1,"bogus":true}`), &bad); err == nil {
+		t.Fatal("unknown field accepted")
+	}
+}
