@@ -139,8 +139,8 @@ func (q *Queries) ImportAlert(ctx context.Context, arg ImportAlertParams) (int64
 
 const importAlertTranslation = `-- name: ImportAlertTranslation :execrows
 INSERT INTO alert_translations (
-  alert_id, language, field, text, source_sha256, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?)
+  alert_id, language, field, text, source_sha256, status, translated_at, created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (alert_id, language, field) DO NOTHING
 `
 
@@ -150,6 +150,8 @@ type ImportAlertTranslationParams struct {
 	Field        string
 	Text         string
 	SourceSha256 string
+	Status       sql.NullString
+	TranslatedAt sql.NullInt64
 	CreatedAt    int64
 	UpdatedAt    int64
 }
@@ -161,6 +163,8 @@ func (q *Queries) ImportAlertTranslation(ctx context.Context, arg ImportAlertTra
 		arg.Field,
 		arg.Text,
 		arg.SourceSha256,
+		arg.Status,
+		arg.TranslatedAt,
 		arg.CreatedAt,
 		arg.UpdatedAt,
 	)
@@ -319,8 +323,9 @@ const importSurvey = `-- name: ImportSurvey :execrows
 INSERT INTO surveys (
   id, study_id, name, available, start_time, end_time,
   show_on_map, show_on_stops, always_visible, allows_multiple_responses,
-  visible_stop_list, visible_route_list, created_at, updated_at, imported_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  require_stop_id_in_response, visible_stop_list, visible_route_list,
+  created_at, updated_at, imported_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (id) DO NOTHING
 `
 
@@ -335,6 +340,7 @@ type ImportSurveyParams struct {
 	ShowOnStops             bool
 	AlwaysVisible           bool
 	AllowsMultipleResponses bool
+	RequireStopIDInResponse bool
 	VisibleStopList         sql.NullString
 	VisibleRouteList        sql.NullString
 	CreatedAt               int64
@@ -354,6 +360,7 @@ func (q *Queries) ImportSurvey(ctx context.Context, arg ImportSurveyParams) (int
 		arg.ShowOnStops,
 		arg.AlwaysVisible,
 		arg.AllowsMultipleResponses,
+		arg.RequireStopIDInResponse,
 		arg.VisibleStopList,
 		arg.VisibleRouteList,
 		arg.CreatedAt,

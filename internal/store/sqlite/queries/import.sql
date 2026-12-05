@@ -17,8 +17,8 @@ ON CONFLICT (id) DO NOTHING;
 
 -- name: ImportAlertTranslation :execrows
 INSERT INTO alert_translations (
-  alert_id, language, field, text, source_sha256, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?)
+  alert_id, language, field, text, source_sha256, status, translated_at, created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (alert_id, language, field) DO NOTHING;
 
 -- name: ImportStudy :execrows
@@ -30,8 +30,9 @@ ON CONFLICT (id) DO NOTHING;
 INSERT INTO surveys (
   id, study_id, name, available, start_time, end_time,
   show_on_map, show_on_stops, always_visible, allows_multiple_responses,
-  visible_stop_list, visible_route_list, created_at, updated_at, imported_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  require_stop_id_in_response, visible_stop_list, visible_route_list,
+  created_at, updated_at, imported_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (id) DO NOTHING;
 
 -- name: ImportSurveyQuestion :execrows

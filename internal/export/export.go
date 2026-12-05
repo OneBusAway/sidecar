@@ -94,12 +94,16 @@ type Alert struct {
 // AlertTranslation is one language's rendering of an alert. Source* hold
 // the English text the translation was made from, so a translation whose
 // source has since been edited imports as stale rather than current.
+// Status ("machine" | "edited", "" = unknown) and TranslatedAt (nil = unknown)
+// record the translation's provenance.
 type AlertTranslation struct {
-	Language          string `json:"language"`
-	HeaderText        string `json:"header_text"`
-	DescriptionText   string `json:"description_text"`
-	SourceHeader      string `json:"source_header_text"`
-	SourceDescription string `json:"source_description_text"`
+	Language          string     `json:"language"`
+	HeaderText        string     `json:"header_text"`
+	DescriptionText   string     `json:"description_text"`
+	SourceHeader      string     `json:"source_header_text"`
+	SourceDescription string     `json:"source_description_text"`
+	Status            string     `json:"status"`
+	TranslatedAt      *time.Time `json:"translated_at"`
 }
 
 // Study groups surveys.
@@ -124,6 +128,7 @@ type Survey struct {
 	ShowOnStops             bool       `json:"show_on_stops"`
 	AlwaysVisible           bool       `json:"always_visible"`
 	AllowsMultipleResponses bool       `json:"allows_multiple_responses"`
+	RequireStopIDInResponse bool       `json:"require_stop_id_in_response"`
 	VisibleStopList         []string   `json:"visible_stop_list"`
 	VisibleRouteList        []string   `json:"visible_route_list"`
 	CreatedAt               time.Time  `json:"created_at"`
@@ -316,6 +321,9 @@ func (d *Document) validateAlerts() error {
 			lang := strings.ToLower(strings.TrimSpace(t.Language))
 			if lang == "" || lang == "en" {
 				return fmt.Errorf("export: alert %d translation language %q must be a non-English BCP-47 tag", a.ID, t.Language)
+			}
+			if t.Status != "" && t.Status != "machine" && t.Status != "edited" {
+				return fmt.Errorf("export: alert %d translation %q status %q must be machine or edited", a.ID, t.Language, t.Status)
 			}
 			if err := langs.add(fmt.Sprintf("alert %d translation", a.ID), lang); err != nil {
 				return err

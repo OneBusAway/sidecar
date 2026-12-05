@@ -64,6 +64,19 @@ func (q *QuestionDefinition) Validate() error {
 	return nil
 }
 
+// ValidateRequireStopID enforces OBACloud's SurveyData#require_stop_id_sensibility:
+// a stop id can only be required of a survey riders reach from a stop, never
+// from the map.
+func ValidateRequireStopID(require, showOnStops, showOnMap bool) error {
+	if require && !showOnStops {
+		return errors.New("require_stop_id_in_response is only valid if show_on_stops is true")
+	}
+	if require && showOnMap {
+		return errors.New("require_stop_id_in_response is only valid if show_on_map is false")
+	}
+	return nil
+}
+
 // Validate checks the whole document before anything is stored, and
 // normalizes it in place: lists per NormalizeList, and each question per
 // QuestionDefinition.Validate.
@@ -74,13 +87,8 @@ func (d *Definition) Validate() error {
 	if err := ValidateWindow(d.StartTime, d.EndTime); err != nil {
 		return err
 	}
-	// OBACloud's SurveyData#require_stop_id_sensibility: a stop id can only
-	// be required of a survey riders reach from a stop, never from the map.
-	if d.RequireStopIDInResponse && !d.ShowOnStops {
-		return errors.New("require_stop_id_in_response is only valid if show_on_stops is true")
-	}
-	if d.RequireStopIDInResponse && d.ShowOnMap {
-		return errors.New("require_stop_id_in_response is only valid if show_on_map is false")
+	if err := ValidateRequireStopID(d.RequireStopIDInResponse, d.ShowOnStops, d.ShowOnMap); err != nil {
+		return err
 	}
 	d.VisibleStopList = NormalizeList(d.VisibleStopList)
 	d.VisibleRouteList = NormalizeList(d.VisibleRouteList)

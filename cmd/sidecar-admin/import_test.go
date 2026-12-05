@@ -211,3 +211,54 @@ func TestImportCommand_RejectsTrailingArgs(t *testing.T) {
 		t.Fatal("rejected trailing arg still imported the alert")
 	}
 }
+
+// TestImportCommand_ParityFields verifies an export JSON carrying translation
+// provenance and survey require_stop_id_in_response decodes through the strict
+// CLI decoder (DisallowUnknownFields) and persists both via import.
+func TestImportCommand_ParityFields(t *testing.T) {
+	t.Parallel()
+	dbPath, store := newDB(t)
+	seedRegion(t, store.Regions(), 16)
+	raw := `{
+		"format": "sidecar-export/1",
+		"exported_at": "2026-08-01T00:00:00Z",
+		"region_id": 16,
+		"alerts": [{
+			"id": 91, "agency_id": "unitrans", "header_text": "Detour",
+			"start_time": "2026-08-01T00:00:00Z", "published": true,
+			"translations": [
+				{"language": "es", "header_text": "Desvio", "status": "edited", "translated_at": "2026-08-01T00:30:00Z"},
+				{"language": "fr", "header_text": "Detour", "status": null, "translated_at": null}
+			]
+		}],
+		"studies": [{
+			"id": 21, "name": "Stop feedback",
+			"surveys": [{
+				"id": 31, "name": "Stop survey", "available": true,
+				"show_on_stops": true, "show_on_map": false, "require_stop_id_in_response": true,
+				"questions": [{"id": 41, "position": 1, "content": {"type": "text", "label_text": "Feedback?"}}]
+			}]
+		}]
+	}`
+	path := filepath.Join(t.TempDir(), "parity.json")
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := cli(t, dbPath, "import", "--file", path); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	alert, err := store.Alerts().Get(context.Background(), 91)
+	if err != nil || len(alert.Translations) != 2 {
+		t.Fatalf("alert = %+v (%v)", alert, err)
+	}
+	if tr := alert.Translations[0]; tr.Language != "es" || tr.Status != "edited" || tr.TranslatedAt == nil || !tr.TranslatedAt.Equal(time.Date(2026, 8, 1, 0, 30, 0, 0, time.UTC)) {
+		t.Errorf("es provenance = %+v", tr)
+	}
+	if tr := alert.Translations[1]; tr.Language != "fr" || tr.Status != "" || tr.TranslatedAt != nil {
+		t.Errorf("fr provenance = %+v, want unknown", tr)
+	}
+	sv, err := store.Surveys().GetSurvey(context.Background(), 31)
+	if err != nil || !sv.RequireStopIDInResponse {
+		t.Fatalf("survey RequireStopIDInResponse = %v (%v), want true", sv.RequireStopIDInResponse, err)
+	}
+}
