@@ -691,15 +691,34 @@ func groupTranslations(a alerts.Alert) []translationJSON {
 	return out
 }
 
-// newerProvenance reports whether t's provenance supersedes prev's.
+// newerProvenance reports whether t's provenance supersedes prev's. When both
+// rows share the same timestamp (such as a partial edit within the same
+// whole-second SQLite tick, or when both timestamps are nil), "edited" outranks
+// "machine" and any known status outranks unknown so the result does not
+// depend on SQL field ordering.
 func newerProvenance(t, prev alerts.Translation) bool {
 	switch {
+	case t.TranslatedAt == nil && prev.TranslatedAt == nil:
+		return provenanceRank(t.Status) > provenanceRank(prev.Status)
 	case t.TranslatedAt == nil:
-		return prev.TranslatedAt == nil && prev.Status == "" && t.Status != ""
+		return false
 	case prev.TranslatedAt == nil:
 		return true
+	case t.TranslatedAt.Equal(*prev.TranslatedAt):
+		return provenanceRank(t.Status) > provenanceRank(prev.Status)
 	default:
 		return t.TranslatedAt.After(*prev.TranslatedAt)
+	}
+}
+
+func provenanceRank(status string) int {
+	switch status {
+	case alerts.TranslationEdited:
+		return 2
+	case alerts.TranslationMachine:
+		return 1
+	default:
+		return 0
 	}
 }
 
