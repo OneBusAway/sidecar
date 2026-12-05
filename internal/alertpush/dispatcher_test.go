@@ -713,9 +713,102 @@ func TestDispatcherMaskedRejectionsStillCount(t *testing.T) {
 		t.Fatal(err)
 	}
 	submittedRows, _ := f.store.Deliveries().Count(context.Background(), deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusSubmitted)})
-	if final.SubmittedCount != 1 || submittedRows != final.SubmittedCount || failedRows != 1 {
-		t.Errorf("push submitted %d; rows submitted %d failed %d -- want them to agree (1/1)", final.SubmittedCount, submittedRows, failedRows)
+	if final.SubmittedCount != 1 || final.FailedCount != 1 || submittedRows != final.SubmittedCount || failedRows != final.FailedCount {
+		t.Errorf("push submitted=%d failed=%d; rows submitted=%d failed=%d -- want them to agree (1/1)",
+			final.SubmittedCount, final.FailedCount, submittedRows, failedRows)
 	}
+}
+
+// TestDispatcherMultipleMaskedRejectionsDoNotCollide verifies that when
+// gorush masks multiple rejected tokens in the same batch (including short
+// tokens masking identically to "**********"), inline accounting attributes each
+// to a distinct batch token instead of colliding on sha256("**********") in
+// alert_push_failures, and stays idempotent if the page is resumed.
+func TestDispatcherMultipleMaskedRejectionsDoNotCollide(t *testing.T) {
+	sender := funcBatchSender{fn: func(_ context.Context, _ push.Notification, _ string) (push.BatchResult, error) {
+		return push.BatchResult{Rejected: []push.Rejection{
+			{Token: "**********", Reason: "BadDeviceToken"},
+			{Token: "**********", Reason: "Unregistered"},
+		}}, nil
+	}}
+
+	t.Run("single send attributes each masked rejection distinctly", func(t *testing.T) {
+		f := newFixture(t)
+		a := f.alert(t, true, false)
+		for _, tok := range []string{"tok-one", "tok-two", "tok-three"} {
+			f.register(t, tok, false)
+		}
+		p, err := f.enq.Enqueue(context.Background(), a.ID, alertpush.AudienceAll, nil, base)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		now := base
+		d := newDispatcher(f, sender, &now)
+		d.Deliveries = deliveries.NewRecorder(f.store.Deliveries(), func() time.Time { return now }, nil)
+		d.Deliveries.Start()
+		d.RunOnce(context.Background())
+		d.Deliveries.Flush()
+
+		final, err := f.store.AlertPushes().Get(context.Background(), p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if final.DeviceCount != 3 || final.SubmittedCount != 1 || final.FailedCount != 2 {
+			t.Fatalf("push counts = (devices=%d, submitted=%d, failed=%d), want (3, 1, 2)",
+				final.DeviceCount, final.SubmittedCount, final.FailedCount)
+		}
+		if len(final.FailureReasons) != 2 {
+			t.Fatalf("FailureReasons = %+v, want both distinct reasons kept", final.FailureReasons)
+		}
+		failedRows, _ := f.store.Deliveries().Count(context.Background(), deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusFailed)})
+		submittedRows, _ := f.store.Deliveries().Count(context.Background(), deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusSubmitted)})
+		if submittedRows != 1 || failedRows != 2 {
+			t.Errorf("delivery rows = (submitted=%d, failed=%d), want (1, 2)", submittedRows, failedRows)
+		}
+	})
+
+	t.Run("resumed page dedups attributed tokens", func(t *testing.T) {
+		f := newFixture(t)
+		a := f.alert(t, true, false)
+		for _, tok := range []string{"tok-one", "tok-two", "tok-three"} {
+			f.register(t, tok, false)
+		}
+		p, err := f.enq.Enqueue(context.Background(), a.ID, alertpush.AudienceAll, nil, base)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		now := base
+		spy := &attemptSpyRepo{Repository: f.store.AlertPushes(), advErr: errors.New("temporary sqlite error")}
+		d := newDispatcher(f, sender, &now)
+		d.Repo = spy
+		d.Deliveries = deliveries.NewRecorder(f.store.Deliveries(), func() time.Time { return now }, nil)
+		d.Deliveries.Start()
+
+		// First run: AdvanceCursor fails, so cursor stays at 0 for a resume.
+		d.RunOnce(context.Background())
+		// Resume on reclaim: same deterministic batch tokens must dedup cleanly.
+		spy.advErr = nil
+		now = now.Add(alertpush.StuckAfter + time.Minute)
+		d.RunOnce(context.Background())
+		d.Deliveries.Flush()
+
+		final, err := f.store.AlertPushes().Get(context.Background(), p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if final.DeviceCount != 3 || final.SubmittedCount != 1 || final.FailedCount != 2 {
+			t.Fatalf("push counts = (devices=%d, submitted=%d, failed=%d), want (3, 1, 2)",
+				final.DeviceCount, final.SubmittedCount, final.FailedCount)
+		}
+		// Each of the two send attempts records 3 delivery rows (1 submitted, 2 failed).
+		failedRows, _ := f.store.Deliveries().Count(context.Background(), deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusFailed)})
+		submittedRows, _ := f.store.Deliveries().Count(context.Background(), deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusSubmitted)})
+		if submittedRows != 2 || failedRows != 4 {
+			t.Errorf("delivery rows across two attempts = (submitted=%d, failed=%d), want (2, 4)", submittedRows, failedRows)
+		}
+	})
 }
 
 // maskingSender rejects one token per batch, reporting it masked the way

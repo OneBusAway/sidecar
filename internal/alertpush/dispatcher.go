@@ -244,18 +244,20 @@ func (d *Dispatcher) sendPage(ctx context.Context, log *slog.Logger, p Push, pag
 			Tokens: tokens, Platform: k.platform, Sandbox: k.sandbox,
 			Title: msg.Title, Message: msg.Body,
 		}, notifID)
-		d.Deliveries.MarkAlert(p.ID, BatchOutcomes(tokens, res, err))
 		if err != nil {
+			d.Deliveries.MarkAlert(p.ID, BatchOutcomes(tokens, res, err))
 			return submitted, err
 		}
-		for _, rej := range res.Rejected {
+		failures := resolveBatchFailures(tokens, res)
+		d.Deliveries.MarkAlert(p.ID, failureOutcomes(failures))
+		for _, f := range failures {
 			// The error names only the push id; RecordFailure never puts a
 			// token in its error strings (design spec §2.8).
-			if _, err := d.Repo.RecordFailure(ctx, p.ID, rej.Token, CleanFailureReason(rej.Reason), d.Now()); err != nil {
-				log.Warn("alertpush: record inline rejection", "err", err)
+			if _, recErr := d.Repo.RecordFailure(ctx, p.ID, f.token, f.reason, d.Now()); recErr != nil {
+				log.Warn("alertpush: record inline rejection", "err", recErr)
 			}
 		}
-		submitted += int64(len(tokens) - len(res.Rejected))
+		submitted += int64(len(tokens) - len(failures))
 	}
 	return submitted, nil
 }
@@ -284,6 +286,62 @@ func (d *Dispatcher) recordBatch(p Push, platform push.Platform, tokens []string
 	d.Deliveries.Record(rows...)
 }
 
+type resolvedFailure struct {
+	token  string
+	reason string
+}
+
+// resolveBatchFailures maps inline gorush rejections to concrete tokens in the
+// sent batch and cleans their failure reasons. Explicit rejections matching a
+// batch token keep their own token; masked or unmatched rejections are
+// attributed one-for-one to otherwise-unrejected tokens in batch order so both
+// push_deliveries and alert_push_failures stay consistent and never collide on
+// a masked placeholder string.
+func resolveBatchFailures(tokens []string, res push.BatchResult) []resolvedFailure {
+	inBatch := make(map[string]bool, len(tokens))
+	for _, tok := range tokens {
+		inBatch[tok] = true
+	}
+	var failures []resolvedFailure
+	rejected := make(map[string]bool, len(res.Rejected))
+	var masked []string
+	for _, rej := range res.Rejected {
+		switch {
+		case push.IsMaskedToken(rej.Token) || !inBatch[rej.Token]:
+			masked = append(masked, rej.Reason)
+		case !rejected[rej.Token]:
+			rejected[rej.Token] = true
+			failures = append(failures, resolvedFailure{
+				token:  rej.Token,
+				reason: CleanFailureReason(rej.Reason),
+			})
+		}
+	}
+	for _, tok := range tokens {
+		if len(masked) == 0 {
+			break
+		}
+		if rejected[tok] {
+			continue
+		}
+		rejected[tok] = true
+		failures = append(failures, resolvedFailure{
+			token:  tok,
+			reason: CleanFailureReason(masked[0]),
+		})
+		masked = masked[1:]
+	}
+	return failures
+}
+
+func failureOutcomes(failures []resolvedFailure) []deliveries.TokenOutcome {
+	var out []deliveries.TokenOutcome
+	for _, f := range failures {
+		out = append(out, deliveries.TokenOutcome{Hash: deliveries.TokenHash(f.token), Status: deliveries.StatusFailed, Reason: f.reason})
+	}
+	return out
+}
+
 // BatchOutcomes is what a batch's gorush answer means for each token's
 // delivery row: every token errored when the request failed; otherwise a
 // rejected token failed with its reason, and the rest stay submitted (and
@@ -302,34 +360,7 @@ func BatchOutcomes(tokens []string, res push.BatchResult, sendErr error) []deliv
 		}
 		return out
 	}
-	inBatch := make(map[string]bool, len(tokens))
-	for _, tok := range tokens {
-		inBatch[tok] = true
-	}
-	var out []deliveries.TokenOutcome
-	rejected := make(map[string]bool, len(res.Rejected))
-	var masked []string
-	for _, rej := range res.Rejected {
-		switch {
-		case push.IsMaskedToken(rej.Token) || !inBatch[rej.Token]:
-			masked = append(masked, rej.Reason)
-		case !rejected[rej.Token]:
-			rejected[rej.Token] = true
-			out = append(out, deliveries.TokenOutcome{Hash: deliveries.TokenHash(rej.Token), Status: deliveries.StatusFailed, Reason: CleanFailureReason(rej.Reason)})
-		}
-	}
-	for _, tok := range tokens {
-		if len(masked) == 0 {
-			break
-		}
-		if rejected[tok] {
-			continue
-		}
-		rejected[tok] = true
-		out = append(out, deliveries.TokenOutcome{Hash: deliveries.TokenHash(tok), Status: deliveries.StatusFailed, Reason: CleanFailureReason(masked[0])})
-		masked = masked[1:]
-	}
-	return out
+	return failureOutcomes(resolveBatchFailures(tokens, res))
 }
 
 // recordAttempt counts one failed attempt -- a transport error, or a store
