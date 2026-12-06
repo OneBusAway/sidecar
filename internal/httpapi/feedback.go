@@ -142,6 +142,8 @@ func (h *feedbackHandler) receive(w http.ResponseWriter, r *http.Request) {
 func (h *feedbackHandler) recordAlertPushFailure(r *http.Request, fb gorushFeedback) {
 	// Now is guaranteed by both blocks that register this route, but a nil
 	// clock must not turn accounting into a panic on a live webhook.
+	// Count masked bounces too: gorush preserves the middle of real tokens,
+	// and RecordFailure hashes the reported token without a delivery lookup.
 	if fb.Token == "" || h.deps.AlertPushes == nil || h.deps.Now == nil {
 		return
 	}

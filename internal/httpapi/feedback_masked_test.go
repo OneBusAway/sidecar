@@ -2,13 +2,18 @@ package httpapi_test
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/sidecar/internal/alertpush"
+	"github.com/OneBusAway/sidecar/internal/deliveries"
 	"github.com/OneBusAway/sidecar/internal/httpapi"
+	"github.com/OneBusAway/sidecar/internal/pushreg"
 	"github.com/OneBusAway/sidecar/internal/store/sqlitetest"
 )
 
@@ -43,5 +48,85 @@ func TestFeedbackMaskedTokenWarnsOnce(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "level=ERROR") {
 		t.Fatalf("warning is not loud: %s", logs.String())
+	}
+}
+
+// TestFeedbackCountsMaskedAlertPushFailures verifies that distinct masked
+// bounces count toward the alert push total and that alarms update by notif_id.
+func TestFeedbackCountsMaskedAlertPushFailures(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := sqlitetest.Open(t)
+	putRegion(t, store.Regions(), 1)
+	alertID := publishAlert(t, store.Alerts(), 1, "Route 40 detour", false)
+	tokens := []string{strings.Repeat("a", 64), strings.Repeat("b", 64)}
+	for _, tok := range tokens {
+		if err := store.PushRegs().Upsert(ctx, pushreg.Upsert{RegionID: 1, Token: tok, OperatingSystem: "ios"}, base); err != nil {
+			t.Fatal(err)
+		}
+	}
+	enq := &alertpush.Enqueuer{Repo: store.AlertPushes(), Alerts: store.Alerts(), PushRegs: store.PushRegs()}
+	p, err := enq.Enqueue(ctx, alertID, alertpush.AudienceAll, nil, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.AlertPushes().SetDeviceCount(ctx, p.ID, 2, base); err != nil {
+		t.Fatal(err)
+	}
+	pushID := p.ID
+	if recErr := store.Deliveries().Record(ctx, []deliveries.Delivery{
+		{RegionID: 1, Kind: deliveries.KindAlarm, Platform: deliveries.PlatformIOS, Status: deliveries.StatusSubmitted, NotifID: "delivery:alarm:a1"},
+		{RegionID: 1, Kind: deliveries.KindAlert, Platform: deliveries.PlatformIOS, Status: deliveries.StatusSubmitted, AlertPushID: &pushID, TokenHash: deliveries.TokenHash(tokens[0])},
+		{RegionID: 1, Kind: deliveries.KindAlert, Platform: deliveries.PlatformIOS, Status: deliveries.StatusSubmitted, AlertPushID: &pushID, TokenHash: deliveries.TokenHash(tokens[1])},
+	}, base); recErr != nil {
+		t.Fatal(recErr)
+	}
+
+	rec := deliveries.NewRecorder(store.Deliveries(), func() time.Time { return base.Add(time.Minute) }, nil)
+	rec.Start()
+	t.Cleanup(func() { rec.Close(context.Background()) })
+	var logs bytes.Buffer
+	h := httpapi.NewRouter(httpapi.Deps{
+		PushRegs:         store.PushRegs(),
+		AlertPushes:      store.AlertPushes(),
+		Deliveries:       store.Deliveries(),
+		DeliveryRecorder: rec,
+		Regions:          store.Regions(),
+		Now:              func() time.Time { return base.Add(time.Minute) },
+		Logger:           slog.New(slog.NewTextHandler(&logs, nil)),
+	})
+
+	mask := func(token string) string {
+		return "**********" + token[10:len(token)-10] + "**********"
+	}
+	for _, token := range tokens {
+		feedbackOK(t, h, "masked alert bounce", fmt.Sprintf(`{"type":"failed-push","platform":"ios","token":%q,"error":"Unregistered","notif_id":%q}`, mask(token), alertpush.NotifID(p.ID)))
+	}
+	feedbackOK(t, h, "masked alarm bounce", fmt.Sprintf(`{"type":"failed-push","platform":"ios","token":%q,"error":"Unregistered","notif_id":"delivery:alarm:a1"}`, mask(tokens[0])))
+	rec.Flush()
+
+	gotPush, err := store.AlertPushes().Get(ctx, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotPush.FailedCount != 2 {
+		t.Errorf("alert push failed count = %d, want 2", gotPush.FailedCount)
+	}
+	alertFailed, err := store.Deliveries().Count(ctx, deliveries.Filter{RegionID: 1, Kind: deliveries.KindAlert, Status: string(deliveries.StatusFailed)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if alertFailed != 0 {
+		t.Errorf("alert delivery failed count = %d, want 0", alertFailed)
+	}
+	alarmFailed, err := store.Deliveries().Count(ctx, deliveries.Filter{RegionID: 1, Kind: deliveries.KindAlarm, Status: string(deliveries.StatusFailed)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if alarmFailed != 1 {
+		t.Errorf("alarm delivery failed count = %d, want 1 (notif_id-keyed flip must still run)", alarmFailed)
+	}
+	if n := strings.Count(logs.String(), "GORUSH_LOG_HIDE_TOKEN"); n != 1 {
+		t.Errorf("masked-token warnings = %d, want 1", n)
 	}
 }
