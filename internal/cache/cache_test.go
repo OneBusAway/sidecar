@@ -89,6 +89,76 @@ func TestErrorsAreNotCached(t *testing.T) {
 	}
 }
 
+// With RememberFailures, a failed fetch is replayed -- not refetched -- until
+// the failure TTL passes, and the replay is distinguishable from the fresh
+// failure while still matching the original error.
+func TestRememberFailuresReplaysWithoutRefetching(t *testing.T) {
+	clk := newClock()
+	c := New[int](time.Minute, 8, time.Second, clk.Now).RememberFailures(10 * time.Second)
+	var calls atomic.Int64
+	boom := errors.New("boom")
+	fail := true
+	fetch := func(context.Context) (int, error) {
+		calls.Add(1)
+		if fail {
+			return 0, boom
+		}
+		return 7, nil
+	}
+
+	_, err := c.Get(context.Background(), "k", fetch)
+	if !errors.Is(err, boom) || errors.Is(err, ErrRecentFailure) {
+		t.Fatalf("first Get err = %v, want the bare fetch failure", err)
+	}
+
+	// The upstream has recovered, but the failure is still held.
+	fail = false
+	clk.Advance(10*time.Second - time.Nanosecond)
+	_, err = c.Get(context.Background(), "k", fetch)
+	if !errors.Is(err, ErrRecentFailure) || !errors.Is(err, boom) {
+		t.Fatalf("Get inside the failure TTL err = %v, want ErrRecentFailure wrapping boom", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("fetch called %d times inside the failure TTL, want 1", calls.Load())
+	}
+
+	// A different key is unaffected.
+	if got, err := c.Get(context.Background(), "other", fetch); err != nil || got != 7 {
+		t.Fatalf("Get(other) = %d, %v; want 7, nil", got, err)
+	}
+
+	// At the boundary the failure has expired (same inclusive rule as values)
+	// and the next Get fetches, then caches the value for the full ttl.
+	clk.Advance(time.Nanosecond)
+	if got, err := c.Get(context.Background(), "k", fetch); err != nil || got != 7 {
+		t.Fatalf("Get after the failure TTL = %d, %v; want 7, nil", got, err)
+	}
+	clk.Advance(time.Minute - time.Nanosecond)
+	if got, err := c.Get(context.Background(), "k", fetch); err != nil || got != 7 {
+		t.Fatalf("Get within the value ttl = %d, %v; want 7, nil", got, err)
+	}
+	if calls.Load() != 3 {
+		t.Errorf("fetch called %d times in total, want 3", calls.Load())
+	}
+}
+
+// Remembered failures count against maxEntries like values do, so an
+// attacker-chosen stream of failing keys cannot grow the cache.
+func TestRememberedFailuresRespectTheEntryCap(t *testing.T) {
+	clk := newClock()
+	c := New[int](time.Minute, 2, time.Second, clk.Now).RememberFailures(10 * time.Second)
+	fetch := func(context.Context) (int, error) { return 0, errors.New("boom") }
+
+	for _, k := range []string{"a", "b", "c", "d"} {
+		if _, err := c.Get(context.Background(), k, fetch); err == nil {
+			t.Fatalf("Get(%s) succeeded, want failure", k)
+		}
+	}
+	if c.Len() != 2 {
+		t.Errorf("Len = %d, want 2", c.Len())
+	}
+}
+
 // A burst of keystrokes on a cold cache must cost one upstream call.
 func TestSingleflightCollapsesConcurrentGets(t *testing.T) {
 	clk := newClock()
@@ -277,14 +347,14 @@ func TestStoreSameKeyTwiceDoesNotOrphanEntry(t *testing.T) {
 	clk := newClock()
 	c := New[int](time.Minute, 8, time.Second, clk.Now)
 
-	c.store("a", 1)
-	c.store("a", 2)
+	c.store("a", 1, nil)
+	c.store("a", 2, nil)
 
 	if c.Len() != 1 {
 		t.Fatalf("Len = %d, want 1 (storing the same key twice must not grow the entry list)", c.Len())
 	}
-	got, ok := c.lookup("a")
-	if !ok || got != 2 {
+	got, ok, err := c.lookup("a")
+	if !ok || err != nil || got != 2 {
 		t.Fatalf("lookup(a) = (%d, %v), want (2, true)", got, ok)
 	}
 }

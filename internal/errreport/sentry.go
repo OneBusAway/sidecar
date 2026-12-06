@@ -71,10 +71,27 @@ func (s *Sentry) Report(_ context.Context, msg string, attrs map[string]any) {
 		ev.Level = sentry.LevelFatal
 		ev.Exception = []sentry.Exception{{Type: "panic", Value: fmt.Sprint(p)}}
 	}
-	ev.Contexts = map[string]sentry.Context{"log": attrs}
+	ev.Contexts = map[string]sentry.Context{"log": contextAttrs(attrs)}
 	if s.hub.CaptureEvent(ev) == nil {
 		s.diag.Warn("errreport: sentry refused event", "msg", msg)
 	}
+}
+
+// contextAttrs returns attrs in a form that survives the JSON encoding of a
+// Sentry context. An error value has no exported fields, so encoding/json
+// writes it as {} -- which is what every event's "err" showed in Sentry,
+// leaving the exception title as the only copy of the text. Errors are
+// replaced by their message; everything else passes through. attrs itself
+// is not modified.
+func contextAttrs(attrs map[string]any) map[string]any {
+	out := make(map[string]any, len(attrs))
+	for k, v := range attrs {
+		if e, ok := v.(error); ok {
+			v = fmt.Sprint(e)
+		}
+		out[k] = v
+	}
+	return out
 }
 
 // Flush blocks until queued events are sent or timeout elapses; call it on

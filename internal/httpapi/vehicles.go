@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/OneBusAway/sidecar/internal/errreport"
 	"github.com/OneBusAway/sidecar/internal/obaapi"
 )
 
@@ -40,8 +39,9 @@ func (h *vehiclesHandler) search(w http.ResponseWriter, r *http.Request) {
 			// from cache.Get (the upstream fetch itself is detached from the
 			// caller): routine traffic on a search-as-you-type endpoint, so
 			// Warn. A DeadlineExceeded can only be the upstream's own timeout
-			// or a cache budget elapsing -- a real failure, so Error.
-			h.deps.Logger.Log(ctx, errreport.CancelLevel(ctx, err), "httpapi: vehicle search", "region_id", region.ID, "err", err)
+			// or a cache budget elapsing -- a real failure, so Error, except
+			// for the replays of it that follow (see upstreamLogLevel).
+			h.deps.Logger.Log(ctx, upstreamLogLevel(ctx, err), "httpapi: vehicle search", "region_id", region.ID, "err", err)
 		}
 		w.WriteHeader(http.StatusBadGateway)
 		return

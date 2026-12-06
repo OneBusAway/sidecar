@@ -12,6 +12,7 @@ import (
 	"container/list"
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -24,6 +25,12 @@ import (
 // silent zero value on a broken invariant would be worse than an error.
 var errUnexpectedType = errors.New("cache: value has unexpected type")
 
+// ErrRecentFailure marks an error replayed from a remembered failure rather
+// than produced by a fetch: no upstream call was made for this Get. Only a
+// cache built with RememberFailures returns it. The original failure is
+// wrapped alongside, so errors.Is still matches whatever the fetch returned.
+var ErrRecentFailure = errors.New("cache: not retrying yet after a recent failure")
+
 // Cache memoizes one value per key for a fixed TTL. It is safe for concurrent
 // use.
 //
@@ -35,6 +42,9 @@ type Cache[V any] struct {
 	maxEntries int
 	budget     time.Duration
 	now        func() time.Time
+	// failureTTL is how long a failed fetch is remembered; zero (the
+	// default) means failures are never remembered. See RememberFailures.
+	failureTTL time.Duration
 
 	group singleflight.Group
 
@@ -44,9 +54,14 @@ type Cache[V any] struct {
 	order *list.List
 }
 
+// entry is one remembered outcome: a value, or (err != nil) a failure,
+// already wrapped in ErrRecentFailure, held for the failure TTL. Failures
+// share the list and the cap with values so that remembering them cannot grow
+// the cache past maxEntries.
 type entry[V any] struct {
 	key     string
 	value   V
+	err     error
 	expires time.Time
 }
 
@@ -66,11 +81,26 @@ func New[V any](ttl time.Duration, maxEntries int, budget time.Duration, now fun
 	}
 }
 
+// RememberFailures makes the cache hold a failed fetch for d: until d has
+// passed, Get for that key returns the failure wrapped in ErrRecentFailure
+// without calling fetch, so a down or rate-limiting upstream is not retried
+// by every caller. It returns c so it can be chained onto New, and must be
+// called before the cache is shared between goroutines.
+//
+// d should be short: it is also how long callers keep failing after the
+// upstream has recovered, which is why failures never last the full ttl.
+func (c *Cache[V]) RememberFailures(d time.Duration) *Cache[V] {
+	c.failureTTL = d
+	return c
+}
+
 // Get returns the cached value for key, or calls fetch and stores the result.
 //
 // Concurrent Gets for the same key while a fetch is in flight share that one
-// fetch. Errors are returned to every waiter and are never cached: caching a
-// failure would turn a brief upstream blip into an outage lasting a full ttl.
+// fetch. Errors are returned to every waiter and, by default, are never
+// cached: caching a failure for the full ttl would turn a brief upstream blip
+// into an outage that long. RememberFailures opts in to a separate, short
+// hold.
 //
 // Context handling is the subtle part, because two requirements pull against
 // each other. A caller whose request is cancelled must stop waiting; the
@@ -85,8 +115,8 @@ func New[V any](ttl time.Duration, maxEntries int, budget time.Duration, now fun
 // single "right" caller to attribute a shared fetch to, and the alternative
 // (no values at all) is no more correct.
 func (c *Cache[V]) Get(ctx context.Context, key string, fetch func(context.Context) (V, error)) (V, error) {
-	if v, ok := c.lookup(key); ok {
-		return v, nil
+	if v, ok, err := c.lookup(key); ok {
+		return v, err
 	}
 
 	ch := c.group.DoChan(key, func() (any, error) {
@@ -97,8 +127,8 @@ func (c *Cache[V]) Get(ctx context.Context, key string, fetch func(context.Conte
 		// a sleep in the caller -- turns "usually one upstream call" into
 		// "always one," because a late arrival now costs a mutex lock
 		// instead of a second fetch.
-		if v, ok := c.lookup(key); ok {
-			return v, nil
+		if v, ok, err := c.lookup(key); ok {
+			return v, err
 		}
 
 		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.budget)
@@ -106,9 +136,17 @@ func (c *Cache[V]) Get(ctx context.Context, key string, fetch func(context.Conte
 
 		v, err := fetch(fetchCtx)
 		if err != nil {
+			// The waiters on this fetch get the failure itself; only later
+			// Gets get the ErrRecentFailure replay.
+			// The zero value is stored, not whatever fetch returned beside
+			// its error, so a replay never hands back a partial value.
+			if c.failureTTL > 0 {
+				var zero V
+				c.store(key, zero, fmt.Errorf("%w: %w", ErrRecentFailure, err))
+			}
 			return nil, err
 		}
-		c.store(key, v)
+		c.store(key, v, nil)
 		return v, nil
 	})
 
@@ -136,30 +174,39 @@ func (c *Cache[V]) Len() int {
 	return c.order.Len()
 }
 
-func (c *Cache[V]) lookup(key string) (V, bool) {
+// lookup reports the live entry for key. The bool is false on a miss; on a hit
+// exactly one of the value and the error is meaningful, the error being a
+// remembered failure already wrapped in ErrRecentFailure.
+func (c *Cache[V]) lookup(key string) (V, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	var zero V
 	el, ok := c.items[key]
 	if !ok {
-		return zero, false
+		return zero, false, nil
 	}
 	e, ok := el.Value.(*entry[V])
 	if !ok {
 		// A broken invariant, not a miss: without removing it, every future
 		// lookup would re-hit this same non-*entry[V] element forever.
 		c.removeLocked(el)
-		return zero, false
+		return zero, false, nil
 	}
 	if !c.now().Before(e.expires) {
 		c.removeLocked(el)
-		return zero, false
+		return zero, false, nil
 	}
-	return e.value, true
+	return e.value, true, e.err
 }
 
-func (c *Cache[V]) store(key string, v V) {
+// store records one fetch outcome for key: v for the ttl when err is nil,
+// else the failure for the failure TTL.
+func (c *Cache[V]) store(key string, v V, err error) {
+	ttl := c.ttl
+	if err != nil {
+		ttl = c.failureTTL
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -170,25 +217,24 @@ func (c *Cache[V]) store(key string, v V) {
 	c.items[key] = c.order.PushBack(&entry[V]{
 		key:     key,
 		value:   v,
-		expires: c.now().Add(c.ttl),
+		err:     err,
+		expires: c.now().Add(ttl),
 	})
 }
 
 // evictLocked makes room for one insert by dropping the oldest entry.
 //
-// Oldest-first is also expired-first here, but only as a consequence of one
-// invariant: every entry shares a single cache-wide ttl, and store always
-// stamps a new entry's expiry as c.now().Add(c.ttl) off a monotonic,
-// non-decreasing clock. That pins insertion order and expiry order to the
-// same sequence, so the front of the list is always both the oldest entry
-// and, if anything in the cache has expired, the first one that did. A
-// second pass that specifically hunts for expired entries would therefore
-// never find one this oldest-first loop hadn't already reached -- it would
-// just be a slower path to the identical answer, which is why there isn't
-// one. That equivalence breaks the moment ttl becomes per-entry instead of
-// per-cache: an entry stored later with a shorter ttl could expire before
-// an older entry with a longer one, and oldest-first alone would then evict
-// the wrong one.
+// Oldest-first is also expired-first for values: they share one cache-wide
+// ttl and store stamps expiry off a non-decreasing clock, so insertion order
+// and expiry order are the same sequence, and a second pass hunting for
+// expired values would never find one this loop had not already reached.
+//
+// Remembered failures (RememberFailures) break that equivalence, since they
+// expire sooner than values stored before them: a full cache can evict a
+// live value while an expired failure sits further back. That costs one
+// refetch and nothing else -- lookup never serves an expired entry -- and a
+// failure is at most one entry per key, so it is accepted here rather than
+// paid for with an expiry scan on every insert.
 func (c *Cache[V]) evictLocked() {
 	for c.order.Len() >= c.maxEntries {
 		front := c.order.Front()

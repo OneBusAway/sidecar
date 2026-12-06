@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/OneBusAway/sidecar/internal/errreport"
 	"github.com/OneBusAway/sidecar/internal/weather"
 )
 
@@ -59,14 +58,14 @@ func (h *weatherHandler) forecast(w http.ResponseWriter, r *http.Request) {
 		// ErrNoProvider gets its own message and stays at Warn: it fires on
 		// every request to an unconfigured deployment, and the boot-time
 		// warning (cmd/sidecar) already told the operator once. Everything
-		// else routes through errreport.CancelLevel like vehicles.go, so a
-		// client disconnecting mid-request (context.Canceled from cache.Get)
-		// is routine traffic, not a page-worthy Error.
+		// else routes through upstreamLogLevel like vehicles.go, so a client
+		// disconnecting mid-request (context.Canceled from cache.Get) is
+		// routine traffic, not a page-worthy Error.
 		switch {
 		case errors.Is(err, weather.ErrNoProvider):
 			h.deps.Logger.Warn("httpapi: weather not configured", "region_id", region.ID)
 		default:
-			h.deps.Logger.Log(ctx, errreport.CancelLevel(ctx, err), "httpapi: weather fetch", "region_id", region.ID, "err", err)
+			h.deps.Logger.Log(ctx, upstreamLogLevel(ctx, err), "httpapi: weather fetch", "region_id", region.ID, "err", err)
 		}
 		h.writeUnavailable(w)
 		return

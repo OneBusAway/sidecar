@@ -428,6 +428,35 @@ func TestWeatherLogsCancellationAtWarnOnly(t *testing.T) {
 	}
 }
 
+// TestWeatherReplayedFailureLogsAtWarn: with the weather cache remembering
+// failures, the request that hit the provider logs at Error and the next one
+// is still 403 but makes no provider call and logs at Warn.
+func TestWeatherReplayedFailureLogsAtWarn(t *testing.T) {
+	regs := newTestRegions(t, weatherRegion())
+	now := func() time.Time { return time.Date(2026, 1, 9, 15, 0, 0, 0, time.UTC) }
+	var buf bytes.Buffer
+	provider := &fakeProvider{err: errors.New("upstream exploded")}
+	svc := weather.NewService(provider,
+		cache.New[weather.Snapshot](30*time.Minute, 8, 5*time.Second, now).RememberFailures(30*time.Second))
+	srv := NewRouter(Deps{Regions: regs, Weather: svc, Now: now, Logger: slog.New(slog.NewTextHandler(&buf, nil))})
+
+	for i, want := range []struct{ level, notLevel string }{
+		{"level=ERROR", "level=WARN"},
+		{"level=WARN", "level=ERROR"},
+	} {
+		buf.Reset()
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/regions/1/weather", nil))
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("request %d: status = %d, want 403", i+1, rec.Code)
+		}
+		assertLevel(t, buf.String(), want.level, want.notLevel)
+	}
+	if got := provider.calls.Load(); got != 1 {
+		t.Errorf("provider called %d times, want 1", got)
+	}
+}
+
 // The shipped apps request ".json" (Rails-style); it must behave exactly like
 // the bare path in every outcome, including the deliberate 403 and the 404.
 func TestWeatherJSONAliasMatchesBare(t *testing.T) {

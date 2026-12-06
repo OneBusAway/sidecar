@@ -86,6 +86,15 @@ const (
 	weatherEntries = 256
 	weatherBudget  = 5 * time.Second
 
+	// upstreamFailureTTL is how long a failed fleet or weather fetch is
+	// replayed instead of retried. Without it every request during an
+	// upstream outage dialled the dead host again and logged another Error:
+	// 509 Sentry events from one region's OBA server being down (SIDECAR-6),
+	// since vehicle search fires per keystroke. 30 seconds bounds that to
+	// about two fetches a minute, and is how long riders keep seeing the
+	// failure after the upstream recovers.
+	upstreamFailureTTL = 30 * time.Second
+
 	// alarmCheckInterval is the alarm scheduler's cycle cadence (spec §5.3).
 	alarmCheckInterval = time.Minute
 	// alertPushInterval is the alert push dispatcher's tick (design spec
@@ -476,7 +485,7 @@ func buildDeps(store *sqlite.Store, logger *slog.Logger, obaAPIKey, pirateKey, w
 	obaClient := obaapi.New(obaAPIKey, http.DefaultClient, logger)
 	vehicleSvc := vehicles.NewService(
 		obaClient,
-		cache.New[[]obaapi.Vehicle](fleetTTL, fleetEntries, fleetBudget, time.Now),
+		cache.New[[]obaapi.Vehicle](fleetTTL, fleetEntries, fleetBudget, time.Now).RememberFailures(upstreamFailureTTL),
 		cache.New[[]vehicles.Match](queryTTL, queryEntries, queryBudget, time.Now),
 		logger,
 	)
@@ -497,7 +506,7 @@ func buildDeps(store *sqlite.Store, logger *slog.Logger, obaAPIKey, pirateKey, w
 	// construction would need its own nil-Cache branch inside Service for no
 	// behavioural gain.
 	weatherSvc := weather.NewService(provider,
-		cache.New[weather.Snapshot](weatherTTL, weatherEntries, weatherBudget, time.Now))
+		cache.New[weather.Snapshot](weatherTTL, weatherEntries, weatherBudget, time.Now).RememberFailures(upstreamFailureTTL))
 
 	return httpapi.Deps{
 		Alerts:           store.Alerts(),

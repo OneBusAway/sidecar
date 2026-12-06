@@ -170,10 +170,11 @@ const (
 // (app-modules ApiKeyPermissionServiceImpl.getPermission). Firing every
 // agency's vehicles-for-agency call at once therefore failed the whole fetch
 // on any key with a nonzero interval -- Sentry SIDECAR-1, region 0 -- and
-// because a failed fetch is not cached, every following keystroke repeated
-// the burst and kept the key locked out. 250ms is an assumption that every
-// region's key interval is at most that; the interval itself is configured
-// per key on each OBA server and is not discoverable from here.
+// because a failed fetch was not cached then, every following keystroke
+// repeated the burst and kept the key locked out (the fleet cache now holds a
+// failure briefly; see cache.RememberFailures). 250ms is an assumption that
+// every region's key interval is at most that; the interval itself is
+// configured per key on each OBA server and is not discoverable from here.
 //
 // A var, not a const, only so this package's tests can zero it; production
 // code never assigns it.
