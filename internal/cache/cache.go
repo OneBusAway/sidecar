@@ -55,8 +55,9 @@ type Cache[V any] struct {
 }
 
 // entry is one remembered outcome: a value, or (err != nil) a failure,
-// already wrapped in ErrRecentFailure, held for the failure TTL. Failures share the list and the cap with values so
-// that remembering them cannot grow the cache past maxEntries.
+// already wrapped in ErrRecentFailure, held for the failure TTL. Failures
+// share the list and the cap with values so that remembering them cannot grow
+// the cache past maxEntries.
 type entry[V any] struct {
 	key     string
 	value   V
@@ -137,8 +138,11 @@ func (c *Cache[V]) Get(ctx context.Context, key string, fetch func(context.Conte
 		if err != nil {
 			// The waiters on this fetch get the failure itself; only later
 			// Gets get the ErrRecentFailure replay.
+			// The zero value is stored, not whatever fetch returned beside
+			// its error, so a replay never hands back a partial value.
 			if c.failureTTL > 0 {
-				c.store(key, v, fmt.Errorf("%w: %w", ErrRecentFailure, err))
+				var zero V
+				c.store(key, zero, fmt.Errorf("%w: %w", ErrRecentFailure, err))
 			}
 			return nil, err
 		}

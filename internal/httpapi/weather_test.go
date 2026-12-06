@@ -428,8 +428,6 @@ func TestWeatherLogsCancellationAtWarnOnly(t *testing.T) {
 	}
 }
 
-// The shipped apps request ".json" (Rails-style); it must behave exactly like
-// the bare path in every outcome, including the deliberate 403 and the 404.
 // TestWeatherReplayedFailureLogsAtWarn: with the weather cache remembering
 // failures, the request that hit the provider logs at Error and the next one
 // is still 403 but makes no provider call and logs at Warn.
@@ -459,6 +457,8 @@ func TestWeatherReplayedFailureLogsAtWarn(t *testing.T) {
 	}
 }
 
+// The shipped apps request ".json" (Rails-style); it must behave exactly like
+// the bare path in every outcome, including the deliberate 403 and the 404.
 func TestWeatherJSONAliasMatchesBare(t *testing.T) {
 	good := weatherRegion()
 	noCentroid := regions.Region{ID: 2, Name: "Unsynced", OBABaseURL: "https://x/", Active: true}
