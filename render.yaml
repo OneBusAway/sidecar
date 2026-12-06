@@ -33,7 +33,7 @@ services:
     # registry credential attached here.
     runtime: image
     image:
-      url: ghcr.io/onebusaway/sidecar:sha-fc20a31
+      url: ghcr.io/onebusaway/sidecar:sha-4b5c95e
     plan: starter
     region: oregon
     healthCheckPath: /healthz
