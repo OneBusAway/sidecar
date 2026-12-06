@@ -348,8 +348,10 @@ func regionList(ctx context.Context, stdout io.Writer, repo regions.Repository) 
 		if tz == "" {
 			tz = "(not configured)"
 		}
+		// StripControlChars on the way out protects operator terminals even if
+		// an older or directly-inserted row carries control or bidi runes.
 		fmt.Fprintf(stdout, "%d\t%s\tactive=%t\tagency=%s\ttz=%s\tcentroid=%s\toba-key=%s\n",
-			r.ID, r.Name, r.Active, r.DefaultAgencyID, tz, centroid, key)
+			r.ID, regions.StripControlChars(r.Name), r.Active, r.DefaultAgencyID, tz, centroid, key)
 	}
 	return nil
 }

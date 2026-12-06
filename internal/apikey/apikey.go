@@ -20,7 +20,7 @@ const MaxNameBytes = 100
 // MaxNameBytes after stripping control characters and trimming whitespace.
 var ErrInvalidName = fmt.Errorf("name must be 1-%d bytes after trimming", MaxNameBytes)
 
-// NormalizeName strips ASCII control characters and trims surrounding
+// NormalizeName strips control and non-printing runes and trims surrounding
 // whitespace from raw, then verifies the result is 1..MaxNameBytes bytes.
 // Both the HTTP admin API (§5.6) and the CLI share this helper so they cannot
 // drift apart.

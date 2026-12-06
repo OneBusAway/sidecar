@@ -80,6 +80,7 @@ func TestAPIKeys_NameValidation(t *testing.T) {
 		{"blank", `{"name":""}`, http.StatusUnprocessableEntity},
 		{"whitespace only", `{"name":"   "}`, http.StatusUnprocessableEntity},
 		{"control chars only", "{\"name\":\"\\u0007\\u0007\"}", http.StatusUnprocessableEntity},
+		{"unicode control and bidi chars only", "{\"name\":\"\\u009b\\u200e\\u202e\"}", http.StatusUnprocessableEntity},
 		{"missing", `{}`, http.StatusUnprocessableEntity},
 		{"101 bytes", `{"name":"` + strings.Repeat("a", 101) + `"}`, http.StatusUnprocessableEntity},
 		{"100 bytes", `{"name":"` + strings.Repeat("a", 100) + `"}`, http.StatusCreated},
@@ -105,10 +106,10 @@ func TestAPIKeys_NameControlCharsAreStripped(t *testing.T) {
 	// runs `key list` -- which, after a principal compromise, is exactly the
 	// operator trying to read the list.
 	rec := f.do(http.MethodPost, "/api/admin/v1/regions/1/api_keys",
-		"{\"name\":\"ob\\u001b[2Jacloud\"}")
+		"{\"name\":\"ob\\u001b[2J\\u009b\\u202eacloud\"}")
 	got := object(t, rec, http.StatusCreated)
 	if got["name"] != "ob[2Jacloud" {
-		t.Errorf("name = %q, want the escape byte stripped", got["name"])
+		t.Errorf("name = %q, want control and bidi runes stripped", got["name"])
 	}
 }
 
