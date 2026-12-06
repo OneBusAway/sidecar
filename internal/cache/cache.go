@@ -54,8 +54,8 @@ type Cache[V any] struct {
 	order *list.List
 }
 
-// entry is one remembered outcome: a value, or (err != nil) a failure held
-// for the failure TTL. Failures share the list and the cap with values so
+// entry is one remembered outcome: a value, or (err != nil) a failure,
+// already wrapped in ErrRecentFailure, held for the failure TTL. Failures share the list and the cap with values so
 // that remembering them cannot grow the cache past maxEntries.
 type entry[V any] struct {
 	key     string
@@ -82,16 +82,12 @@ func New[V any](ttl time.Duration, maxEntries int, budget time.Duration, now fun
 
 // RememberFailures makes the cache hold a failed fetch for d: until d has
 // passed, Get for that key returns the failure wrapped in ErrRecentFailure
-// without calling fetch. It returns c so it can be chained onto New, and
-// must be called before the cache is shared between goroutines.
+// without calling fetch, so a down or rate-limiting upstream is not retried
+// by every caller. It returns c so it can be chained onto New, and must be
+// called before the cache is shared between goroutines.
 //
-// This is for an upstream that is down or refusing requests. Without it
-// every Get during the outage is a fresh fetch, so a search box firing per
-// keystroke re-dials a dead host -- or re-trips a rate limit that would
-// otherwise have cleared -- once per keystroke, and reports one error each
-// time (Sentry SIDECAR-6: 509 events from one upstream's outage). d should
-// be short: it is also how long callers keep failing after the upstream has
-// recovered, which is the reason failures never last the full ttl.
+// d should be short: it is also how long callers keep failing after the
+// upstream has recovered, which is why failures never last the full ttl.
 func (c *Cache[V]) RememberFailures(d time.Duration) *Cache[V] {
 	c.failureTTL = d
 	return c
@@ -131,10 +127,7 @@ func (c *Cache[V]) Get(ctx context.Context, key string, fetch func(context.Conte
 		// "always one," because a late arrival now costs a mutex lock
 		// instead of a second fetch.
 		if v, ok, err := c.lookup(key); ok {
-			if err != nil {
-				return nil, err
-			}
-			return v, nil
+			return v, err
 		}
 
 		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.budget)
@@ -145,12 +138,11 @@ func (c *Cache[V]) Get(ctx context.Context, key string, fetch func(context.Conte
 			// The waiters on this fetch get the failure itself; only later
 			// Gets get the ErrRecentFailure replay.
 			if c.failureTTL > 0 {
-				var zero V
-				c.store(key, zero, err, c.failureTTL)
+				c.store(key, v, fmt.Errorf("%w: %w", ErrRecentFailure, err))
 			}
 			return nil, err
 		}
-		c.store(key, v, nil, c.ttl)
+		c.store(key, v, nil)
 		return v, nil
 	})
 
@@ -201,15 +193,16 @@ func (c *Cache[V]) lookup(key string) (V, bool, error) {
 		c.removeLocked(el)
 		return zero, false, nil
 	}
-	if e.err != nil {
-		return zero, true, fmt.Errorf("%w: %w", ErrRecentFailure, e.err)
-	}
-	return e.value, true, nil
+	return e.value, true, e.err
 }
 
-// store records one fetch outcome for key, valid for ttl: v when err is nil,
-// else the failure.
-func (c *Cache[V]) store(key string, v V, err error, ttl time.Duration) {
+// store records one fetch outcome for key: v for the ttl when err is nil,
+// else the failure for the failure TTL.
+func (c *Cache[V]) store(key string, v V, err error) {
+	ttl := c.ttl
+	if err != nil {
+		ttl = c.failureTTL
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 

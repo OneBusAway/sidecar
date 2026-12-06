@@ -87,7 +87,7 @@ func contextAttrs(attrs map[string]any) map[string]any {
 	out := make(map[string]any, len(attrs))
 	for k, v := range attrs {
 		if e, ok := v.(error); ok {
-			v = e.Error()
+			v = fmt.Sprint(e)
 		}
 		out[k] = v
 	}

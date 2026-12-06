@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/OneBusAway/sidecar/internal/cache"
 	"github.com/OneBusAway/sidecar/internal/errreport"
 	"github.com/OneBusAway/sidecar/internal/regions"
 )
@@ -66,6 +67,19 @@ func writeRegionNotFound(w http.ResponseWriter, logger *slog.Logger) {
 func serverErrorJSON(ctx context.Context, w http.ResponseWriter, logger *slog.Logger, op string, err error) {
 	logger.Log(ctx, errreport.CancelLevel(ctx, err), "httpapi: "+op, "err", err)
 	writeJSONError(w, logger, http.StatusInternalServerError, "internal error")
+}
+
+// upstreamLogLevel is the level for a failure from one of the cached upstream
+// proxies (vehicle search, weather). It is errreport.CancelLevel with one
+// addition: a failure the cache is replaying (cache.ErrRecentFailure) logs at
+// Warn. The fetch that actually failed was logged at Error and reported;
+// repeating that for every request until the cache retries the upstream is
+// what turned one region's outage into 509 events (Sentry SIDECAR-6).
+func upstreamLogLevel(ctx context.Context, err error) slog.Level {
+	if errors.Is(err, cache.ErrRecentFailure) {
+		return slog.LevelWarn
+	}
+	return errreport.CancelLevel(ctx, err)
 }
 
 // decodeJSON reads at most maxBytes of the request body into dst. It returns a

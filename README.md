@@ -702,8 +702,9 @@ its live vehicle ids.
   bus that exists would otherwise be told, confidently, that it doesn't. After a
   failed fleet fetch the sidecar answers `502` for that region for 30 seconds without
   calling the upstream again, so a search box firing per keystroke does not hammer a
-  server that is down or rate-limiting; only the first failure is logged at Error
-  (and reported), the replays at Warn. An unknown
+  server that is down or rate-limiting. Requests that waited on the failed fetch log
+  it at Error (and report it); the replays log at Warn. Weather holds a failed fetch
+  the same way, answering `403`. An unknown
   `{regionId}` is a `404`, and a failure reading the region from the sidecar's own
   store is a `500`.
 

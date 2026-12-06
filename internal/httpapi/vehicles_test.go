@@ -340,7 +340,8 @@ func TestVehiclesLogsCancellationAtWarnOnly(t *testing.T) {
 // and logged another Error. With the fleet cache remembering failures, the
 // first search fetches and logs at Error; the ones after it, inside the
 // failure TTL, are still 502 but make no upstream call and log at Warn. Once
-// the TTL passes the upstream is tried again.
+// the TTL passes the upstream is tried again. Weather shares the level rule
+// (upstreamLogLevel); TestWeatherReplayedFailureLogsAtWarn covers its wiring.
 func TestVehiclesUpstreamOutageIsFetchedAndReportedOnce(t *testing.T) {
 	regs := newTestRegions(t, regions.Region{ID: 1, Name: "R", OBABaseURL: "https://x/", OBAAPIKey: "k", Active: true})
 	var clock atomic.Int64 // seconds past the base instant

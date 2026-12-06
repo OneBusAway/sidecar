@@ -347,8 +347,8 @@ func TestStoreSameKeyTwiceDoesNotOrphanEntry(t *testing.T) {
 	clk := newClock()
 	c := New[int](time.Minute, 8, time.Second, clk.Now)
 
-	c.store("a", 1, nil, time.Minute)
-	c.store("a", 2, nil, time.Minute)
+	c.store("a", 1, nil)
+	c.store("a", 2, nil)
 
 	if c.Len() != 1 {
 		t.Fatalf("Len = %d, want 1 (storing the same key twice must not grow the entry list)", c.Len())
