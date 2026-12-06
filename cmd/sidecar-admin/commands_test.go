@@ -1381,3 +1381,25 @@ func TestSubcommandsSupportHelp(t *testing.T) {
 	}
 	assertNoAlerts(t, store, 1)
 }
+
+func TestRegionList_StripsControlChars(t *testing.T) {
+	t.Parallel()
+	dbPath, store := newDB(t)
+	if err := store.Regions().UpsertFromDirectory(context.Background(), []regions.Region{{
+		ID: 1, Name: "Pu\x1b[2J\u009b\u202eget Sound", OBABaseURL: "https://example.org/", Active: true,
+	}}, time.Now()); err != nil {
+		t.Fatalf("seed region: %v", err)
+	}
+	stdout, _, err := cli(t, dbPath, "region", "list")
+	if err != nil {
+		t.Fatalf("region list: %v", err)
+	}
+	for _, r := range []rune{0x1b, 0x9b, 0x202e} {
+		if strings.ContainsRune(stdout, r) {
+			t.Errorf("region list output kept unsafe rune %U: %q", r, stdout)
+		}
+	}
+	if !strings.Contains(stdout, "Pu[2Jget Sound") {
+		t.Errorf("region list output = %q, want sanitized name", stdout)
+	}
+}

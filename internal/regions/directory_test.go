@@ -386,6 +386,7 @@ func TestFetch_SkipsBlankRegionName(t *testing.T) {
 	body := `{"version":3,"code":200,"text":"OK","data":{"list":[
 		{"id":1,"regionName":"   ","obaBaseUrl":"https://example.org/","active":true},
 		{"id":2,"regionName":"\t\u001b \n","obaBaseUrl":"https://example.org/","active":true},
+		{"id":4,"regionName":"\u009b\u200e\u202e\u200b","obaBaseUrl":"https://example.org/","active":true},
 		{"id":3,"regionName":"Valid Region","obaBaseUrl":"https://example.org/","active":true}
 	]}}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -399,5 +400,30 @@ func TestFetch_SkipsBlankRegionName(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].ID != 3 {
 		t.Fatalf("got %+v, want only region 3", got)
+	}
+}
+
+func TestStripControlChars(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"plain printable ASCII", "Tampa Bay", "Tampa Bay"},
+		{"printable Unicode and emoji kept", "S\u00e3o Paulo \u2014 \u6771\u4eac \U0001f687", "S\u00e3o Paulo \u2014 \u6771\u4eac \U0001f687"},
+		{"ASCII C0 and DEL stripped", "a\x00\x07\x1b[2J\nb\x7fc", "a[2Jbc"},
+		{"Unicode C1 controls stripped", "ob\u0085\u009b[2J\u009d0;title\u009cacloud", "ob[2J0;titleacloud"},
+		{"bidi overrides and format runes stripped", "safe\u200e\u200f\u202a\u202e\u2066\u2069\u200b\ufeff-name", "safe-name"},
+		{"Unicode line separators stripped", "line1\u2028line2\u2029", "line1line2"},
+		{"invalid UTF-8 bytes stripped", "bad\xffbyte", "badbyte"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := regions.StripControlChars(tc.in); got != tc.want {
+				t.Errorf("StripControlChars(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
 	}
 }

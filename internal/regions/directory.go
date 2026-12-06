@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // ErrResponseTooLarge is the sentinel wrapped into the error Fetch returns
@@ -182,9 +184,9 @@ func (c *Client) validate(e directoryEntry, seen map[int64]bool) (Region, bool) 
 		return Region{}, false
 	}
 
-	// Strip ASCII control characters from the name: it is later printed to
-	// an admin's terminal by `sidecar-admin region list`, where escape
-	// sequences are an injection vector.
+	// Strip control, format/bidi, and non-printing runes from the name: it is
+	// later printed to an admin's terminal by `sidecar-admin region list`,
+	// where C0/C1 escape sequences and bidi overrides are an injection vector.
 	name := StripControlChars(e.RegionName)
 	if strings.TrimSpace(name) == "" || e.OBABaseURL == "" {
 		return Region{}, false
@@ -224,21 +226,22 @@ func httpURL(s string) bool {
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != ""
 }
 
-// StripControlChars removes ASCII control characters (0x00-0x1F and the
-// 0x7F DEL) from s, leaving everything else -- including non-ASCII text --
-// untouched. It guards every string that arrives from outside and later
-// reaches an operator's terminal: directory names, and the name on a region
-// API key, which a compromised service principal controls and which
-// `sidecar-admin key list` prints to the terminal of the operator
+// StripControlChars removes control characters (ASCII C0/DEL and Unicode C1
+// such as 8-bit CSI U+009B), format/bidi runes (e.g. U+200E, U+202E), invalid
+// UTF-8 bytes, and other non-printing runes from s, leaving printable ASCII
+// and non-ASCII text untouched. It guards every string that arrives from
+// outside and later reaches an operator's terminal: directory names, and the
+// name on a region API key, which a compromised service principal controls and
+// which `sidecar-admin key list` prints to the terminal of the operator
 // investigating that compromise.
 func StripControlChars(s string) string {
-	if !strings.ContainsFunc(s, isASCIIControl) {
+	if !strings.ContainsFunc(s, isUnsafeControlRune) {
 		return s
 	}
 	var b strings.Builder
 	b.Grow(len(s))
 	for _, r := range s {
-		if isASCIIControl(r) {
+		if isUnsafeControlRune(r) {
 			continue
 		}
 		b.WriteRune(r)
@@ -246,8 +249,8 @@ func StripControlChars(s string) string {
 	return b.String()
 }
 
-func isASCIIControl(r rune) bool {
-	return r < 0x20 || r == 0x7f
+func isUnsafeControlRune(r rune) bool {
+	return r == utf8.RuneError || !unicode.IsPrint(r)
 }
 
 // computeCentroid reduces a region's bounds rectangles to a single point: the
