@@ -6,6 +6,7 @@ import (
 
 	"github.com/OneBusAway/sidecar/internal/errreport"
 	"github.com/OneBusAway/sidecar/internal/obaapi"
+	"github.com/OneBusAway/sidecar/internal/vehicles"
 )
 
 // vehiclesHandler serves the fuzzy vehicle-id search.
@@ -35,6 +36,13 @@ func (h *vehiclesHandler) search(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, obaapi.ErrNotConfigured):
 			h.deps.Logger.Warn("httpapi: vehicle search not configured", "region_id", region.ID)
+		case errors.Is(err, vehicles.ErrUpstreamCoolingDown):
+			// The fleet fetch failed moments ago and the cache is replaying
+			// that failure instead of calling the upstream again. The fetch
+			// that actually failed was already logged at Error below; one
+			// more per keystroke for the rest of the outage would bury it
+			// (Sentry SIDECAR-6: 509 events from one upstream's downtime).
+			h.deps.Logger.Warn("httpapi: vehicle search upstream still failing", "region_id", region.ID, "err", err)
 		default:
 			// A client disconnecting mid-request surfaces as context.Canceled
 			// from cache.Get (the upstream fetch itself is detached from the

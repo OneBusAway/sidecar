@@ -36,6 +36,13 @@ const (
 	MaxResults = 250
 )
 
+// ErrUpstreamCoolingDown marks a Search that failed without an upstream call
+// because the region's fleet fetch failed moments ago and the fleet cache is
+// holding that failure (cache.RememberFailures). The original failure is
+// wrapped alongside. Callers use it to tell the one fresh failure worth
+// reporting from the replays that follow it.
+var ErrUpstreamCoolingDown = cache.ErrRecentFailure
+
 // Match is one search result, shaped as the apps expect it.
 type Match struct {
 	ID        string `json:"id"`

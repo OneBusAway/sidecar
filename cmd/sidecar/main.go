@@ -71,12 +71,19 @@ const (
 	// (fleet 30 minutes, per-query results 5 minutes); the budgets sit under
 	// the server's 15s WriteTimeout, and the query budget exceeds the fleet
 	// budget because a cold query fetch nests a fleet fetch inside it.
-	fleetTTL     = 30 * time.Minute
-	fleetEntries = 256
-	fleetBudget  = 12 * time.Second
-	queryTTL     = 5 * time.Minute
-	queryEntries = 4096
-	queryBudget  = 13 * time.Second
+	fleetTTL = 30 * time.Minute
+	// fleetFailureTTL is how long a failed fleet fetch is replayed instead
+	// of retried. Long enough that a rider typing a vehicle id against a
+	// down upstream costs one dial and one reported error rather than one
+	// per keystroke, and that OBA's per-key throttle (which resets on every
+	// refused request) gets room to clear; short enough that search comes
+	// back within half a minute of the upstream doing so.
+	fleetFailureTTL = 30 * time.Second
+	fleetEntries    = 256
+	fleetBudget     = 12 * time.Second
+	queryTTL        = 5 * time.Minute
+	queryEntries    = 4096
+	queryBudget     = 13 * time.Second
 
 	// Weather cache sizing: the TTL comes from the spec (30 minutes), the
 	// budget sits under the server's 15s WriteTimeout, and entries is sized
@@ -476,7 +483,7 @@ func buildDeps(store *sqlite.Store, logger *slog.Logger, obaAPIKey, pirateKey, w
 	obaClient := obaapi.New(obaAPIKey, http.DefaultClient, logger)
 	vehicleSvc := vehicles.NewService(
 		obaClient,
-		cache.New[[]obaapi.Vehicle](fleetTTL, fleetEntries, fleetBudget, time.Now),
+		cache.New[[]obaapi.Vehicle](fleetTTL, fleetEntries, fleetBudget, time.Now).RememberFailures(fleetFailureTTL),
 		cache.New[[]vehicles.Match](queryTTL, queryEntries, queryBudget, time.Now),
 		logger,
 	)

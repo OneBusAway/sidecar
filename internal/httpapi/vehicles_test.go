@@ -335,6 +335,57 @@ func TestVehiclesLogsCancellationAtWarnOnly(t *testing.T) {
 	}
 }
 
+// TestVehiclesUpstreamOutageIsFetchedAndReportedOnce is the regression test
+// for Sentry SIDECAR-6: with the upstream down, every keystroke re-dialled it
+// and logged another Error. With the fleet cache remembering failures, the
+// first search fetches and logs at Error; the ones after it, inside the
+// failure TTL, are still 502 but make no upstream call and log at Warn. Once
+// the TTL passes the upstream is tried again.
+func TestVehiclesUpstreamOutageIsFetchedAndReportedOnce(t *testing.T) {
+	regs := newTestRegions(t, regions.Region{ID: 1, Name: "R", OBABaseURL: "https://x/", OBAAPIKey: "k", Active: true})
+	var clock atomic.Int64 // seconds past the base instant
+	now := func() time.Time {
+		return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(clock.Load()) * time.Second)
+	}
+	var buf bytes.Buffer
+	oba := &fakeOBA{err: errors.New("dial tcp: connection refused")}
+	svc := vehicles.NewService(oba,
+		cache.New[[]obaapi.Vehicle](30*time.Minute, 8, 12*time.Second, now).RememberFailures(30*time.Second),
+		cache.New[[]vehicles.Match](5*time.Minute, 64, 13*time.Second, now),
+		discardLogger(),
+	)
+	srv := NewRouter(Deps{Regions: regs, Vehicles: svc, Now: now, Logger: slog.New(slog.NewTextHandler(&buf, nil))})
+
+	search := func(query string) string {
+		t.Helper()
+		buf.Reset()
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/regions/1/vehicles?query="+query, nil))
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("query %q: status = %d, want 502", query, rec.Code)
+		}
+		return buf.String()
+	}
+
+	assertLevel(t, search("436"), "level=ERROR", "level=WARN")
+
+	// The next keystrokes, and a repeat of the first query, all land inside
+	// the failure TTL.
+	clock.Store(29)
+	for _, q := range []string{"4361", "43612", "436"} {
+		assertLevel(t, search(q), "level=WARN", "level=ERROR")
+	}
+	if got := oba.calls.Load(); got != 1 {
+		t.Fatalf("upstream fetched %d times during the failure TTL, want 1", got)
+	}
+
+	clock.Store(30)
+	assertLevel(t, search("436"), "level=ERROR", "level=WARN")
+	if got := oba.calls.Load(); got != 2 {
+		t.Errorf("upstream fetched %d times after the failure TTL, want 2", got)
+	}
+}
+
 // sentinelKey is a real-looking API key seeded onto the region in the log
 // tests above and in weather_test.go's TestWeatherLogsCancellationAtWarnOnly,
 // so those tests can assert it never reaches the captured log output -- the

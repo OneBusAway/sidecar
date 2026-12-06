@@ -699,7 +699,11 @@ its live vehicle ids.
   implementation's behavior and is a deliberate compatibility quirk, not a bug.
   Results are capped at 250. An upstream failure is a `502`, not an empty `200`: an
   empty list is indistinguishable from "no such vehicle", so a rider searching for a
-  bus that exists would otherwise be told, confidently, that it doesn't. An unknown
+  bus that exists would otherwise be told, confidently, that it doesn't. After a
+  failed fleet fetch the sidecar answers `502` for that region for 30 seconds without
+  calling the upstream again, so a search box firing per keystroke does not hammer a
+  server that is down or rate-limiting; only the first failure is logged at Error
+  (and reported), the replays at Warn. An unknown
   `{regionId}` is a `404`, and a failure reading the region from the sidecar's own
   store is a `500`.
 
