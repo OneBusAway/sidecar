@@ -340,6 +340,41 @@ func TestRecorderPrunesInBatches(t *testing.T) {
 	}
 }
 
+// TestRecorderDropLogThrottle pins that drop warnings fire even near Unix
+// epoch 0, respect the full 1-minute duration before repeating, and recover
+// immediately if a non-monotonic clock steps backward.
+func TestRecorderDropLogThrottle(t *testing.T) {
+	t.Parallel()
+	start := time.Unix(0, 500*int64(time.Millisecond)).UTC()
+	now := start
+	var logged lockedBuilder
+	r := deliveries.NewRecorderWithBuffer(&fakeRepo{}, func() time.Time { return now }, slog.New(slog.NewTextHandler(&logged, nil)), 1)
+	// Fill the 1-slot buffer (writer is not started), so every later Record drops.
+	r.Record(deliveries.Delivery{RegionID: 1, Kind: deliveries.KindAlarm})
+
+	steps := []struct {
+		name      string
+		at        time.Time
+		wantCount int
+	}{
+		{"first drop near epoch zero logs", start, 1},
+		{"sub-minute elapsed stays throttled", start.Add(59*time.Second + 999*time.Millisecond), 1},
+		{"full interval logs again", start.Add(time.Minute), 2},
+		{"backward clock jump recovers instead of stalling", start.Add(-10 * time.Minute), 3},
+		{"same backward instant stays throttled", start.Add(-10 * time.Minute), 3},
+	}
+	for _, st := range steps {
+		now = st.at
+		r.Record(deliveries.Delivery{RegionID: 1, Kind: deliveries.KindAlarm})
+		if got := strings.Count(logged.String(), "queue full"); got != st.wantCount {
+			t.Fatalf("%s: log count = %d, want %d; logs=%q", st.name, got, st.wantCount, logged.String())
+		}
+	}
+	if r.Dropped() != 5 {
+		t.Errorf("Dropped = %d, want 5", r.Dropped())
+	}
+}
+
 // lockedBuilder is a strings.Builder safe for the writer goroutine's logs.
 type lockedBuilder struct {
 	mu sync.Mutex
