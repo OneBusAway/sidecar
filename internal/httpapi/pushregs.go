@@ -50,7 +50,7 @@ func (h *pushRegsHandler) register(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case !osPresent || os == "":
 		msgs = append(msgs, "Operating system can't be blank")
-	case os != pushreg.OSIOS && os != pushreg.OSAndroid:
+	case !pushreg.ValidOS(os):
 		msgs = append(msgs, "Operating system is not included in the list")
 	}
 	if len(msgs) > 0 {

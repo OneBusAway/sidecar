@@ -16,6 +16,7 @@ package pushreg
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -35,6 +36,12 @@ const (
 	OSIOS     = "ios"
 	OSAndroid = "android"
 )
+
+// ValidOS reports whether os is one of the two platforms admitted by the
+// registration and alarm APIs (OSIOS or OSAndroid).
+func ValidOS(os string) bool {
+	return os == OSIOS || os == OSAndroid
+}
 
 // Registration is one registered mobile device, as stored.
 type Registration struct {
@@ -78,6 +85,22 @@ type Upsert struct {
 	Locale                *string
 	TestDevice            *bool
 	Description           *string
+}
+
+// Validate checks that a registration write carries a non-empty token within
+// MaxTokenLen and a supported OperatingSystem (OSIOS or OSAndroid). Error
+// strings never embed Token, because tokens are device-addressable secrets.
+func (u Upsert) Validate() error {
+	if u.Token == "" {
+		return errors.New("pushreg: token must not be empty")
+	}
+	if len(u.Token) > MaxTokenLen {
+		return fmt.Errorf("pushreg: token exceeds %d bytes", MaxTokenLen)
+	}
+	if !ValidOS(u.OperatingSystem) {
+		return fmt.Errorf("pushreg: operating system %q must be %q or %q", u.OperatingSystem, OSIOS, OSAndroid)
+	}
+	return nil
 }
 
 // Repository stores push registrations. Implementations must be safe for

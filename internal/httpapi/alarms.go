@@ -62,10 +62,10 @@ func (h *alarmsHandler) create(version int) http.HandlerFunc {
 			switch {
 			case os == "":
 				msgs = append(msgs, "Operating system can't be blank")
-			case os != pushreg.OSIOS && os != pushreg.OSAndroid:
+			case !pushreg.ValidOS(os):
 				msgs = append(msgs, "Operating system is not included in the list")
 			}
-		} else if os != pushreg.OSIOS && os != pushreg.OSAndroid {
+		} else if !pushreg.ValidOS(os) {
 			// V1 treats an invalid value like an absent one (spec §5.2).
 			os = pushreg.OSIOS
 		}

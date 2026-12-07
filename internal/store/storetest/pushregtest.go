@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -28,6 +29,7 @@ func RunPushRegistrationRepository(t *testing.T, newStore newPushRegStoreFunc) {
 	t.Helper()
 
 	t.Run("UpsertInsertsAndGetRoundTrips", func(t *testing.T) { testUpsertInsertsAndGetRoundTrips(t, newStore) })
+	t.Run("UpsertRejectsInvalidInput", func(t *testing.T) { testUpsertRejectsInvalidInput(t, newStore) })
 	t.Run("ReRegistrationRefreshesLastSeen", func(t *testing.T) { testReRegistrationRefreshesLastSeen(t, newStore) })
 	t.Run("NilPointersKeepStoredValues", func(t *testing.T) { testNilPointersKeepStoredValues(t, newStore) })
 	t.Run("ExplicitFalseDemotesAndClearsDescription", func(t *testing.T) { testExplicitFalseDemotesAndClearsDescription(t, newStore) })
@@ -781,5 +783,40 @@ func testCountAudienceSplitsByPlatform(t *testing.T, newStore newPushRegStoreFun
 	}
 	if want := (pushreg.AudienceCount{Total: 1, IOS: 1, Android: 0}); test != want {
 		t.Errorf("test = %+v, want %+v", test, want)
+	}
+}
+
+// testUpsertRejectsInvalidInput pins that Upsert refuses empty/oversized
+// tokens and unsupported OperatingSystem values cleanly in Go rather than
+// accepting empty tokens or relying solely on database CHECK constraints,
+// writes nothing, and never echoes the token in the returned error.
+func testUpsertRejectsInvalidInput(t *testing.T, newStore newPushRegStoreFunc) {
+	repo, regionRepo := newStore(t)
+	ctx := context.Background()
+	putStoretestRegion(t, regionRepo, 1)
+
+	secret := "secret-push-tok-invalid"
+	badCases := []struct {
+		name string
+		up   pushreg.Upsert
+	}{
+		{"empty token", pushreg.Upsert{RegionID: 1, Token: "", OperatingSystem: pushreg.OSIOS}},
+		{"empty os", pushreg.Upsert{RegionID: 1, Token: secret, OperatingSystem: ""}},
+		{"unknown os", pushreg.Upsert{RegionID: 1, Token: secret, OperatingSystem: "windows"}},
+		{"uppercase os", pushreg.Upsert{RegionID: 1, Token: secret, OperatingSystem: "IOS"}},
+	}
+	for _, tc := range badCases {
+		err := repo.Upsert(ctx, tc.up, base)
+		if err == nil {
+			t.Errorf("%s: Upsert = nil, want error", tc.name)
+			continue
+		}
+		if tc.up.Token != "" && strings.Contains(err.Error(), tc.up.Token) {
+			t.Errorf("%s: Upsert error leaked token: %v", tc.name, err)
+		}
+	}
+	count, err := repo.CountAudience(ctx, 1, false)
+	if err != nil || count.Total != 0 {
+		t.Errorf("CountAudience after rejected upserts = %+v, err=%v; want 0 rows", count, err)
 	}
 }

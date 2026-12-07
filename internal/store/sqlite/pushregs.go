@@ -61,6 +61,9 @@ func deref[T any](p *T, fallback T) T {
 }
 
 func (r *pushRegRepo) Upsert(ctx context.Context, in pushreg.Upsert, now time.Time) error {
+	if err := in.Validate(); err != nil {
+		return fmt.Errorf("sqlite: upsert push registration (region %d): %w", in.RegionID, err)
+	}
 	ts := now.Unix()
 	_, err := r.db.ExecContext(ctx, upsertPushRegistrationSQL,
 		in.RegionID, in.Token, in.OperatingSystem, in.APNSSandbox,
