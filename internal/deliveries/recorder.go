@@ -68,7 +68,9 @@ type Recorder struct {
 	started  atomic.Bool
 
 	dropped     atomic.Int64
-	lastDropLog atomic.Int64
+	dropLogMu   sync.Mutex
+	hasDropLog  bool
+	lastDropLog time.Time
 }
 
 // NewRecorder builds a Recorder over repo with the default buffer. Nothing
@@ -160,10 +162,20 @@ func (r *Recorder) enqueue(o op) {
 }
 
 func (r *Recorder) drop() {
+	r.dropLogMu.Lock()
 	total := r.dropped.Add(1)
-	now := r.now().Unix()
-	last := r.lastDropLog.Load()
-	if now-last >= int64(dropLogEvery/time.Second) && r.lastDropLog.CompareAndSwap(last, now) {
+	now := r.now()
+	// Compare time.Time values rather than Unix seconds so production time.Now()
+	// uses Go's monotonic clock, immune to wall-clock steps; if a non-monotonic
+	// clock jumps backward, reset instead of silencing warnings until wall time
+	// catches up. Tracking hasDropLog separately also logs drops near Unix epoch 0.
+	shouldLog := !r.hasDropLog || now.Sub(r.lastDropLog) >= dropLogEvery || now.Before(r.lastDropLog)
+	if shouldLog {
+		r.lastDropLog = now
+		r.hasDropLog = true
+	}
+	r.dropLogMu.Unlock()
+	if shouldLog {
 		r.logger.Warn("deliveries: queue full; delivery rows dropped (pushes are unaffected)", "dropped_total", total)
 	}
 }
