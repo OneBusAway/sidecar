@@ -796,11 +796,13 @@ func testUpsertRejectsInvalidInput(t *testing.T, newStore newPushRegStoreFunc) {
 	putStoretestRegion(t, regionRepo, 1)
 
 	secret := "secret-push-tok-invalid"
+	oversized := secret + strings.Repeat("x", pushreg.MaxTokenLen)
 	badCases := []struct {
 		name string
 		up   pushreg.Upsert
 	}{
 		{"empty token", pushreg.Upsert{RegionID: 1, Token: "", OperatingSystem: pushreg.OSIOS}},
+		{"oversized token", pushreg.Upsert{RegionID: 1, Token: oversized, OperatingSystem: pushreg.OSIOS}},
 		{"empty os", pushreg.Upsert{RegionID: 1, Token: secret, OperatingSystem: ""}},
 		{"unknown os", pushreg.Upsert{RegionID: 1, Token: secret, OperatingSystem: "windows"}},
 		{"uppercase os", pushreg.Upsert{RegionID: 1, Token: secret, OperatingSystem: "IOS"}},
@@ -811,7 +813,7 @@ func testUpsertRejectsInvalidInput(t *testing.T, newStore newPushRegStoreFunc) {
 			t.Errorf("%s: Upsert = nil, want error", tc.name)
 			continue
 		}
-		if tc.up.Token != "" && strings.Contains(err.Error(), tc.up.Token) {
+		if tc.up.Token != "" && (strings.Contains(err.Error(), tc.up.Token) || strings.Contains(err.Error(), secret)) {
 			t.Errorf("%s: Upsert error leaked token: %v", tc.name, err)
 		}
 	}

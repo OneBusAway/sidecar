@@ -135,16 +135,17 @@ func (h *alarmsHandler) create(version int) http.HandlerFunc {
 
 		if version == 2 {
 			// Every V2 alarm creation also refreshes the alert-push audience
-			// (spec §5.2): OS and last_seen_at, no locale. An iOS alarm that
-			// carries apns_sandbox restates the build's APNs environment, so
-			// it is written; one that omits it keeps the stored value (a new
-			// row starts as production) rather than demoting a sandbox
-			// device, whose alert pushes would then bounce. Android is always
-			// production. This upsert bypasses the registration endpoint's
-			// own validation; the length cap that endpoint enforces
-			// (maxTokenLen, spec §2.6) was already applied to user_push_id
-			// above (alarmBoundsMessages), and the alarm throttle bounds how
-			// often this path runs.
+			// (spec §5.2): OS and last_seen_at, leaving sticky fields (locale,
+			// test_device, description) nil. An iOS alarm that carries
+			// apns_sandbox restates the build's APNs environment, so it is
+			// written; one that omits it keeps the stored value (a new row
+			// starts as production) rather than demoting a sandbox device,
+			// whose alert pushes would then bounce. Android is always
+			// production. The repository now enforces token presence/length
+			// (pushreg.MaxTokenLen) and OS validity via pushreg.Upsert.Validate,
+			// while alarmBoundsMessages enforces the same token cap
+			// (maxTokenLen, spec §2.6) on user_push_id upfront for 422
+			// responses and the alarm throttle bounds how often this runs.
 			sandboxGiven := false
 			if raw, ok := p.str("apns_sandbox"); ok && raw != "" {
 				sandboxGiven = true
