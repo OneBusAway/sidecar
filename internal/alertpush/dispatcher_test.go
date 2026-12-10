@@ -904,3 +904,110 @@ func TestDispatcherMaskedRejectionsResumeIdempotently(t *testing.T) {
 	// Each of the two send attempts writes 3 delivery rows (1 submitted, 2 failed).
 	assertPushAndDeliveryCounts(t, f, p.ID, 1, 2, 2, 4)
 }
+
+type claimCancelRepo struct {
+	*attemptSpyRepo
+	cancel context.CancelFunc
+}
+
+func (r *claimCancelRepo) Claim(ctx context.Context, now, stuckBefore time.Time) ([]alertpush.Push, error) {
+	claimed, err := r.attemptSpyRepo.Claim(ctx, now, stuckBefore)
+	r.cancel()
+	return claimed, err
+}
+
+type alertCancelRepo struct {
+	alerts.Repository
+	cancel context.CancelFunc
+}
+
+func (r *alertCancelRepo) Get(context.Context, int64) (alerts.Alert, error) {
+	r.cancel()
+	return alerts.Alert{}, alerts.ErrNotFound
+}
+
+func TestDispatcherCanceledCtxUnrelatedErrorsWriteNothing(t *testing.T) {
+	setup := func(t *testing.T, configure func(f fixture, d *alertpush.Dispatcher, spy *attemptSpyRepo, cancel context.CancelFunc)) (fixture, alertpush.Push, *attemptSpyRepo) {
+		t.Helper()
+		f := newFixture(t)
+		a := f.alert(t, true, false)
+		f.register(t, "tok-1", false)
+		p, err := f.enq.Enqueue(context.Background(), a.ID, alertpush.AudienceAll, nil, base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := base
+		spy := &attemptSpyRepo{Repository: f.store.AlertPushes()}
+		ctx, cancel := context.WithCancel(context.Background())
+		d := newDispatcher(f, &fakeSender{}, &now)
+		d.Repo = spy
+		d.Deliveries = deliveries.NewRecorder(f.store.Deliveries(), func() time.Time { return now }, nil)
+		d.Deliveries.Start()
+		configure(f, d, spy, cancel)
+		d.RunOnce(ctx)
+		d.Deliveries.Flush()
+		return f, p, spy
+	}
+
+	t.Run("SendBatch unrelated error skips RecordAttempt and errored delivery rows", func(t *testing.T) {
+		f, p, spy := setup(t, func(_ fixture, d *alertpush.Dispatcher, _ *attemptSpyRepo, cancel context.CancelFunc) {
+			d.Sender = funcBatchSender{fn: func(context.Context, push.Notification, string) (push.BatchResult, error) {
+				cancel()
+				return push.BatchResult{}, errors.New("connection reset")
+			}}
+		})
+		if spy.attemptCalls != 0 {
+			t.Errorf("RecordAttempt calls = %d, want 0", spy.attemptCalls)
+		}
+		got, _ := f.store.AlertPushes().Get(context.Background(), p.ID)
+		if got.Attempts != 0 || got.Status != alertpush.StatusSending {
+			t.Errorf("push = (attempts=%d, status=%s), want (0, sending)", got.Attempts, got.Status)
+		}
+		if errored, _ := f.store.Deliveries().Count(context.Background(), deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusErrored)}); errored != 0 {
+			t.Errorf("errored delivery rows = %d, want 0 on canceled send", errored)
+		}
+	})
+
+	t.Run("SendBatch nil after cancel skips MarkAlert, RecordFailure, AdvanceCursor, and complete", func(t *testing.T) {
+		f, p, _ := setup(t, func(_ fixture, d *alertpush.Dispatcher, _ *attemptSpyRepo, cancel context.CancelFunc) {
+			d.Sender = funcBatchSender{fn: func(context.Context, push.Notification, string) (push.BatchResult, error) {
+				cancel()
+				return push.BatchResult{Rejected: []push.Rejection{{Token: "tok-1", Reason: "BadDeviceToken"}}}, nil
+			}}
+		})
+		got, _ := f.store.AlertPushes().Get(context.Background(), p.ID)
+		if got.BatchCursor != 0 || got.SubmittedCount != 0 || got.FailedCount != 0 || got.Status != alertpush.StatusSending {
+			t.Errorf("push = %+v, want cursor/counts at 0 and status sending", got)
+		}
+		if failed, _ := f.store.Deliveries().Count(context.Background(), deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusFailed)}); failed != 0 {
+			t.Errorf("failed delivery rows = %d, want 0 after cancellation", failed)
+		}
+	})
+
+	for _, tc := range []struct {
+		name      string
+		configure func(f fixture, d *alertpush.Dispatcher, spy *attemptSpyRepo, cancel context.CancelFunc)
+	}{
+		{
+			name: "Claim cancel skips nil-Sender StatusFailed completion",
+			configure: func(_ fixture, d *alertpush.Dispatcher, spy *attemptSpyRepo, cancel context.CancelFunc) {
+				d.Sender = nil
+				d.Repo = &claimCancelRepo{attemptSpyRepo: spy, cancel: cancel}
+			},
+		},
+		{
+			name: "Alerts.Get ErrNotFound on canceled ctx skips StatusCanceled completion",
+			configure: func(f fixture, d *alertpush.Dispatcher, _ *attemptSpyRepo, cancel context.CancelFunc) {
+				d.Alerts = &alertCancelRepo{Repository: f.store.Alerts(), cancel: cancel}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, p, _ := setup(t, tc.configure)
+			got, _ := f.store.AlertPushes().Get(context.Background(), p.ID)
+			if got.Status != alertpush.StatusSending {
+				t.Errorf("Status = %s, want sending", got.Status)
+			}
+		})
+	}
+}

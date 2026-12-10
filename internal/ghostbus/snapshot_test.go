@@ -403,3 +403,62 @@ func TestSnapshotSchedulerCancellationStopsLoopAndSkipsFailure(t *testing.T) {
 		}
 	})
 }
+
+func TestCanceledContextUnrelatedLookupResultWritesNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"ErrNotFound", obaapi.ErrNotFound},
+		{"ErrNotConfigured", obaapi.ErrNotConfigured},
+		{"unrelated error", errors.New("upstream broke")},
+	} {
+		t.Run(tc.name+" on canceled ctx skips all writes", func(t *testing.T) {
+			repo := &fakeSnapRepo{reports: []Report{snapFixture(1, snapTestRegionID)}}
+			ctx, cancel := context.WithCancel(context.Background())
+			oba := &fakeTripDetailsSource{fn: func(context.Context, regions.Region, obaapi.TripDetailsQuery) (json.RawMessage, error) {
+				cancel()
+				return nil, tc.err
+			}}
+			s := newSnapScheduler(repo, singleRegionFake(), oba)
+
+			s.CheckAll(ctx)
+
+			if len(repo.calls) != 0 {
+				t.Errorf("repo calls = %+v, want none on canceled ctx", repo.calls)
+			}
+		})
+	}
+
+	t.Run("successful lookup on canceled ctx skips MarkSnapshotCaptured", func(t *testing.T) {
+		repo := &fakeSnapRepo{reports: []Report{snapFixture(1, snapTestRegionID)}}
+		ctx, cancel := context.WithCancel(context.Background())
+		oba := &fakeTripDetailsSource{fn: func(context.Context, regions.Region, obaapi.TripDetailsQuery) (json.RawMessage, error) {
+			cancel()
+			return json.RawMessage(`{}`), nil
+		}}
+		s := newSnapScheduler(repo, singleRegionFake(), oba)
+
+		s.CheckAll(ctx)
+
+		if len(repo.calls) != 0 {
+			t.Errorf("repo calls = %+v, want none after cancellation", repo.calls)
+		}
+	})
+
+	t.Run("expired sweep deadline skips MarkSnapshotUnavailable on ErrNotFound", func(t *testing.T) {
+		repo := &fakeSnapRepo{reports: []Report{snapFixture(1, snapTestRegionID)}}
+		oba := &fakeTripDetailsSource{fn: func(context.Context, regions.Region, obaapi.TripDetailsQuery) (json.RawMessage, error) {
+			return nil, obaapi.ErrNotFound
+		}}
+		ctx, cancel := context.WithDeadline(context.Background(), snapBase)
+		defer cancel()
+		s := newSnapScheduler(repo, singleRegionFake(), oba)
+
+		s.CheckAll(ctx)
+
+		if len(repo.calls) != 0 {
+			t.Errorf("repo calls = %+v, want none when sweep ctx deadline exceeded", repo.calls)
+		}
+	})
+}

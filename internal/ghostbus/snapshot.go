@@ -64,6 +64,9 @@ func (s *SnapshotScheduler) CheckAll(ctx context.Context) {
 		s.Logger.Log(ctx, errreport.CancelLevel(ctx, err), "ghostbus: list pending snapshots", "err", err)
 		return
 	}
+	if ctx.Err() != nil {
+		return
+	}
 	// One region fetch per region per cycle. The error is cached alongside
 	// the region because "region is gone" (unavailable) and "store
 	// hiccuped" (skip, retry next cycle) are different facts -- same
@@ -94,6 +97,9 @@ func (s *SnapshotScheduler) CheckAll(ctx context.Context) {
 }
 
 func (s *SnapshotScheduler) capture(ctx context.Context, rep Report, region *regions.Region, regionErr error) {
+	if ctx.Err() != nil {
+		return
+	}
 	if region == nil {
 		if !errors.Is(regionErr, regions.ErrNotFound) {
 			// Transient store failure: a fact about the database, not this
@@ -111,6 +117,13 @@ func (s *SnapshotScheduler) capture(ctx context.Context, rep Report, region *reg
 		RouteID:     rep.RouteIdentifier,
 		StopID:      rep.StopIdentifier,
 	})
+	if errreport.IsCancel(ctx, err) {
+		s.Logger.Warn("ghostbus: snapshot lookup canceled", "region_id", rep.RegionID, "err", err)
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
 	switch {
 	case errors.Is(err, obaapi.ErrNotFound), errors.Is(err, obaapi.ErrNotConfigured):
 		// Definitive: the trip is unknown upstream, or the region has no
@@ -118,10 +131,6 @@ func (s *SnapshotScheduler) capture(ctx context.Context, rep Report, region *reg
 		s.markUnavailable(ctx, rep, "lookup definitive miss")
 		return
 	case err != nil:
-		if errreport.IsCancel(ctx, err) {
-			s.Logger.Warn("ghostbus: snapshot lookup canceled", "region_id", rep.RegionID, "err", err)
-			return
-		}
 		// Transient. The repository flips the row to unavailable when the
 		// increment reaches the cap -- in the same UPDATE, so a crash here
 		// cannot strand a row both capped and pending.
@@ -137,6 +146,9 @@ func (s *SnapshotScheduler) capture(ctx context.Context, rep Report, region *reg
 }
 
 func (s *SnapshotScheduler) markUnavailable(ctx context.Context, rep Report, why string) {
+	if ctx.Err() != nil {
+		return
+	}
 	if err := s.Repo.MarkSnapshotUnavailable(ctx, rep.ID, s.Now()); err != nil {
 		s.Logger.Warn("ghostbus: mark snapshot unavailable", "err", err)
 		return

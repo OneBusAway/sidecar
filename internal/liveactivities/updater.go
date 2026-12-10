@@ -84,6 +84,9 @@ func (u *Updater) CheckAll(ctx context.Context) {
 		u.Logger.Log(ctx, errreport.CancelLevel(ctx, err), "liveactivities: list", "err", err)
 		return
 	}
+	if ctx.Err() != nil {
+		return
+	}
 	// The stop cache exists to share one upstream call across every
 	// subscription on a stop WITHIN a cycle. Its TTL is stamped when a fetch
 	// completes, so an entry filled late in a long sweep (many rows, a slow
@@ -99,6 +102,9 @@ func (u *Updater) CheckAll(ctx context.Context) {
 	regionCache := make(map[int64]regionLookup)
 	var mu sync.Mutex
 	regionFor := func(id int64) regionLookup {
+		if ctx.Err() != nil {
+			return regionLookup{err: ctx.Err()}
+		}
 		mu.Lock()
 		r, ok := regionCache[id]
 		mu.Unlock()
@@ -165,6 +171,9 @@ func (u *Updater) check(ctx context.Context, la LiveActivity, lookup regionLooku
 			u.Logger.Warn("liveactivities: fetch canceled", "region_id", la.RegionID, "stop_id", la.StopID, "err", err)
 			return
 		}
+		if ctx.Err() != nil {
+			return
+		}
 		// Spec §6.3 step 2: OBA/network errors count, unlike the alarm
 		// scheduler -- a Live Activity that cannot be updated is worthless
 		// and three minutes is the cutoff. Don't "fix" this to match alarms.
@@ -187,6 +196,9 @@ func (u *Updater) check(ctx context.Context, la LiveActivity, lookup regionLooku
 		if resetErr := u.Repo.ResetFailures(ctx, la.ID); resetErr != nil {
 			u.Logger.Warn("liveactivities: reset failures", "region_id", la.RegionID, "err", resetErr)
 		}
+	}
+	if ctx.Err() != nil {
+		return
 	}
 
 	if !Changed(la.LastContentState, state) && !keepaliveDue(la.LastPushedAt, now) {
@@ -215,6 +227,9 @@ func (u *Updater) check(ctx context.Context, la LiveActivity, lookup regionLooku
 	recordedAt := now
 	if ts.After(recordedAt) {
 		recordedAt = ts
+	}
+	if ctx.Err() != nil {
+		return
 	}
 	if err := u.Repo.RecordPush(ctx, la.ID, state, recordedAt); err != nil {
 		u.Logger.Log(ctx, errreport.CancelLevel(ctx, err), "liveactivities: record push", "region_id", la.RegionID, "err", err)
@@ -272,6 +287,9 @@ func pushTimestamp(lastPushedAt *time.Time, now time.Time) time.Time {
 }
 
 func (u *Updater) countFailure(ctx context.Context, la LiveActivity, reason string) {
+	if ctx.Err() != nil {
+		return
+	}
 	streak, err := u.Repo.RecordFailure(ctx, la.ID)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
@@ -280,6 +298,9 @@ func (u *Updater) countFailure(ctx context.Context, la LiveActivity, reason stri
 			return
 		}
 		u.Logger.Warn("liveactivities: record failure", "region_id", la.RegionID, "err", err)
+		return
+	}
+	if ctx.Err() != nil {
 		return
 	}
 	u.Logger.Warn("liveactivities: "+reason, "region_id", la.RegionID, "stop_id", la.StopID, "streak", streak)
@@ -291,6 +312,9 @@ func (u *Updater) countFailure(ctx context.Context, la LiveActivity, reason stri
 // end sends a best-effort end push and ALWAYS deletes the row (spec §6.4):
 // a dead token must not keep the row being re-checked forever.
 func (u *Updater) end(ctx context.Context, la LiveActivity, reason string) {
+	if ctx.Err() != nil {
+		return
+	}
 	now := u.Now()
 	u.Logger.Info("liveactivities: ending", "region_id", la.RegionID, "stop_id", la.StopID, "reason", reason)
 	if u.Sender != nil {
@@ -311,6 +335,9 @@ func (u *Updater) end(ctx context.Context, la LiveActivity, reason string) {
 	// rotation that re-registered the row since then must survive, or the
 	// phone's new token never hears from us again. The end push above went
 	// to the old token, which is what the rotation retired -- harmless.
+	if ctx.Err() != nil {
+		return
+	}
 	deleted, err := u.Repo.DeleteByID(ctx, la.ID, la.Revision)
 	if err != nil {
 		u.Logger.Log(ctx, errreport.CancelLevel(ctx, err), "liveactivities: delete ended activity", "region_id", la.RegionID, "err", err)

@@ -1040,3 +1040,80 @@ func TestFeedbackBeforeSendReturnsIsKept(t *testing.T) {
 		t.Fatalf("rows = %+v, want the bounce applied to the pre-recorded row", rows)
 	}
 }
+
+func TestCanceledContextSkipsFailureWriteAndDelete(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"ErrNotFound", obaapi.ErrNotFound},
+		{"ErrNotConfigured", obaapi.ErrNotConfigured},
+		{"ErrRejected", obaapi.ErrRejected},
+	} {
+		t.Run("lookup "+tc.name+" on canceled ctx skips countFailure and reap", func(t *testing.T) {
+			t.Parallel()
+			alarm := testAlarm(1, 600)
+			alarm.FailureCount = 2 // one away from maxLookupFailures
+			repo := newFakeAlarmRepo(alarm)
+			ctx, cancel := context.WithCancel(context.Background())
+			oba := fakeOBA{fn: func(context.Context, regions.Region, obaapi.DepartureQuery) (obaapi.Departure, error) {
+				cancel()
+				return obaapi.Departure{}, tc.err
+			}}
+			s := newScheduler(repo, oba, &fakeSender{})
+
+			s.CheckAll(ctx)
+
+			got, ok := repo.get(1)
+			if !ok {
+				t.Fatal("alarm deleted on canceled ctx; must survive without reaping")
+			}
+			if got.FailureCount != 2 {
+				t.Errorf("FailureCount = %d; want unchanged at 2", got.FailureCount)
+			}
+		})
+	}
+
+	t.Run("canceled ctx after fire-window lookup skips push and ResetFailures", func(t *testing.T) {
+		t.Parallel()
+		alarm := testAlarm(1, 600)
+		alarm.FailureCount = 2
+		repo := newFakeAlarmRepo(alarm)
+		ctx, cancel := context.WithCancel(context.Background())
+		oba := fakeOBA{fn: func(context.Context, regions.Region, obaapi.DepartureQuery) (obaapi.Departure, error) {
+			cancel()
+			return obaapi.Departure{Predicted: true, PredictedDepartureTime: msAt(300)}, nil
+		}}
+		sender := &fakeSender{}
+		s := newScheduler(repo, oba, sender)
+
+		s.CheckAll(ctx)
+
+		if sender.count() != 0 {
+			t.Errorf("sent = %d; want 0 after cancellation", sender.count())
+		}
+		got, ok := repo.get(1)
+		if !ok {
+			t.Fatal("alarm deleted on canceled ctx")
+		}
+		if got.FailureCount != 2 {
+			t.Errorf("FailureCount = %d; want unchanged at 2", got.FailureCount)
+		}
+	})
+
+	t.Run("pre-canceled ctx skips expired alarm deletion", func(t *testing.T) {
+		t.Parallel()
+		repo := newFakeAlarmRepo(testAlarm(1, 600))
+		s := newScheduler(repo, fakeOBA{}, &fakeSender{})
+		s.Now = func() time.Time { return base.Add(alarms.MaxAge + time.Minute) }
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		s.CheckAll(ctx)
+
+		if _, ok := repo.get(1); !ok {
+			t.Error("expired alarm deleted despite canceled ctx")
+		}
+	})
+}

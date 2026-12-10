@@ -672,3 +672,91 @@ func TestUpdaterCancellationDoesNotCountFailureOrPush(t *testing.T) {
 		}
 	})
 }
+
+func TestCanceledContextSkipsFailureEndAndRecordPush(t *testing.T) {
+	t.Run("unrelated fetch error on canceled ctx skips countFailure and end", func(t *testing.T) {
+		la := activity(1, "1_570")
+		la.ConsecutiveFailures = liveactivities.MaxConsecutiveFailures - 1
+		h := newHarness(t, &fakeSender{}, la)
+		ctx, cancel := context.WithCancel(context.Background())
+		h.oba.fn = func(obaapi.StopArrivalsQuery) ([]obaapi.StopArrival, error) {
+			cancel()
+			return nil, obaapi.ErrNotFound
+		}
+
+		h.u.CheckAll(ctx)
+
+		if got := len(h.sender.pushes()); got != 0 {
+			t.Errorf("pushes = %d, want 0 (canceled sweep must not send end push)", got)
+		}
+		got, ok := h.repo.get(1)
+		if !ok {
+			t.Fatal("activity deleted on canceled ctx; want retained")
+		}
+		if got.ConsecutiveFailures != liveactivities.MaxConsecutiveFailures-1 {
+			t.Errorf("ConsecutiveFailures = %d, want unchanged at %d", got.ConsecutiveFailures, liveactivities.MaxConsecutiveFailures-1)
+		}
+	})
+
+	t.Run("empty arrivals on canceled ctx skips countFailure", func(t *testing.T) {
+		la := activity(1, "1_570")
+		la.ConsecutiveFailures = 1
+		h := newHarness(t, &fakeSender{}, la)
+		ctx, cancel := context.WithCancel(context.Background())
+		h.oba.fn = func(obaapi.StopArrivalsQuery) ([]obaapi.StopArrival, error) {
+			cancel()
+			return nil, nil
+		}
+
+		h.u.CheckAll(ctx)
+
+		got, ok := h.repo.get(1)
+		if !ok {
+			t.Fatal("activity missing after canceled sweep")
+		}
+		if got.ConsecutiveFailures != 1 {
+			t.Errorf("ConsecutiveFailures = %d, want unchanged at 1", got.ConsecutiveFailures)
+		}
+	})
+
+	t.Run("valid fetch on canceled ctx skips ResetFailures, push, and RecordPush", func(t *testing.T) {
+		la := activity(1, "1_570")
+		la.ConsecutiveFailures = 1
+		h := newHarness(t, &fakeSender{}, la)
+		ctx, cancel := context.WithCancel(context.Background())
+		h.oba.fn = func(obaapi.StopArrivalsQuery) ([]obaapi.StopArrival, error) {
+			cancel()
+			return []obaapi.StopArrival{upcoming(5 * time.Minute)}, nil
+		}
+
+		h.u.CheckAll(ctx)
+
+		if got := len(h.sender.pushes()); got != 0 {
+			t.Errorf("pushes = %d, want 0 after cancellation", got)
+		}
+		got, _ := h.repo.get(1)
+		if got.ConsecutiveFailures != 1 {
+			t.Errorf("ConsecutiveFailures = %d, want unchanged at 1", got.ConsecutiveFailures)
+		}
+		if got.LastPushedAt != nil {
+			t.Errorf("LastPushedAt = %v, want nil", got.LastPushedAt)
+		}
+	})
+
+	t.Run("pre-canceled ctx skips ending expired activity", func(t *testing.T) {
+		la := activity(1, "1_570")
+		la.ExpiresAt = base.Add(-time.Second)
+		h := newHarness(t, &fakeSender{}, la)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		h.u.CheckAll(ctx)
+
+		if got := len(h.sender.pushes()); got != 0 {
+			t.Errorf("pushes = %d, want 0 on pre-canceled ctx", got)
+		}
+		if _, ok := h.repo.get(1); !ok {
+			t.Error("expired activity deleted on pre-canceled ctx")
+		}
+	})
+}
