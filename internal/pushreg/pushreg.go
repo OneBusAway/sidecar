@@ -23,6 +23,13 @@ import (
 // ErrNotFound is returned when a registration cannot be found.
 var ErrNotFound = errors.New("push registration not found")
 
+// Sentinel validation errors returned by Repository.Register when the merged
+// registration would violate the test-device invariants.
+var (
+	ErrDescriptionRequired = errors.New("pushreg: description is required for a test device")
+	ErrDescriptionTooLong  = errors.New("pushreg: description exceeds maximum length")
+)
+
 // Length caps in bytes, shared by the registration API and import: a token
 // past MaxTokenLen is no real APNs/FCM token, and a test device's
 // description (the human it traces to) is at most MaxDescriptionLen.
@@ -109,6 +116,10 @@ type Repository interface {
 	// Upsert inserts or refreshes the (region, token) row, always updating
 	// last_seen_at. Must be atomic under concurrent first registration.
 	Upsert(ctx context.Context, in Upsert, now time.Time) error
+	// Register atomically reads, validates test-device/description invariants
+	// against the current row, and writes one registration inside a single
+	// write transaction.
+	Register(ctx context.Context, in Upsert, now time.Time) error
 	Get(ctx context.Context, regionID int64, token string) (Registration, error)
 	// Delete removes one region's registration; ErrNotFound if absent.
 	Delete(ctx context.Context, regionID int64, token string) error

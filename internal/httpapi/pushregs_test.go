@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -425,6 +426,9 @@ func (erroringPushRepo) Get(context.Context, int64, string) (pushreg.Registratio
 func (s erroringPushRepo) Upsert(context.Context, pushreg.Upsert, time.Time) error {
 	return s.upsertErr
 }
+func (s erroringPushRepo) Register(context.Context, pushreg.Upsert, time.Time) error {
+	return s.upsertErr
+}
 func (erroringPushRepo) Delete(context.Context, int64, string) error { return nil }
 func (s erroringPushRepo) DeleteByToken(context.Context, string) (int64, error) {
 	return 0, s.deleteErr
@@ -471,24 +475,29 @@ func TestRegister_TokenNeverLogged(t *testing.T) {
 	}
 }
 
-// countingPushRegs counts Get calls so a test can assert that a request
-// never reached the store. It delegates everything else.
+// countingPushRegs counts store access calls so a test can assert that a
+// doomed request never reached the store. It delegates everything else.
 type countingPushRegs struct {
 	pushreg.Repository
-	gets int
+	calls int
 }
 
 func (c *countingPushRegs) Get(ctx context.Context, regionID int64, token string) (pushreg.Registration, error) {
-	c.gets++
+	c.calls++
 	return c.Repository.Get(ctx, regionID, token)
+}
+
+func (c *countingPushRegs) Register(ctx context.Context, in pushreg.Upsert, now time.Time) error {
+	c.calls++
+	return c.Repository.Register(ctx, in, now)
 }
 
 // TestRegister_InvalidRequestCostsNoStoreRead pins the short-circuit in
 // register: this endpoint is unauthenticated (§2.6), so a request that
-// cannot possibly succeed must be rejected before it costs a database read,
+// cannot possibly succeed must be rejected before it costs a database call,
 // or anyone can turn cheap garbage into store load. Nothing observable on
 // the wire changes if the early return is deleted -- the same 422 comes back
-// either way -- so only counting the reads can hold this, the same shape as
+// either way -- so only counting the calls can hold this, the same shape as
 // ratelimit's sweep-gate test.
 func TestRegister_InvalidRequestCostsNoStoreRead(t *testing.T) {
 	t.Parallel()
@@ -514,18 +523,18 @@ func TestRegister_InvalidRequestCostsNoStoreRead(t *testing.T) {
 			t.Fatalf("body %q: status = %d, want 422", body, rec.Code)
 		}
 	}
-	if counting.gets != 0 {
-		t.Errorf("store Get called %d times for requests that can only 422; want 0", counting.gets)
+	if counting.calls != 0 {
+		t.Errorf("store called %d times for requests that can only 422; want 0", counting.calls)
 	}
 
-	// A request that can still succeed does read, so the assertion above is
-	// about the short-circuit and not about Get being unreachable.
+	// A request that can still succeed does hit the store, so the assertion
+	// above is about the short-circuit and not about Register being unreachable.
 	if rec := pushRequest(t, h, http.MethodPost, "/api/v2/regions/1/push_registrations", formCT,
 		"token=tok1&operating_system=ios"); rec.Code != http.StatusNoContent {
 		t.Fatalf("valid register: status = %d, want 204; body = %s", rec.Code, rec.Body.String())
 	}
-	if counting.gets != 1 {
-		t.Errorf("store Get called %d times for a valid request; want 1", counting.gets)
+	if counting.calls != 1 {
+		t.Errorf("store called %d times for a valid request; want 1", counting.calls)
 	}
 }
 
@@ -577,5 +586,61 @@ func TestThrottle_TrustedProxyHeader(t *testing.T) {
 	}
 	if got := post("e", ""); got != http.StatusTooManyRequests {
 		t.Fatalf("second headerless request: %d, want 429", got)
+	}
+}
+
+func TestRegister_ConcurrentTestDeviceAndDescriptionPreservesInvariant(t *testing.T) {
+	t.Parallel()
+	const path = "/api/v2/regions/1/push_registrations"
+	store := sqlitetest.Open(t)
+	h := httpapi.NewRouter(httpapi.Deps{
+		PushRegs:    store.PushRegs(),
+		PushLimiter: ratelimit.New(1000, time.Minute),
+		Regions:     store.Regions(),
+		Now:         func() time.Time { return base },
+		Logger:      slog.New(slog.DiscardHandler),
+	})
+	putRegion(t, store.Regions(), 1)
+	ctx := context.Background()
+
+	const rounds = 25
+	for round := range rounds {
+		tok := fmt.Sprintf("race-tok-%d", round)
+		if rec := pushRequest(t, h, http.MethodPost, path, formCT,
+			"token="+tok+"&operating_system=ios&test_device=true&description=old"); rec.Code != http.StatusNoContent {
+			t.Fatalf("seed round %d: status = %d", round, rec.Code)
+		}
+		bodies := []string{
+			"token=" + tok + "&operating_system=ios&test_device=false",
+			"token=" + tok + "&operating_system=ios&description=new",
+		}
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		codes := make([]int, len(bodies))
+		for i, b := range bodies {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				codes[i] = pushRequest(t, h, http.MethodPost, path, formCT, b).Code
+			}()
+		}
+		close(start)
+		wg.Wait()
+		for i, c := range codes {
+			if c != http.StatusNoContent {
+				t.Fatalf("round %d request %d: status = %d, want 204", round, i, c)
+			}
+		}
+		got := getReg(t, store.PushRegs(), 1, tok)
+		if got.TestDevice && got.Description == "" {
+			t.Fatalf("round %d invariant broken: TestDevice=true with empty Description", round)
+		}
+		if !got.TestDevice && got.Description != "" {
+			t.Fatalf("round %d invariant broken: TestDevice=false with Description=%q", round, got.Description)
+		}
+		if err := store.PushRegs().Delete(ctx, 1, tok); err != nil {
+			t.Fatalf("cleanup Delete: %v", err)
+		}
 	}
 }

@@ -68,65 +68,33 @@ func (h *pushRegsHandler) register(w http.ResponseWriter, r *http.Request) {
 	// Sticky fields (spec §4): only an actual value overwrites; a blank
 	// value on a routine launch-time re-POST keeps the stored one. The
 	// test-device invariants ("a test device must be traceable to a human",
-	// "cleared for non-test devices") hold on the *merged* row -- a re-POST
-	// of test_device=true without a description keeps the stored
-	// description rather than 422ing -- so the stored row is read first.
-	// The read-then-upsert race is benign: both writers carry full values.
-	stored, err := h.deps.PushRegs.Get(r.Context(), region.ID, token)
-	if err != nil && !errors.Is(err, pushreg.ErrNotFound) {
-		writeServerError(r.Context(), w, h.deps.Logger, region.ID, "get push registration", sanitizeToken(err, token))
-		return
-	}
+	// "cleared for non-test devices") are checked and applied atomically
+	// inside PushRegs.Register under a write transaction so concurrent
+	// registrations for the same token serialize instead of merging against
+	// stale reads.
 	if locale, ok := p.str("locale"); ok && locale != "" {
 		up.Locale = &locale
 	}
-	testDevice, testDevicePresent := p.boolish("test_device")
-	desc, descPresent := p.str("description")
-	if desc == "" {
-		descPresent = false // blank counts as absent, like locale
-	}
-	effectiveTest := stored.TestDevice
-	if testDevicePresent {
-		effectiveTest = testDevice
-	}
-	switch {
-	case effectiveTest:
-		merged := stored.Description
-		if descPresent {
-			merged = desc
-		}
-		switch {
-		case merged == "":
-			msgs = append(msgs, "Description can't be blank")
-		case len(merged) > maxDescriptionLen:
-			msgs = append(msgs, fmt.Sprintf("Description is too long (maximum is %d characters)", maxDescriptionLen))
-		default:
-			if testDevicePresent {
-				up.TestDevice = &testDevice
-			}
-			if descPresent {
-				up.Description = &desc
-			}
-		}
-	case testDevicePresent:
-		// An explicit false demotes and clears (spec §4).
-		cleared := ""
+	if testDevice, testDevicePresent := p.boolish("test_device"); testDevicePresent {
 		up.TestDevice = &testDevice
-		up.Description = &cleared
-	default:
-		// Non-test row, no test_device in the request: a stray description
-		// is deliberately ignored -- non-test rows carry none.
 	}
-	if len(msgs) > 0 {
-		errorWithMessages(w, h.deps.Logger, "Unable to register device", msgs)
-		return
+	if desc, descPresent := p.str("description"); descPresent && desc != "" {
+		up.Description = &desc
 	}
 
-	if err := h.deps.PushRegs.Upsert(r.Context(), up, h.deps.Now()); err != nil {
+	err = h.deps.PushRegs.Register(r.Context(), up, h.deps.Now())
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, pushreg.ErrDescriptionRequired):
+		errorWithMessages(w, h.deps.Logger, "Unable to register device", []string{"Description can't be blank"})
+	case errors.Is(err, pushreg.ErrDescriptionTooLong):
+		errorWithMessages(w, h.deps.Logger, "Unable to register device", []string{
+			fmt.Sprintf("Description is too long (maximum is %d characters)", maxDescriptionLen),
+		})
+	default:
 		writeServerError(r.Context(), w, h.deps.Logger, region.ID, "upsert push registration", sanitizeToken(err, token))
-		return
 	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // sanitizeToken makes a store error safe to log for a request that carried

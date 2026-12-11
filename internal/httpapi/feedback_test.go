@@ -43,6 +43,10 @@ func (f *fakePushRepo) Upsert(ctx context.Context, in pushreg.Upsert, now time.T
 	return f.real.Upsert(ctx, in, now)
 }
 
+func (f *fakePushRepo) Register(ctx context.Context, in pushreg.Upsert, now time.Time) error {
+	return f.real.Register(ctx, in, now)
+}
+
 func (f *fakePushRepo) Delete(ctx context.Context, regionID int64, token string) error {
 	return f.real.Delete(ctx, regionID, token)
 }
