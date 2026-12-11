@@ -23,8 +23,9 @@ import (
 // ErrNotFound is returned when a registration cannot be found.
 var ErrNotFound = errors.New("push registration not found")
 
-// Sentinel validation errors returned by Repository.Register when the merged
-// registration would violate the test-device invariants.
+// Sentinel validation errors returned by ResolveRegister (and so by
+// Repository.Register) when the merged registration would violate the
+// test-device invariants.
 var (
 	ErrDescriptionRequired = errors.New("pushreg: description is required for a test device")
 	ErrDescriptionTooLong  = errors.New("pushreg: description exceeds maximum length")
@@ -110,15 +111,66 @@ func (u Upsert) Validate() error {
 	return nil
 }
 
+// ResolveRegister applies the spec §4 test-device invariants to one
+// registration write and returns the write to persist. stored is the row
+// that write will merge into: the current (in.RegionID, in.Token) row, or
+// the zero Registration when there is none.
+//
+// The rules hold for the merged row, where an absent in.TestDevice keeps
+// stored.TestDevice:
+//
+//   - A test device must be traceable to a human. Its description is the
+//     incoming one if non-blank, else the stored one, and must be non-blank
+//     (ErrDescriptionRequired) and at most MaxDescriptionLen bytes
+//     (ErrDescriptionTooLong). A blank incoming description is dropped from
+//     the write, so the stored one stays.
+//   - An explicit test_device=false demotes the device and clears its
+//     description.
+//   - Otherwise the row is not a test device, and an incoming description
+//     is dropped from the write.
+//
+// ResolveRegister is pure. A Repository.Register implementation calls it
+// between reading stored and writing the result, inside one write
+// transaction, so the read cannot go stale before the write; the
+// transaction is the only part an adapter supplies.
+func ResolveRegister(stored Registration, in Upsert) (Upsert, error) {
+	isTest := stored.TestDevice
+	if in.TestDevice != nil {
+		isTest = *in.TestDevice
+	}
+	write := in
+	switch {
+	case isTest:
+		merged := stored.Description
+		if in.Description != nil && *in.Description != "" {
+			merged = *in.Description
+		}
+		switch {
+		case merged == "":
+			return Upsert{}, ErrDescriptionRequired
+		case len(merged) > MaxDescriptionLen:
+			return Upsert{}, ErrDescriptionTooLong
+		case in.Description != nil && *in.Description == "":
+			write.Description = nil
+		}
+	case in.TestDevice != nil:
+		cleared := ""
+		write.Description = &cleared
+	default:
+		write.Description = nil
+	}
+	return write, nil
+}
+
 // Repository stores push registrations. Implementations must be safe for
 // concurrent use.
 type Repository interface {
 	// Upsert inserts or refreshes the (region, token) row, always updating
 	// last_seen_at. Must be atomic under concurrent first registration.
 	Upsert(ctx context.Context, in Upsert, now time.Time) error
-	// Register atomically reads, validates test-device/description invariants
-	// against the current row, and writes one registration inside a single
-	// write transaction.
+	// Register reads the current (region, token) row, resolves the write
+	// against it with ResolveRegister, and upserts the result, all inside
+	// one write transaction. ResolveRegister's errors are returned wrapped.
 	Register(ctx context.Context, in Upsert, now time.Time) error
 	Get(ctx context.Context, regionID int64, token string) (Registration, error)
 	// Delete removes one region's registration; ErrNotFound if absent.

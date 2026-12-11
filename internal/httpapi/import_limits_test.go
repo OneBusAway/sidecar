@@ -15,7 +15,6 @@ func TestHTTPLimitsMatchImport(t *testing.T) {
 	t.Parallel()
 	for name, pair := range map[string][2]int{
 		"token":                {maxTokenLen, pushreg.MaxTokenLen},
-		"test-device descr.":   {maxDescriptionLen, pushreg.MaxDescriptionLen},
 		"survey identifier":    {maxIdentifierLen, surveys.MaxIdentifierLen},
 		"ghost bus identifier": {maxIdentifierLen, ghostbus.MaxIdentifierLen},
 	} {
