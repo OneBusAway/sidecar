@@ -90,7 +90,7 @@ func NewClient(url string, opts ClientOptions) *Client {
 // fields by default, so they are dropped harmlessly.
 type directoryResponse struct {
 	Data struct {
-		List []directoryEntry `json:"list"`
+		List []json.RawMessage `json:"list"`
 	} `json:"data"`
 }
 
@@ -161,7 +161,11 @@ func (c *Client) Fetch(ctx context.Context) ([]Region, error) {
 
 	seen := make(map[int64]bool, len(doc.Data.List))
 	out := make([]Region, 0, len(doc.Data.List))
-	for _, e := range doc.Data.List {
+	for _, raw := range doc.Data.List {
+		var e directoryEntry
+		if entryErr := json.Unmarshal(raw, &e); entryErr != nil {
+			continue
+		}
 		reg, ok := c.validate(e, seen)
 		if !ok {
 			continue

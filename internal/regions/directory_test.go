@@ -427,3 +427,47 @@ func TestStripControlChars(t *testing.T) {
 		})
 	}
 }
+
+func TestFetch_SkipsTypeMismatchedEntriesKeepsValid(t *testing.T) {
+	t.Parallel()
+
+	t.Run("skips type-mismatched and non-object entries", func(t *testing.T) {
+		t.Parallel()
+		body := `{"version":3,"code":200,"text":"OK","data":{"list":[
+			{"id":1,"regionName":123,"obaBaseUrl":"https://example.org/","active":true},
+			{"id":"two","regionName":"Bad ID","obaBaseUrl":"https://example.org/","active":true},
+			{"id":3,"regionName":"Bad Active","obaBaseUrl":"https://example.org/","active":"yes"},
+			{"id":4,"regionName":"Bad Bounds","obaBaseUrl":"https://example.org/","active":true,"bounds":"nope"},
+			{"id":5,"regionName":"Bad Bound Field","obaBaseUrl":"https://example.org/","active":true,"bounds":[{"lat":"nan"}]},
+			123,
+			"not-an-object",
+			null,
+			{"id":10,"regionName":"Null Bounds OK","obaBaseUrl":"https://example.org/ten/","active":true,"bounds":null},
+			{"id":20,"regionName":"Good Twenty","obaBaseUrl":"https://example.org/twenty/","active":true}
+		]}}`
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(body))
+		}))
+		defer srv.Close()
+
+		got, err := regions.NewClient(srv.URL, testOptions()).Fetch(context.Background())
+		if err != nil {
+			t.Fatalf("Fetch: %v", err)
+		}
+		if len(got) != 2 || got[0].ID != 10 || got[1].ID != 20 {
+			t.Fatalf("got = %+v, want regions 10 and 20", got)
+		}
+	})
+
+	t.Run("top-level list wrong type still errors", func(t *testing.T) {
+		t.Parallel()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"data":{"list":"not-an-array"}}`))
+		}))
+		defer srv.Close()
+
+		if _, err := regions.NewClient(srv.URL, testOptions()).Fetch(context.Background()); err == nil {
+			t.Fatal("Fetch succeeded on non-array data.list, want error")
+		}
+	})
+}
