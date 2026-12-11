@@ -78,6 +78,81 @@ func (r *pushRegRepo) Upsert(ctx context.Context, in pushreg.Upsert, now time.Ti
 	return nil
 }
 
+// Register performs a serialized read-validate-write inside one immediate write
+// transaction so concurrent registrations on the same (region, token) cannot
+// interleave stale test_device/description snapshots into an invalid row.
+func (r *pushRegRepo) Register(ctx context.Context, in pushreg.Upsert, now time.Time) error {
+	if err := in.Validate(); err != nil {
+		return fmt.Errorf("sqlite: register push registration (region %d): %w", in.RegionID, err)
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("sqlite: register push registration (region %d): begin tx: %w", in.RegionID, err)
+	}
+	//nolint:errcheck // rollback after a successful commit is a documented no-op; the error is expected and safe to ignore
+	defer func() { _ = tx.Rollback() }()
+
+	row, err := r.q.WithTx(tx).GetPushRegistration(ctx, gen.GetPushRegistrationParams{
+		RegionID: in.RegionID, Token: in.Token,
+	})
+	var stored pushreg.Registration
+	switch {
+	case err == nil:
+		stored = pushRegistrationFromRow(row)
+	case !errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("sqlite: register push registration (region %d): %w", in.RegionID, err)
+	}
+
+	write, err := resolveTestDeviceWrite(stored, in)
+	if err != nil {
+		return fmt.Errorf("sqlite: register push registration (region %d): %w", in.RegionID, err)
+	}
+
+	ts := now.Unix()
+	if _, err := tx.ExecContext(ctx, upsertPushRegistrationSQL,
+		write.RegionID, write.Token, write.OperatingSystem, write.APNSSandbox,
+		deref(write.Locale, ""), deref(write.TestDevice, false), deref(write.Description, ""),
+		ts, ts, ts,
+		write.KeepStoredAPNSSandbox,
+		write.Locale != nil, write.TestDevice != nil, write.Description != nil,
+	); err != nil {
+		return fmt.Errorf("sqlite: register push registration (region %d): %w", in.RegionID, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("sqlite: register push registration (region %d): commit: %w", in.RegionID, err)
+	}
+	return nil
+}
+
+func resolveTestDeviceWrite(stored pushreg.Registration, in pushreg.Upsert) (pushreg.Upsert, error) {
+	effectiveTest := stored.TestDevice
+	if in.TestDevice != nil {
+		effectiveTest = *in.TestDevice
+	}
+	write := in
+	switch {
+	case effectiveTest:
+		merged := stored.Description
+		if in.Description != nil && *in.Description != "" {
+			merged = *in.Description
+		}
+		switch {
+		case merged == "":
+			return pushreg.Upsert{}, pushreg.ErrDescriptionRequired
+		case len(merged) > pushreg.MaxDescriptionLen:
+			return pushreg.Upsert{}, pushreg.ErrDescriptionTooLong
+		case in.Description != nil && *in.Description == "":
+			write.Description = nil
+		}
+	case in.TestDevice != nil:
+		cleared := ""
+		write.Description = &cleared
+	default:
+		write.Description = nil
+	}
+	return write, nil
+}
+
 func pushRegistrationFromRow(row gen.PushRegistration) pushreg.Registration {
 	return pushreg.Registration{
 		ID:              row.ID,

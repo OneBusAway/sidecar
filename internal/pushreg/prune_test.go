@@ -50,6 +50,10 @@ func (r *fakePruneRepo) Upsert(context.Context, pushreg.Upsert, time.Time) error
 	panic("Prune must not call Upsert")
 }
 
+func (r *fakePruneRepo) Register(context.Context, pushreg.Upsert, time.Time) error {
+	panic("Prune must not call Register")
+}
+
 func (r *fakePruneRepo) Get(context.Context, int64, string) (pushreg.Registration, error) {
 	panic("Prune must not call Get")
 }

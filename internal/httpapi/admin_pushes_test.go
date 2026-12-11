@@ -570,6 +570,9 @@ func (failingPushRegs) Get(context.Context, int64, string) (pushreg.Registration
 func (failingPushRegs) Upsert(context.Context, pushreg.Upsert, time.Time) error {
 	return errStoreBroken
 }
+func (failingPushRegs) Register(context.Context, pushreg.Upsert, time.Time) error {
+	return errStoreBroken
+}
 func (failingPushRegs) Delete(context.Context, int64, string) error { return errStoreBroken }
 func (failingPushRegs) DeleteByToken(context.Context, string) (int64, error) {
 	return 0, errStoreBroken

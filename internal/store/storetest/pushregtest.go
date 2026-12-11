@@ -45,6 +45,7 @@ func RunPushRegistrationRepository(t *testing.T, newStore newPushRegStoreFunc) {
 	t.Run("ListAudiencePagesByID", func(t *testing.T) { testListAudiencePagesByID(t, newStore) })
 	t.Run("CountAudienceSplitsByPlatform", func(t *testing.T) { testCountAudienceSplitsByPlatform(t, newStore) })
 	t.Run("ListTestDevicesMostRecentlySeenFirst", func(t *testing.T) { testListTestDevices(t, newStore) })
+	t.Run("RegisterEnforcesTestDeviceInvariants", func(t *testing.T) { testRegisterEnforcesTestDeviceInvariants(t, newStore) })
 }
 
 // putStoretestRegion inserts a minimal directory-sourced region with the
@@ -820,5 +821,54 @@ func testUpsertRejectsInvalidInput(t *testing.T, newStore newPushRegStoreFunc) {
 	count, err := repo.CountAudience(ctx, 1, false)
 	if err != nil || count.Total != 0 {
 		t.Errorf("CountAudience after rejected upserts = %+v, err=%v; want 0 rows", count, err)
+	}
+}
+
+func testRegisterEnforcesTestDeviceInvariants(t *testing.T, newStore newPushRegStoreFunc) {
+	repo, regionRepo := newStore(t)
+	ctx := context.Background()
+	putStoretestRegion(t, regionRepo, 1)
+
+	if err := repo.Register(ctx, pushreg.Upsert{
+		RegionID: 1, Token: "bad-1", OperatingSystem: pushreg.OSIOS, TestDevice: ptr(true),
+	}, base); !errors.Is(err, pushreg.ErrDescriptionRequired) {
+		t.Fatalf("Register test_device=true without description: err = %v, want ErrDescriptionRequired", err)
+	}
+	if err := repo.Register(ctx, pushreg.Upsert{
+		RegionID: 1, Token: "bad-2", OperatingSystem: pushreg.OSIOS, TestDevice: ptr(true),
+		Description: ptr(strings.Repeat("x", pushreg.MaxDescriptionLen+1)),
+	}, base); !errors.Is(err, pushreg.ErrDescriptionTooLong) {
+		t.Fatalf("Register oversized description: err = %v, want ErrDescriptionTooLong", err)
+	}
+
+	const rounds = 25
+	for round := range rounds {
+		tok := fmt.Sprintf("reg-race-%d", round)
+		if err := repo.Register(ctx, pushreg.Upsert{
+			RegionID: 1, Token: tok, OperatingSystem: pushreg.OSIOS, TestDevice: ptr(true), Description: ptr("old"),
+		}, base); err != nil {
+			t.Fatalf("seed round %d: %v", round, err)
+		}
+		if err := runConcurrently(
+			func() error {
+				return repo.Register(ctx, pushreg.Upsert{
+					RegionID: 1, Token: tok, OperatingSystem: pushreg.OSIOS, TestDevice: ptr(false),
+				}, base.Add(time.Minute))
+			},
+			func() error {
+				return repo.Register(ctx, pushreg.Upsert{
+					RegionID: 1, Token: tok, OperatingSystem: pushreg.OSIOS, Description: ptr("new"),
+				}, base.Add(time.Minute))
+			},
+		); err != nil {
+			t.Fatalf("round %d concurrent Register: %v", round, err)
+		}
+		got, err := repo.Get(ctx, 1, tok)
+		if err != nil {
+			t.Fatalf("round %d Get: %v", round, err)
+		}
+		if (got.TestDevice && got.Description == "") || (!got.TestDevice && got.Description != "") {
+			t.Fatalf("round %d invariant violated: TestDevice=%v Description=%q", round, got.TestDevice, got.Description)
+		}
 	}
 }
