@@ -84,6 +84,9 @@ func (s *Scheduler) CheckAll(ctx context.Context) {
 		s.Logger.Log(ctx, errreport.CancelLevel(ctx, err), "alarms: list pending", "err", err)
 		return
 	}
+	if ctx.Err() != nil {
+		return
+	}
 	if len(pending) == SweepBatch {
 		// More may be due than one cycle loads; they follow next cycle.
 		s.Logger.Warn("alarms: sweep batch full", "batch", SweepBatch)
@@ -99,6 +102,9 @@ func (s *Scheduler) CheckAll(ctx context.Context) {
 	regionCache := make(map[int64]regionLookup)
 	var mu sync.Mutex
 	regionFor := func(id int64) regionLookup {
+		if ctx.Err() != nil {
+			return regionLookup{err: ctx.Err()}
+		}
 		mu.Lock()
 		r, ok := regionCache[id]
 		mu.Unlock()
@@ -126,6 +132,10 @@ func (s *Scheduler) CheckAll(ctx context.Context) {
 	g.SetLimit(checkConcurrency)
 	for _, alarm := range pending {
 		g.Go(func() error {
+			if gctx.Err() != nil {
+				//nolint:nilerr // cancellation short-circuits queued items; nothing to propagate, not a failure
+				return nil
+			}
 			s.check(gctx, alarm, regionFor(alarm.RegionID))
 			return nil
 		})
@@ -149,6 +159,9 @@ type regionLookup struct {
 }
 
 func (s *Scheduler) check(ctx context.Context, alarm Alarm, lookup regionLookup) {
+	if ctx.Err() != nil {
+		return
+	}
 	if s.wasFired(alarm.ID) {
 		// Already pushed; only the delete failed. Never push it twice.
 		s.deleteFired(ctx, alarm)
@@ -194,6 +207,13 @@ func (s *Scheduler) check(ctx context.Context, alarm Alarm, lookup regionLookup)
 		StopID: alarm.StopID, TripID: alarm.TripID, ServiceDate: alarm.ServiceDate,
 		VehicleID: alarm.VehicleID, StopSequence: alarm.StopSequence,
 	})
+	if errreport.IsCancel(ctx, err) {
+		s.Logger.Warn("alarms: lookup canceled", "region_id", alarm.RegionID, "err", err)
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
 	switch {
 	case errors.Is(err, obaapi.ErrNotFound), errors.Is(err, obaapi.ErrNotConfigured), errors.Is(err, obaapi.ErrRejected):
 		// Trip aged out, the upstream rejected the request outright, or the
@@ -220,6 +240,9 @@ func (s *Scheduler) check(ctx context.Context, alarm Alarm, lookup regionLookup)
 	// dep.*DepartureTime is epoch ms; Decide and Now both work in seconds.
 	until := departureMs/1000 - s.Now().Unix()
 
+	if ctx.Err() != nil {
+		return
+	}
 	switch Decide(until, alarm.SecondsBefore) {
 	case Wait:
 		s.deferCheck(ctx, alarm, until-alarm.SecondsBefore)
@@ -295,6 +318,9 @@ func (s *Scheduler) send(ctx context.Context, alarm Alarm, n push.Notification) 
 // once the row is gone and keeping it marked for another delete attempt
 // next cycle otherwise.
 func (s *Scheduler) deleteFired(ctx context.Context, alarm Alarm) {
+	if ctx.Err() != nil {
+		return
+	}
 	if err := s.Repo.DeleteByID(ctx, alarm.ID); err != nil {
 		s.Logger.Log(ctx, errreport.CancelLevel(ctx, err), "alarms: delete fired alarm", "region_id", alarm.RegionID, "alarm_id", alarm.ID, "err", err)
 		return
@@ -352,6 +378,9 @@ func (s *Scheduler) forgetFiredNotIn(pending []Alarm) {
 // caps the first steps for alarms set many hours ahead. A failed Defer
 // just means one more minute-cadence check.
 func (s *Scheduler) deferCheck(ctx context.Context, alarm Alarm, slackSeconds int64) {
+	if ctx.Err() != nil {
+		return
+	}
 	wait := min(time.Duration(slackSeconds/2)*time.Second, MaxDeferral)
 	if wait < MinDeferral {
 		return
@@ -362,9 +391,15 @@ func (s *Scheduler) deferCheck(ctx context.Context, alarm Alarm, slackSeconds in
 }
 
 func (s *Scheduler) countFailure(ctx context.Context, alarm Alarm) {
+	if ctx.Err() != nil {
+		return
+	}
 	streak, err := s.Repo.RecordFailure(ctx, alarm.ID)
 	if err != nil {
 		s.Logger.Warn("alarms: record failure", "err", err)
+		return
+	}
+	if ctx.Err() != nil {
 		return
 	}
 	if streak >= maxLookupFailures {

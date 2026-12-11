@@ -98,6 +98,9 @@ func (d *Dispatcher) RunOnce(ctx context.Context) {
 		d.Logger.Log(ctx, errreport.CancelLevel(ctx, err), "alertpush: claim", "err", err)
 		return
 	}
+	if ctx.Err() != nil {
+		return
+	}
 	if adopting {
 		d.adopted.Store(true)
 	}
@@ -111,6 +114,9 @@ func (d *Dispatcher) RunOnce(ctx context.Context) {
 
 // send runs one push from its current cursor to the end of its audience.
 func (d *Dispatcher) send(ctx context.Context, p Push) {
+	if ctx.Err() != nil {
+		return
+	}
 	log := d.Logger.With("push_id", p.ID, "alert_id", p.AlertID, "region_id", p.RegionID)
 
 	if d.Sender == nil {
@@ -122,6 +128,13 @@ func (d *Dispatcher) send(ctx context.Context, p Push) {
 	// alert unpublished mid-send still reaches the remainder of the audience
 	// (design spec §2.6).
 	a, err := d.Alerts.Get(ctx, p.AlertID)
+	if errreport.IsCancel(ctx, err) {
+		log.Warn("alertpush: load alert canceled", "err", err)
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
 	switch {
 	case errors.Is(err, alerts.ErrNotFound):
 		d.complete(ctx, log, p.ID, StatusCanceled, "alert deleted before send")
@@ -138,12 +151,25 @@ func (d *Dispatcher) send(ctx context.Context, p Push) {
 	if p.DeviceCount == 0 {
 		count, err := d.PushRegs.CountAudience(ctx, p.RegionID, testOnly)
 		if err != nil {
+			if errreport.IsCancel(ctx, err) {
+				log.Warn("alertpush: count audience canceled", "err", err)
+				return
+			}
+			if ctx.Err() != nil {
+				return
+			}
 			log.Warn("alertpush: count audience", "err", err)
+			return
+		}
+		if ctx.Err() != nil {
 			return
 		}
 		if setErr := d.Repo.SetDeviceCount(ctx, p.ID, count.Total, d.Now()); setErr != nil {
 			if errreport.IsCancel(ctx, setErr) {
 				log.Warn("alertpush: set device count canceled", "err", setErr)
+				return
+			}
+			if ctx.Err() != nil {
 				return
 			}
 			// A store write failure counts as an attempt, like a transport
@@ -162,7 +188,17 @@ func (d *Dispatcher) send(ctx context.Context, p Push) {
 		}
 		page, listErr := d.PushRegs.ListAudience(ctx, p.RegionID, testOnly, cursor, BatchSize)
 		if listErr != nil {
+			if errreport.IsCancel(ctx, listErr) {
+				log.Warn("alertpush: list audience canceled", "err", listErr)
+				return
+			}
+			if ctx.Err() != nil {
+				return
+			}
 			log.Warn("alertpush: list audience", "err", listErr)
+			return
+		}
+		if ctx.Err() != nil {
 			return
 		}
 		if len(page) == 0 {
@@ -174,7 +210,13 @@ func (d *Dispatcher) send(ctx context.Context, p Push) {
 				log.Warn("alertpush: send canceled", "err", sendErr)
 				return
 			}
+			if ctx.Err() != nil {
+				return
+			}
 			d.recordAttempt(ctx, log, p.ID, sendErr)
+			return
+		}
+		if ctx.Err() != nil {
 			return
 		}
 		last := page[len(page)-1].ID
@@ -182,6 +224,9 @@ func (d *Dispatcher) send(ctx context.Context, p Push) {
 		if advErr != nil {
 			if errreport.IsCancel(ctx, advErr) {
 				log.Warn("alertpush: advance cursor canceled", "from_cursor", cursor, "to_cursor", last, "err", advErr)
+				return
+			}
+			if ctx.Err() != nil {
 				return
 			}
 			// The page went out but its progress did not land, so the next
@@ -196,6 +241,9 @@ func (d *Dispatcher) send(ctx context.Context, p Push) {
 			return
 		}
 		cursor = last
+	}
+	if ctx.Err() != nil {
+		return
 	}
 	d.complete(ctx, log, p.ID, StatusSent, "")
 }
@@ -213,6 +261,9 @@ type groupKey struct {
 // (a bounded duplicate, design spec §2.6). The error is returned undecorated
 // because it is stored verbatim as the operator-visible last_error.
 func (d *Dispatcher) sendPage(ctx context.Context, log *slog.Logger, p Push, page []pushreg.Registration, catalog []string) (int64, error) {
+	if ctx.Err() != nil {
+		return 0, ctx.Err()
+	}
 	groups := make(map[groupKey][]string)
 	var order []groupKey // deterministic send order for logs and tests
 	for _, reg := range page {
@@ -237,6 +288,9 @@ func (d *Dispatcher) sendPage(ctx context.Context, log *slog.Logger, p Push, pag
 	var submitted int64
 	notifID := NotifID(p.ID)
 	for _, k := range order {
+		if ctx.Err() != nil {
+			return submitted, ctx.Err()
+		}
 		tokens := groups[k]
 		msg := p.Messages.For(k.locale)
 		d.recordBatch(p, k.platform, tokens)
@@ -250,10 +304,19 @@ func (d *Dispatcher) sendPage(ctx context.Context, log *slog.Logger, p Push, pag
 		}
 		failures := resolveBatchFailures(tokens, res)
 		d.Deliveries.MarkAlert(p.ID, failureOutcomes(failures))
+		if ctx.Err() != nil {
+			return submitted, ctx.Err()
+		}
 		for _, f := range failures {
+			if ctx.Err() != nil {
+				return submitted, ctx.Err()
+			}
 			// The error names only the push id; RecordFailure never puts a
 			// token in its error strings (design spec §2.8).
 			if _, recErr := d.Repo.RecordFailure(ctx, p.ID, f.token, f.reason, d.Now()); recErr != nil {
+				if errreport.IsCancel(ctx, recErr) || ctx.Err() != nil {
+					return submitted, recErr
+				}
 				log.Warn("alertpush: record inline rejection", "err", recErr)
 			}
 		}
@@ -370,12 +433,18 @@ func BatchOutcomes(tokens []string, res push.BatchResult, sendErr error) []deliv
 // likely), the attempt is only logged, at Error, with whatever context the
 // caller put on log -- the page's cursor range for a failed cursor commit.
 func (d *Dispatcher) recordAttempt(ctx context.Context, log *slog.Logger, id int64, sendErr error) {
+	if ctx.Err() != nil {
+		return
+	}
 	attempts, err := d.Repo.RecordAttempt(ctx, id, sendErr.Error(), d.Now())
 	if err != nil {
 		log.Log(ctx, errreport.CancelLevel(ctx, err), "alertpush: record attempt", "err", err, "attempt_err", sendErr)
 		return
 	}
 	if attempts >= MaxAttempts {
+		if ctx.Err() != nil {
+			return
+		}
 		// Always Error, whatever sendErr was: RecordAttempt just succeeded on
 		// ctx, so this is not a shutdown, and the push is now failed for good.
 		log.Error("alertpush: giving up", "attempts", attempts, "err", sendErr)
@@ -389,6 +458,9 @@ func (d *Dispatcher) recordAttempt(ctx context.Context, log *slog.Logger, id int
 // MarkCompleted means an operator canceled it mid-flight, or another worker
 // already finished it: logged, never an error.
 func (d *Dispatcher) complete(ctx context.Context, log *slog.Logger, id int64, status Status, lastError string) {
+	if ctx.Err() != nil {
+		return
+	}
 	ok, err := d.Repo.MarkCompleted(ctx, id, status, lastError, d.Now())
 	if err != nil {
 		log.Log(ctx, errreport.CancelLevel(ctx, err), "alertpush: mark completed", "status", status, "err", err)
