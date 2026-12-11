@@ -255,6 +255,9 @@ func (e erroringRegions) UpsertFromDirectory(context.Context, []regions.Region, 
 func (e erroringRegions) SetLocalFields(context.Context, int64, regions.LocalFields, time.Time) error {
 	return e.err
 }
+func (e erroringRegions) PatchLocalFields(context.Context, int64, regions.LocalFieldPatch, time.Time) (regions.Region, error) {
+	return regions.Region{}, e.err
+}
 
 func TestVehiclesRegionLookupFailureIs500(t *testing.T) {
 	srv := newVehiclesTestServer(t, &fakeOBA{}, erroringRegions{err: errors.New("db exploded")})

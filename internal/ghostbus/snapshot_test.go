@@ -119,6 +119,10 @@ func (f *fakeSnapRegions) SetLocalFields(context.Context, int64, regions.LocalFi
 	panic("not used by the scheduler")
 }
 
+func (f *fakeSnapRegions) PatchLocalFields(context.Context, int64, regions.LocalFieldPatch, time.Time) (regions.Region, error) {
+	panic("not used by the scheduler")
+}
+
 // fakeTripDetailsSource implements TripDetailsSource with an injectable
 // func so each test can script the upstream response, and records every
 // query it was asked.

@@ -513,3 +513,31 @@ func TestAdminSurveys_CascadingDeletesAreAudited(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminStudies_PatchConcurrentDisjointPreservesAllFields(t *testing.T) {
+	t.Parallel()
+
+	f := newFullAdminFixture(t)
+	studyID := jsonID(t, object(t, f.do(http.MethodPost, "/api/admin/v1/regions/1/studies",
+		`{"name":"initial","description":"initial desc"}`), http.StatusCreated))
+	target := fmt.Sprintf("/api/admin/v1/regions/1/studies/%d", studyID)
+	ctx := context.Background()
+
+	const rounds = 25
+	for round := range rounds {
+		wantName := fmt.Sprintf("Name-%d", round)
+		wantDesc := fmt.Sprintf("Desc-%d", round)
+		patchConcurrently(t, f, target,
+			fmt.Sprintf(`{"name":%q}`, wantName),
+			fmt.Sprintf(`{"description":%q}`, wantDesc),
+		)
+		got, err := f.store.Surveys().GetStudy(ctx, studyID)
+		if err != nil {
+			t.Fatalf("round %d: GetStudy: %v", round, err)
+		}
+		if got.Name != wantName || got.Description != wantDesc {
+			t.Fatalf("round %d: lost update: got=(name=%q desc=%q), want=(%q %q)",
+				round, got.Name, got.Description, wantName, wantDesc)
+		}
+	}
+}

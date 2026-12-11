@@ -358,9 +358,8 @@ func regionList(ctx context.Context, stdout io.Writer, repo regions.Repository) 
 
 // regionSet updates an existing region row only: regions come from the
 // directory, so an unknown --id is an error, not an implicit insert. An
-// omitted --agency-id/--timezone/--oba-api-key leaves that field unchanged,
-// which is why the current row is fetched and merged before the (full-row)
-// write.
+// omitted --agency-id/--timezone/--oba-api-key leaves that field unchanged by
+// passing nil in LocalFieldPatch for an atomic read-merge-write in PatchLocalFields.
 func regionSet(ctx context.Context, stdin io.Reader, repo regions.Repository, now time.Time, args []string) error {
 	fs := flag.NewFlagSet("region set", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -381,20 +380,15 @@ func regionSet(ctx context.Context, stdin io.Reader, repo regions.Repository, no
 		return errors.New("region set: use either --oba-api-key or --oba-api-key-stdin, not both")
 	}
 
-	current, err := repo.Get(ctx, *id)
-	if err != nil {
-		return fmt.Errorf("region set: %w", err)
-	}
-
-	newAgencyID := current.DefaultAgencyID
+	var patch regions.LocalFieldPatch
 	if seen["agency-id"] {
 		if *agencyID != "" && strings.TrimSpace(*agencyID) == "" {
 			return errors.New(`region set: --agency-id must not be whitespace only; pass "" to clear the default`)
 		}
-		newAgencyID = *agencyID
+		v := *agencyID
+		patch.DefaultAgencyID = &v
 	}
 
-	newTimezone := current.Timezone
 	if seen["timezone"] {
 		// Validated here, at the point of the mistake, rather than later
 		// inside `alert list`/`alert create` where a typo would be far
@@ -415,33 +409,30 @@ func regionSet(ctx context.Context, stdin io.Reader, repo regions.Repository, no
 		if _, err := time.LoadLocation(*timezone); err != nil {
 			return fmt.Errorf("region set: invalid --timezone %q: %w", *timezone, err)
 		}
-		newTimezone = *timezone
+		v := *timezone
+		patch.Timezone = &v
 	}
 
 	// Read through visitedFlags, not by testing for the empty string: an
 	// explicit --oba-api-key "" must clear the key, while an omitted flag
 	// must leave it untouched. Testing *obaKey == "" would conflate those two
 	// and silently wipe the key on every unrelated `region set`.
-	newKey := current.OBAAPIKey
 	if keyFlagSet {
 		if *obaKey != "" && strings.TrimSpace(*obaKey) == "" {
 			return errors.New(`region set: --oba-api-key must not be whitespace only; pass "" to clear it`)
 		}
-		newKey = strings.TrimSpace(*obaKey)
+		v := strings.TrimSpace(*obaKey)
+		patch.OBAAPIKey = &v
 	}
 	if *obaKeyStdin {
 		key, keyErr := readRegionKey(stdin)
 		if keyErr != nil {
 			return keyErr
 		}
-		newKey = key
+		patch.OBAAPIKey = &key
 	}
 
-	if err := repo.SetLocalFields(ctx, *id, regions.LocalFields{
-		DefaultAgencyID: newAgencyID,
-		Timezone:        newTimezone,
-		OBAAPIKey:       newKey,
-	}, now); err != nil {
+	if _, err := repo.PatchLocalFields(ctx, *id, patch, now); err != nil {
 		return fmt.Errorf("region set: %w", err)
 	}
 	return nil

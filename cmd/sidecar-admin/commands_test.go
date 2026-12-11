@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1401,5 +1402,52 @@ func TestRegionList_StripsControlChars(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "Pu[2Jget Sound") {
 		t.Errorf("region list output = %q, want sanitized name", stdout)
+	}
+}
+
+func TestRegionSet_ConcurrentDisjointPreservesAllFields(t *testing.T) {
+	t.Parallel()
+	dbPath, store := newDB(t)
+	seedRegion(t, store.Regions(), 1)
+
+	const rounds = 10
+	for round := range rounds {
+		wantAgency := fmt.Sprintf("ag-%d", round)
+		wantTZ := "America/Denver"
+		if round%2 == 1 {
+			wantTZ = "America/New_York"
+		}
+		wantKey := fmt.Sprintf("key-%d", round)
+		invocations := [][]string{
+			{"region", "set", "--id", "1", "--agency-id", wantAgency},
+			{"region", "set", "--id", "1", "--timezone", wantTZ},
+			{"region", "set", "--id", "1", "--oba-api-key", wantKey},
+		}
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		errs := make([]error, len(invocations))
+		for i, args := range invocations {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				_, _, errs[i] = cli(t, dbPath, args...)
+			}()
+		}
+		close(start)
+		wg.Wait()
+		for i, err := range errs {
+			if err != nil {
+				t.Fatalf("round %d invocation %v: %v", round, invocations[i], err)
+			}
+		}
+		got, err := store.Regions().Get(context.Background(), 1)
+		if err != nil {
+			t.Fatalf("round %d Get: %v", round, err)
+		}
+		if got.DefaultAgencyID != wantAgency || got.Timezone != wantTZ || got.OBAAPIKey != wantKey {
+			t.Fatalf("round %d lost update: got=(agency=%q tz=%q key=%q), want=(%q %q %q)",
+				round, got.DefaultAgencyID, got.Timezone, got.OBAAPIKey, wantAgency, wantTZ, wantKey)
+		}
 	}
 }

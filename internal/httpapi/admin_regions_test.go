@@ -3,8 +3,10 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -508,5 +510,59 @@ func TestAdminRegions_PatchEmptyBodyNamesAllThreeFields(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "oba_api_key") {
 		t.Errorf("error message does not mention oba_api_key: %s", rec.Body.String())
+	}
+}
+
+func patchConcurrently(t *testing.T, f *adminFixture, target string, bodies ...string) {
+	t.Helper()
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	codes := make([]int, len(bodies))
+	respBodies := make([]string, len(bodies))
+	for i, body := range bodies {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			rec := f.do(http.MethodPatch, target, body)
+			codes[i] = rec.Code
+			respBodies[i] = rec.Body.String()
+		}()
+	}
+	close(start)
+	wg.Wait()
+	for i, code := range codes {
+		if code != http.StatusOK {
+			t.Fatalf("concurrent PATCH %s (%s): status = %d, want 200; body = %s", target, bodies[i], code, respBodies[i])
+		}
+	}
+}
+
+func TestAdminRegions_PatchConcurrentDisjointPreservesAllFields(t *testing.T) {
+	t.Parallel()
+
+	f := newAdminFixture(t)
+	ctx := context.Background()
+	const rounds = 25
+	for round := range rounds {
+		wantAgency := fmt.Sprintf("ag-%d", round)
+		wantTZ := "America/Denver"
+		if round%2 == 1 {
+			wantTZ = "America/New_York"
+		}
+		wantKey := fmt.Sprintf("key-%d", round)
+		patchConcurrently(t, f, "/api/admin/v1/regions/1",
+			fmt.Sprintf(`{"default_agency_id":%q}`, wantAgency),
+			fmt.Sprintf(`{"timezone":%q}`, wantTZ),
+			fmt.Sprintf(`{"oba_api_key":%q}`, wantKey),
+		)
+		got, err := f.store.Regions().Get(ctx, regionPuget)
+		if err != nil {
+			t.Fatalf("round %d: Get: %v", round, err)
+		}
+		if got.DefaultAgencyID != wantAgency || got.Timezone != wantTZ || got.OBAAPIKey != wantKey {
+			t.Fatalf("round %d: lost update: got=(agency=%q tz=%q key=%q), want=(%q %q %q)",
+				round, got.DefaultAgencyID, got.Timezone, got.OBAAPIKey, wantAgency, wantTZ, wantKey)
+		}
 	}
 }

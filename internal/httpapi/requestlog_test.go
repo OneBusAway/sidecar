@@ -88,6 +88,9 @@ func (panicRegions) UpsertFromDirectory(context.Context, []regions.Region, time.
 func (panicRegions) SetLocalFields(context.Context, int64, regions.LocalFields, time.Time) error {
 	panic("boom")
 }
+func (panicRegions) PatchLocalFields(context.Context, int64, regions.LocalFieldPatch, time.Time) (regions.Region, error) {
+	panic("boom")
+}
 
 // TestRequestLog_PanicAfterHeaders pins the other half of the panic
 // contract: once a handler has written, the middleware logs the status the

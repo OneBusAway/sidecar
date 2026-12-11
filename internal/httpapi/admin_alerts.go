@@ -611,17 +611,6 @@ func writeStoreError(ctx context.Context, w http.ResponseWriter, logger *slog.Lo
 	}
 }
 
-// writeRegionError is writeStoreError for the region lookups that know which
-// id was asked for -- the ones where the client typed the id and the message
-// is more useful for repeating it back.
-func writeRegionError(ctx context.Context, w http.ResponseWriter, logger *slog.Logger, op string, id int64, err error) {
-	if errors.Is(err, regions.ErrNotFound) {
-		writeJSONError(w, logger, http.StatusNotFound, fmt.Sprintf("region %d not found", id))
-		return
-	}
-	serverErrorJSON(ctx, w, logger, op, err)
-}
-
 // toAlertJSON renders a stored alert for the API: timestamps as RFC 3339 UTC,
 // translations regrouped from per-field rows into one entry per language.
 func toAlertJSON(a alerts.Alert) alertJSON {

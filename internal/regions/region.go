@@ -78,6 +78,15 @@ type LocalFields struct {
 	OBAAPIKey       string
 }
 
+// LocalFieldPatch carries optional partial updates to a region's
+// locally-managed fields. A nil field leaves the stored value untouched; a
+// non-nil field overwrites it (including "" where clearing is allowed).
+type LocalFieldPatch struct {
+	DefaultAgencyID *string
+	Timezone        *string
+	OBAAPIKey       *string
+}
+
 // Repository stores regions. Implementations must be safe for concurrent use.
 type Repository interface {
 	Get(ctx context.Context, id int64) (Region, error)
@@ -90,4 +99,9 @@ type Repository interface {
 	UpsertFromDirectory(ctx context.Context, in []Region, now time.Time) error
 
 	SetLocalFields(ctx context.Context, id int64, in LocalFields, now time.Time) error
+
+	// PatchLocalFields atomically applies non-nil fields in patch onto the
+	// region's locally-managed fields inside a single write transaction and
+	// returns the updated region, or ErrNotFound if no region has id.
+	PatchLocalFields(ctx context.Context, id int64, patch LocalFieldPatch, now time.Time) (Region, error)
 }
