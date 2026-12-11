@@ -2,7 +2,9 @@ package httpapi
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
+	"math"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -29,7 +31,7 @@ func TestParseRequestParams(t *testing.T) {
 			maxBytes: 1024,
 			want: map[string]any{
 				"token": "abc",
-				"n":     float64(7),
+				"n":     json.Number("7"),
 				"flag":  true,
 			},
 		},
@@ -53,7 +55,7 @@ func TestParseRequestParams(t *testing.T) {
 			maxBytes: 1024,
 			want: map[string]any{
 				"a": "1",
-				"b": float64(2),
+				"b": json.Number("2"),
 			},
 		},
 		{
@@ -64,7 +66,7 @@ func TestParseRequestParams(t *testing.T) {
 			ct:       "application/json",
 			maxBytes: 1024,
 			want: map[string]any{
-				"a": float64(2),
+				"a": json.Number("2"),
 			},
 		},
 		{
@@ -119,6 +121,22 @@ func TestParseRequestParams(t *testing.T) {
 			name:     "malformed JSON",
 			method:   "POST",
 			body:     `{"invalid":`,
+			ct:       "application/json",
+			maxBytes: 1024,
+			wantErr:  true,
+		},
+		{
+			name:     "JSON with trailing token",
+			method:   "POST",
+			body:     `{"a":1}{"b":2}`,
+			ct:       "application/json",
+			maxBytes: 1024,
+			wantErr:  true,
+		},
+		{
+			name:     "JSON with trailing garbage",
+			method:   "POST",
+			body:     `{"a":1} trailing`,
 			ct:       "application/json",
 			maxBytes: 1024,
 			wantErr:  true,
@@ -449,6 +467,54 @@ func TestParseAPNSSandbox(t *testing.T) {
 				if raw, ok := tt.value.(string); ok && !strings.Contains(logOutput, raw) {
 					t.Errorf("log should quote the rejected value %q, got: %s", raw, logOutput)
 				}
+			}
+		})
+	}
+}
+
+func TestParseRequestParams_JSONInt64Precision(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		body    string
+		wantVal int64
+		wantOk  bool
+		wantStr string
+	}{
+		{"2^53-1", `{"n":9007199254740991}`, 9007199254740991, true, "9007199254740991"},
+		{"2^53", `{"n":9007199254740992}`, 9007199254740992, true, "9007199254740992"},
+		{"2^53+1", `{"n":9007199254740993}`, 9007199254740993, true, "9007199254740993"},
+		{"-2^53+1", `{"n":-9007199254740991}`, -9007199254740991, true, "-9007199254740991"},
+		{"-2^53", `{"n":-9007199254740992}`, -9007199254740992, true, "-9007199254740992"},
+		{"-2^53-1", `{"n":-9007199254740993}`, -9007199254740993, true, "-9007199254740993"},
+		{"MaxInt64", `{"n":9223372036854775807}`, math.MaxInt64, true, "9223372036854775807"},
+		{"MinInt64", `{"n":-9223372036854775808}`, math.MinInt64, true, "-9223372036854775808"},
+		{"above MaxInt64", `{"n":9223372036854775808}`, 0, false, "9223372036854775808"},
+		{"below MinInt64", `{"n":-9223372036854775809}`, 0, false, "-9223372036854775809"},
+		{"fraction", `{"n":1.5}`, 0, false, "1.5"},
+		{"decimal zero", `{"n":5.0}`, 0, false, "5.0"},
+		{"exponent notation", `{"n":1e3}`, 0, false, "1e3"},
+		{"numeric string above 2^53", `{"n":"9007199254740993"}`, 9007199254740993, true, "9007199254740993"},
+		{"numeric string overflow", `{"n":"9223372036854775808"}`, 0, false, "9223372036854775808"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			req := httptest.NewRequestWithContext(t.Context(), "POST", "http://example.com", strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			p, err := parseRequestParams(httptest.NewRecorder(), req, 1024)
+			if err != nil {
+				t.Fatalf("parseRequestParams: %v", err)
+			}
+			got, ok := p.int64("n")
+			if got != tc.wantVal || ok != tc.wantOk {
+				t.Errorf("p.int64 = (%d, %v), want (%d, %v)", got, ok, tc.wantVal, tc.wantOk)
+			}
+			gotStr, okStr := p.str("n")
+			if !okStr || gotStr != tc.wantStr {
+				t.Errorf("p.str = (%q, %v), want (%q, true)", gotStr, okStr, tc.wantStr)
 			}
 		})
 	}

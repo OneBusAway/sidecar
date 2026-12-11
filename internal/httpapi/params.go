@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,8 +57,14 @@ func parseRequestParams(w http.ResponseWriter, r *http.Request, maxBytes int64) 
 	ct, _, parseErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if parseErr == nil && ct == "application/json" {
 		var decoded map[string]any
-		if unmarshalErr := json.Unmarshal(body, &decoded); unmarshalErr != nil {
-			return params{}, fmt.Errorf("invalid JSON body: %w", unmarshalErr)
+		dec := json.NewDecoder(bytes.NewReader(body))
+		dec.UseNumber()
+		if decodeErr := dec.Decode(&decoded); decodeErr != nil {
+			return params{}, fmt.Errorf("invalid JSON body: %w", decodeErr)
+		}
+		var trailing any
+		if trailErr := dec.Decode(&trailing); !errors.Is(trailErr, io.EOF) {
+			return params{}, fmt.Errorf("invalid JSON body: unexpected trailing data")
 		}
 		for k, v := range decoded {
 			if v == nil {
@@ -89,6 +96,8 @@ func (p params) str(key string) (string, bool) {
 		return strings.TrimSpace(t), true
 	case bool:
 		return strconv.FormatBool(t), true
+	case json.Number:
+		return t.String(), true
 	case float64:
 		return strconv.FormatFloat(t, 'f', -1, 64), true
 	default:
@@ -112,6 +121,12 @@ func (p params) int64(key string) (int64, bool) {
 		return 0, false
 	}
 	switch t := v.(type) {
+	case json.Number:
+		n, err := strconv.ParseInt(t.String(), 10, 64)
+		if err != nil {
+			return 0, false
+		}
+		return n, true
 	case float64:
 		if t != math.Trunc(t) {
 			return 0, false
