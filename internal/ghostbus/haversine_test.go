@@ -13,13 +13,13 @@ func TestHaversineMeters(t *testing.T) {
 	if !ok || got < 1200 || got > 1450 {
 		t.Errorf("Seattle distance = (%f, %v), want ~1300, true", got, ok)
 	}
-	if d, ok := HaversineMeters(47.6, -122.3, 47.6, -122.3); !ok || d != 0 {
-		t.Errorf("zero distance = (%f, %v), want 0, true", d, ok)
+	if d, zeroOK := HaversineMeters(47.6, -122.3, 47.6, -122.3); !zeroOK || d != 0 {
+		t.Errorf("zero distance = (%f, %v), want 0, true", d, zeroOK)
 	}
 	// Antipodal-ish sanity: half the earth's circumference, ~20,000 km.
-	far, ok := HaversineMeters(0, 0, 0, 180)
-	if !ok || math.Abs(far-20015000) > 100000 {
-		t.Errorf("antipodal distance = (%f, %v), want ~20015000, true", far, ok)
+	far, farOK := HaversineMeters(0, 0, 0, 180)
+	if !farOK || math.Abs(far-20015000) > 100000 {
+		t.Errorf("antipodal distance = (%f, %v), want ~20015000, true", far, farOK)
 	}
 }
 

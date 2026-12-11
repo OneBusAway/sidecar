@@ -177,8 +177,8 @@ func assertGhostBusFullRow(t *testing.T, row []string, fx ghostBusExportFixture)
 	if err != nil {
 		t.Fatalf("R1 vehicle_distance_from_stop_m parse: %v", err)
 	}
-	wantDist, ok := HaversineMeters(47.61, -122.34, 47.668, -122.376)
-	if !ok {
+	wantDist, wantOK := HaversineMeters(47.61, -122.34, 47.668, -122.376)
+	if !wantOK {
 		t.Fatal("HaversineMeters returned ok=false on valid Seattle coords")
 	}
 	if math.Abs(gotDist-wantDist)/wantDist > 0.2 {
