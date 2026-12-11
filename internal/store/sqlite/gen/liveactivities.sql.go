@@ -286,16 +286,17 @@ func (q *Queries) LiveActivitySnapshot(ctx context.Context, arg LiveActivitySnap
 const liveActivityUsage = `-- name: LiveActivityUsage :one
 
 SELECT
-  (SELECT COUNT(*) FROM live_activities) AS total,
-  (SELECT COUNT(*) FROM live_activities AS r WHERE r.region_id = ?1) AS in_region,
-  (SELECT COUNT(DISTINCT s.stop_id) FROM live_activities AS s WHERE s.region_id = ?1) AS stops_in_region,
-  (SELECT COUNT(*) FROM live_activities AS p WHERE p.push_token = ?2) AS for_push_token,
-  (SELECT COUNT(*) FROM live_activities AS o WHERE o.region_id = ?1 AND o.stop_id = ?3) AS on_stop,
-  (SELECT COALESCE(MAX(e.stop_id), '') FROM live_activities AS e WHERE e.region_id = ?1 AND e.activity_id = ?4) AS existing_stop_id,
-  (SELECT COUNT(*) FROM live_activities AS x WHERE x.region_id = ?1 AND x.activity_id = ?4) AS existing
+  (SELECT COUNT(*) FROM live_activities AS t WHERE t.expires_at > ?1) AS total,
+  (SELECT COUNT(*) FROM live_activities AS r WHERE r.region_id = ?2 AND r.expires_at > ?1) AS in_region,
+  (SELECT COUNT(DISTINCT s.stop_id) FROM live_activities AS s WHERE s.region_id = ?2 AND s.expires_at > ?1) AS stops_in_region,
+  (SELECT COUNT(*) FROM live_activities AS p WHERE p.push_token = ?3 AND p.expires_at > ?1) AS for_push_token,
+  (SELECT COUNT(*) FROM live_activities AS o WHERE o.region_id = ?2 AND o.stop_id = ?4 AND o.expires_at > ?1) AS on_stop,
+  (SELECT COALESCE(MAX(e.stop_id), '') FROM live_activities AS e WHERE e.region_id = ?2 AND e.activity_id = ?5 AND e.expires_at > ?1) AS existing_stop_id,
+  (SELECT COUNT(*) FROM live_activities AS x WHERE x.region_id = ?2 AND x.activity_id = ?5 AND x.expires_at > ?1) AS existing
 `
 
 type LiveActivityUsageParams struct {
+	Now        int64
 	RegionID   int64
 	PushToken  string
 	StopID     string
@@ -313,12 +314,15 @@ type LiveActivityUsageRow struct {
 }
 
 // LiveActivityUsage feeds the registration caps (SC-03): table-wide and
-// per-region row counts, distinct stops in the region, rows on this push
-// token and on this stop, and whether (region, activity_id) already exists
-// and on which stop. One round trip; the counts are a soft cap, so a race
-// between this read and the insert can overshoot by the concurrency.
+// per-region active row counts, distinct stops in the region, active rows
+// on this push token and on this stop, and whether (region, activity_id)
+// already has an active row and on which stop. Rows with expires_at <= now
+// are excluded so expired, unreaped rows do not count against active caps.
+// One round trip; the counts are a soft cap, so a race between this read
+// and the insert can overshoot by the concurrency.
 func (q *Queries) LiveActivityUsage(ctx context.Context, arg LiveActivityUsageParams) (LiveActivityUsageRow, error) {
 	row := q.db.QueryRowContext(ctx, liveActivityUsage,
+		arg.Now,
 		arg.RegionID,
 		arg.PushToken,
 		arg.StopID,
