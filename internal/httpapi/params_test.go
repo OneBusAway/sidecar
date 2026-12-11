@@ -493,8 +493,8 @@ func TestParseRequestParams_JSONInt64Precision(t *testing.T) {
 		{"above MaxInt64", `{"n":9223372036854775808}`, 0, false, "9223372036854775808"},
 		{"below MinInt64", `{"n":-9223372036854775809}`, 0, false, "-9223372036854775809"},
 		{"fraction", `{"n":1.5}`, 0, false, "1.5"},
-		{"decimal zero", `{"n":5.0}`, 0, false, "5.0"},
-		{"exponent notation", `{"n":1e3}`, 0, false, "1e3"},
+		{"decimal zero", `{"n":5.0}`, 5, true, "5"},
+		{"exponent notation", `{"n":1e3}`, 1000, true, "1000"},
 		{"numeric string above 2^53", `{"n":"9007199254740993"}`, 9007199254740993, true, "9007199254740993"},
 		{"numeric string overflow", `{"n":"9223372036854775808"}`, 0, false, "9223372036854775808"},
 	}
@@ -517,5 +517,24 @@ func TestParseRequestParams_JSONInt64Precision(t *testing.T) {
 				t.Errorf("p.str = (%q, %v), want (%q, true)", gotStr, okStr, tc.wantStr)
 			}
 		})
+	}
+}
+
+func TestParamsBoolish_JSONNumberWholeFloat(t *testing.T) {
+	t.Parallel()
+
+	req := httptest.NewRequestWithContext(t.Context(), "POST", "http://example.com", strings.NewReader(`{"flag":1.0,"other":0.0}`))
+	req.Header.Set("Content-Type", "application/json")
+	p, err := parseRequestParams(httptest.NewRecorder(), req, 1024)
+	if err != nil {
+		t.Fatalf("parseRequestParams: %v", err)
+	}
+	val, present := p.boolish("flag")
+	if !val || !present {
+		t.Fatalf("boolish(flag) = (%v, %v), want (true, true)", val, present)
+	}
+	val, present = p.boolish("other")
+	if val || !present {
+		t.Fatalf("boolish(other) = (%v, %v), want (false, true)", val, present)
 	}
 }
