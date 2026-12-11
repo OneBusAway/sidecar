@@ -117,14 +117,16 @@ func stringish(raw json.RawMessage) string {
 		return ""
 	}
 	var v any
-	if err := json.Unmarshal(raw, &v); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&v); err != nil {
 		return ""
 	}
 	switch t := v.(type) {
 	case string:
 		return t
-	case float64:
-		return strconv.FormatFloat(t, 'f', -1, 64)
+	case json.Number:
+		return t.String()
 	case bool:
 		return strconv.FormatBool(t)
 	case nil:
