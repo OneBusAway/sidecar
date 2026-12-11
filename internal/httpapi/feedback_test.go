@@ -381,6 +381,11 @@ func TestFeedbackSecretRequiredWhenConfigured(t *testing.T) {
 		wantDelete bool
 	}{
 		{"correct secret", "Bearer " + secret, http.StatusOK, true},
+		{"lowercase bearer scheme", "bearer " + secret, http.StatusOK, true},
+		{"uppercase bearer scheme", "BEARER " + secret, http.StatusOK, true},
+		{"mixed-case bearer scheme", "bEaReR " + secret, http.StatusOK, true},
+		{"wrong scheme", "Token " + secret, http.StatusUnauthorized, false},
+		{"double space after scheme", "Bearer  " + secret, http.StatusUnauthorized, false},
 		{"wrong secret", "Bearer nope", http.StatusUnauthorized, false},
 		{"no header at all", "", http.StatusUnauthorized, false},
 		// The prefix is optional on purpose: requiring it would add no

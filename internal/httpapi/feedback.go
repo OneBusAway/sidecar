@@ -193,7 +193,11 @@ func (h *feedbackHandler) authorized(r *http.Request) bool {
 	}
 	// The "Bearer " prefix is optional: requiring it would add no security,
 	// since the secret still has to match, but would break a sender that can
-	// only set a raw header value.
-	presented := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	// only set a raw header value. When present, match the scheme
+	// case-insensitively like authenticateBearer.
+	presented := r.Header.Get("Authorization")
+	if scheme, rest, found := strings.Cut(presented, " "); found && strings.EqualFold(scheme, bearerScheme) {
+		presented = rest
+	}
 	return subtle.ConstantTimeCompare([]byte(presented), []byte(h.deps.FeedbackSecret)) == 1
 }
