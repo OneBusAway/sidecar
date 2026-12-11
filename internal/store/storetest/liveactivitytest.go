@@ -20,6 +20,7 @@ func RunLiveActivityRepository(t *testing.T, newStore newLiveActivityStoreFunc) 
 	t.Helper()
 	t.Run("UpsertInsertsAndRoundTrips", func(t *testing.T) { testLAUpsertInserts(t, newStore) })
 	t.Run("UpsertUpdatesRegistrationAndPreservesBookkeeping", func(t *testing.T) { testLAUpsertUpdates(t, newStore) })
+	t.Run("UpsertExpiredRowKeepsTokenAndExpiry", func(t *testing.T) { testLAUpsertExpiredKeepsTokenAndExpiry(t, newStore) })
 	t.Run("UpsertIsRegionScoped", func(t *testing.T) { testLAUpsertRegionScoped(t, newStore) })
 	t.Run("DeleteByTokenReports204Contract", func(t *testing.T) { testLADeleteByToken(t, newStore) })
 	t.Run("DeleteByPushTokenCountsRows", func(t *testing.T) { testLADeleteByPushToken(t, newStore) })
@@ -304,6 +305,58 @@ func testLAUpsertUpdates(t *testing.T, newStore newLiveActivityStoreFunc) {
 	}
 }
 
+
+func testLAUpsertExpiredKeepsTokenAndExpiry(t *testing.T, newStore newLiveActivityStoreFunc) {
+	repo, regionRepo := newStore(t)
+	ctx := context.Background()
+	putStoretestRegion(t, regionRepo, 1)
+	first, err := repo.Upsert(ctx, fullLAIn("tok-expired", "act-a"), base)
+	if err != nil {
+		t.Fatalf("Upsert: %v", err)
+	}
+	if _, failErr := repo.RecordFailure(ctx, first.ID); failErr != nil {
+		t.Fatal(failErr)
+	}
+	state := liveactivities.ContentState{Arrivals: []liveactivities.ArrivalInfo{{DepartureTime: 1, ScheduleStatus: "on_time"}}}
+	pushedAt := base.Add(time.Minute)
+	if pushErr := repo.RecordPush(ctx, first.ID, state, pushedAt); pushErr != nil {
+		t.Fatal(pushErr)
+	}
+	rows, err := repo.List(ctx)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("List after seed: %v rows=%+v", err, rows)
+	}
+	prev := rows[0]
+
+	// Exercise both exact expiry (expires_at == now) and strictly past expiry.
+	for i, skew := range []time.Duration{0, time.Minute} {
+		now := prev.ExpiresAt.Add(skew)
+		in := fullLAIn("tok-fresh", "act-a")
+		in.PushToken = "push-fresh"
+		in.ExpiresAt = now.Add(8 * time.Hour)
+		got, err := repo.Upsert(ctx, in, now)
+		if err != nil {
+			t.Fatalf("step %d Upsert: %v", i, err)
+		}
+		// Hard expiry (spec §2.1/6.1): expired row must not be replaced or extended.
+		if got.ID != prev.ID || got.Token != prev.Token || !got.ExpiresAt.Equal(prev.ExpiresAt) ||
+			got.Revision != prev.Revision || got.ConsecutiveFailures != prev.ConsecutiveFailures ||
+			got.PushToken != prev.PushToken {
+			t.Fatalf("step %d re-register = %+v, want unchanged expired row %+v", i, got, prev)
+		}
+		if got.LastPushedAt == nil || !got.LastPushedAt.Equal(*prev.LastPushedAt) || len(got.LastContentState.Arrivals) != 1 {
+			t.Fatalf("step %d bookkeeping = %+v, want preserved %+v", i, got, prev)
+		}
+	}
+
+	list, err := repo.List(ctx)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(list) != 1 || list[0].ID != prev.ID {
+		t.Fatalf("List = %+v, want single row id=%d", list, prev.ID)
+	}
+}
 func testLAUpsertRegionScoped(t *testing.T, newStore newLiveActivityStoreFunc) {
 	repo, regionRepo := newStore(t)
 	ctx := context.Background()

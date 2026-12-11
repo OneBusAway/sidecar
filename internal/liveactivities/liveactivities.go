@@ -103,8 +103,10 @@ type NewLiveActivity struct {
 // feedback webhook's DeleteByPushToken.
 type Repository interface {
 	// Upsert inserts on a new (region, activity_id) or rewrites the
-	// registration fields of an existing one, preserving token, expiry, and
-	// the updater's bookkeeping. ErrDuplicate on the first-registration race.
+	// registration fields of an existing active row, preserving token, expiry,
+	// and the updater's bookkeeping. An expired, unreaped row (hard 8-hour
+	// expiry, spec §2.1/6.1) is returned unchanged; it is not extended or
+	// given a new token. ErrDuplicate on the first-registration race.
 	Upsert(ctx context.Context, in NewLiveActivity, now time.Time) (LiveActivity, error)
 	// Delete removes the activity matching regionID and token. ErrNotFound
 	// when no row matches (204 contract for a missing/expired activity).

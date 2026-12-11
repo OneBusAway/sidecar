@@ -234,7 +234,7 @@ func (s *Store) Alarms() alarms.Repository {
 // LiveActivities returns the liveactivities.Repository backed by this store
 // (spec §6).
 func (s *Store) LiveActivities() liveactivities.Repository {
-	return &liveActivityRepo{q: s.q, logger: s.logger}
+	return &liveActivityRepo{db: s.db, q: s.q, logger: s.logger}
 }
 
 // Surveys returns the surveys.Repository backed by this store.

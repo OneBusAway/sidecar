@@ -10,14 +10,16 @@ INSERT INTO live_activities (
 )
 RETURNING *;
 
--- UpdateLiveActivityRegistration rewrites only the registration fields
--- (design spec section 2.1): token, expires_at, last_content_state,
+-- UpdateLiveActivityRegistration rewrites only the registration fields of an
+-- active row (design spec section 2.1): token, expires_at, last_content_state,
 -- last_pushed_at and consecutive_failures are deliberately untouched.
--- revision is bumped so an in-flight sweep's DeleteLiveActivityByID, which
--- compares on it, cannot remove the refreshed registration. It is a
--- re-registration counter, deliberately NOT a write counter: the sweep's own
--- writes (RecordLiveActivityPush/Failure, ResetLiveActivityFailures) must not
--- bump it, or the sweep could never delete the rows it just listed.
+-- Expired rows (expires_at <= @now) do not match here; the 8-hour expiry is
+-- hard, so Upsert must not extend or replace an expired row. revision is bumped
+-- so an in-flight sweep's DeleteLiveActivityByID, which compares on it, cannot
+-- remove the refreshed registration. It is a re-registration counter,
+-- deliberately NOT a write counter: the sweep's own writes
+-- (RecordLiveActivityPush/Failure, ResetLiveActivityFailures) must not bump it,
+-- or the sweep could never delete the rows it just listed.
 
 -- name: UpdateLiveActivityRegistration :one
 UPDATE live_activities SET
@@ -25,7 +27,7 @@ UPDATE live_activities SET
   stop_id = @stop_id, route_short_name = @route_short_name, trip_headsign = @trip_headsign,
   trip_id = @trip_id, service_date = @service_date, vehicle_id = @vehicle_id, stop_sequence = @stop_sequence,
   revision = revision + 1, updated_at = @now
-WHERE region_id = @region_id AND activity_id = @activity_id
+WHERE region_id = @region_id AND activity_id = @activity_id AND expires_at > @now
 RETURNING *;
 
 -- name: DeleteLiveActivityByToken :execrows

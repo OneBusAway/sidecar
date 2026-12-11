@@ -391,7 +391,7 @@ UPDATE live_activities SET
   stop_id = ?3, route_short_name = ?4, trip_headsign = ?5,
   trip_id = ?6, service_date = ?7, vehicle_id = ?8, stop_sequence = ?9,
   revision = revision + 1, updated_at = ?10
-WHERE region_id = ?11 AND activity_id = ?12
+WHERE region_id = ?11 AND activity_id = ?12 AND expires_at > ?10
 RETURNING id, region_id, token, activity_id, push_token, apns_sandbox, stop_id, route_short_name, trip_headsign, trip_id, service_date, vehicle_id, stop_sequence, last_content_state, last_pushed_at, consecutive_failures, revision, expires_at, created_at, updated_at
 `
 

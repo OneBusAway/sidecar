@@ -178,3 +178,49 @@ func TestNewRouterPanicsWhenLiveActivitiesLacksRegionsOrNow(t *testing.T) {
 	}()
 	httpapi.NewRouter(httpapi.Deps{LiveActivities: sqlitetest.Open(t).LiveActivities(), Logger: slog.New(slog.DiscardHandler)})
 }
+
+func TestLiveActivityReRegisterExpiredKeepsExpiredRow(t *testing.T) {
+	store := sqlitetest.Open(t)
+	regionRepo := store.Regions()
+	putRegionWithBaseURL(t, regionRepo, 1, "https://sidecar.example")
+	now := base
+	h := httpapi.NewRouter(httpapi.Deps{
+		LiveActivities: store.LiveActivities(),
+		Regions:        regionRepo,
+		Now:            func() time.Time { return now },
+		Logger:         slog.New(slog.DiscardHandler),
+	})
+
+	firstURL := createURL(t, alarmRequest(t, h, http.MethodPost, "/api/v2/regions/1/live_activities",
+		"application/x-www-form-urlencoded", laForm))
+
+	// Advance clock to exact expiration before any updater sweep reaps the row.
+	now = base.Add(liveactivities.Lifetime)
+	rotated := strings.Replace(laForm, "push_token=ptok-1", "push_token=ptok-rotated", 1)
+	secondURL := createURL(t, alarmRequest(t, h, http.MethodPost, "/api/v2/regions/1/live_activities",
+		"application/x-www-form-urlencoded", rotated))
+	if secondURL != firstURL {
+		t.Fatalf("expired re-registration URL = %q, want same URL %q (hard 8h expiry, spec §2.1/6.1)", secondURL, firstURL)
+	}
+
+	active, err := store.LiveActivities().ListActive(context.Background(), 1, now, 10, 0)
+	if err != nil {
+		t.Fatalf("ListActive: %v", err)
+	}
+	if len(active) != 0 {
+		t.Fatalf("active = %+v, want expired row to remain inactive", active)
+	}
+
+	all, err := store.LiveActivities().List(context.Background())
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(all) != 1 || all[0].PushToken != "ptok-1" || !all[0].ExpiresAt.Equal(base.Add(liveactivities.Lifetime)) {
+		t.Fatalf("rows = %+v, want original expired row unchanged", all)
+	}
+
+	path := strings.TrimPrefix(firstURL, "https://sidecar.example")
+	if rec := alarmRequest(t, h, http.MethodDelete, path, "", ""); rec.Code != http.StatusNoContent {
+		t.Errorf("DELETE expired row token = %d, want 204", rec.Code)
+	}
+}
