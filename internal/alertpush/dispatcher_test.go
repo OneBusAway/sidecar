@@ -949,7 +949,7 @@ func TestDispatcherCanceledCtxUnrelatedErrorsWriteNothing(t *testing.T) {
 		return f, p, spy
 	}
 
-	t.Run("SendBatch unrelated error skips RecordAttempt and errored delivery rows", func(t *testing.T) {
+	t.Run("SendBatch unrelated error records errored delivery rows and skips RecordAttempt", func(t *testing.T) {
 		f, p, spy := setup(t, func(_ fixture, d *alertpush.Dispatcher, _ *attemptSpyRepo, cancel context.CancelFunc) {
 			d.Sender = funcBatchSender{fn: func(context.Context, push.Notification, string) (push.BatchResult, error) {
 				cancel()
@@ -963,12 +963,12 @@ func TestDispatcherCanceledCtxUnrelatedErrorsWriteNothing(t *testing.T) {
 		if got.Attempts != 0 || got.Status != alertpush.StatusSending {
 			t.Errorf("push = (attempts=%d, status=%s), want (0, sending)", got.Attempts, got.Status)
 		}
-		if errored, _ := f.store.Deliveries().Count(context.Background(), deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusErrored)}); errored != 0 {
-			t.Errorf("errored delivery rows = %d, want 0 on canceled send", errored)
+		if errored, _ := f.store.Deliveries().Count(context.Background(), deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusErrored)}); errored != 1 {
+			t.Errorf("errored delivery rows = %d, want 1 so delivery outcome matches canceled send", errored)
 		}
 	})
 
-	t.Run("SendBatch nil after cancel skips MarkAlert, RecordFailure, AdvanceCursor, and complete", func(t *testing.T) {
+	t.Run("SendBatch nil after cancel records failed delivery rows and skips RecordFailure, AdvanceCursor, and complete", func(t *testing.T) {
 		f, p, _ := setup(t, func(_ fixture, d *alertpush.Dispatcher, _ *attemptSpyRepo, cancel context.CancelFunc) {
 			d.Sender = funcBatchSender{fn: func(context.Context, push.Notification, string) (push.BatchResult, error) {
 				cancel()
@@ -979,8 +979,8 @@ func TestDispatcherCanceledCtxUnrelatedErrorsWriteNothing(t *testing.T) {
 		if got.BatchCursor != 0 || got.SubmittedCount != 0 || got.FailedCount != 0 || got.Status != alertpush.StatusSending {
 			t.Errorf("push = %+v, want cursor/counts at 0 and status sending", got)
 		}
-		if failed, _ := f.store.Deliveries().Count(context.Background(), deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusFailed)}); failed != 0 {
-			t.Errorf("failed delivery rows = %d, want 0 after cancellation", failed)
+		if failed, _ := f.store.Deliveries().Count(context.Background(), deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusFailed)}); failed != 1 {
+			t.Errorf("failed delivery rows = %d, want 1 so inline rejection outcome lands on delivery log", failed)
 		}
 	})
 

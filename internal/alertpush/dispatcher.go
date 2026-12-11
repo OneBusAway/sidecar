@@ -299,16 +299,14 @@ func (d *Dispatcher) sendPage(ctx context.Context, log *slog.Logger, p Push, pag
 			Title: msg.Title, Message: msg.Body,
 		}, notifID)
 		if err != nil {
-			if !errreport.IsCancel(ctx, err) && ctx.Err() == nil {
-				d.Deliveries.MarkAlert(p.ID, BatchOutcomes(tokens, res, err))
-			}
+			d.Deliveries.MarkAlert(p.ID, BatchOutcomes(tokens, res, err))
 			return submitted, err
-		}
-		if ctx.Err() != nil {
-			return submitted, ctx.Err()
 		}
 		failures := resolveBatchFailures(tokens, res)
 		d.Deliveries.MarkAlert(p.ID, failureOutcomes(failures))
+		if ctx.Err() != nil {
+			return submitted, ctx.Err()
+		}
 		for _, f := range failures {
 			if ctx.Err() != nil {
 				return submitted, ctx.Err()
