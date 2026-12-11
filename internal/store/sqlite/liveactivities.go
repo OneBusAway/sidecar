@@ -129,9 +129,9 @@ func (r *liveActivityRepo) DeleteByPushToken(ctx context.Context, pushToken stri
 	return n, nil
 }
 
-func (r *liveActivityRepo) Usage(ctx context.Context, regionID int64, activityID, pushToken, stopID string) (liveactivities.Usage, error) {
+func (r *liveActivityRepo) Usage(ctx context.Context, regionID int64, activityID, pushToken, stopID string, now time.Time) (liveactivities.Usage, error) {
 	row, err := r.q.LiveActivityUsage(ctx, gen.LiveActivityUsageParams{
-		RegionID: regionID, PushToken: pushToken, StopID: stopID, ActivityID: activityID,
+		RegionID: regionID, PushToken: pushToken, StopID: stopID, ActivityID: activityID, Now: now.Unix(),
 	})
 	if err != nil {
 		return liveactivities.Usage{}, fmt.Errorf("sqlite: live activity usage (region %d): %w", regionID, err)

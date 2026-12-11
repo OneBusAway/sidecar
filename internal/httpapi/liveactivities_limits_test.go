@@ -166,3 +166,38 @@ func TestLiveActivityCapacityCaps(t *testing.T) {
 		}
 	})
 }
+
+func TestLiveActivityExpiredRowsDoNotConsumeCaps(t *testing.T) {
+	t.Parallel()
+	seedExpired := func(t *testing.T, repo liveactivities.Repository, expiresAt time.Time) {
+		t.Helper()
+		_, err := repo.Upsert(context.Background(), liveactivities.NewLiveActivity{
+			RegionID: 1, Token: "tok-expired", ExpiresAt: expiresAt,
+			ActivityID: "expired-a1", PushToken: "ptok-1",
+			StopID: "1_570", RouteShortName: "44", TripHeadsign: "Ballard",
+		}, base.Add(-time.Hour))
+		if err != nil {
+			t.Fatalf("seed expired: %v", err)
+		}
+	}
+
+	t.Run("per push token excludes expired and boundary rows", func(t *testing.T) {
+		t.Parallel()
+		h, repo := newCappedLiveActivitiesServer(t, liveactivities.Caps{PerPushToken: 1})
+		seedExpired(t, repo, base) // expires_at == now is expired
+		if code := laPost(t, h, "1", map[string]string{"activity_id": "new-a2", "push_token": "ptok-1"}); code != http.StatusCreated {
+			t.Fatalf("status = %d, want 201", code)
+		}
+	})
+
+	t.Run("capacity caps exclude expired rows", func(t *testing.T) {
+		t.Parallel()
+		h, repo := newCappedLiveActivitiesServer(t, liveactivities.Caps{PerRegion: 1, StopsPerRegion: 1, Total: 1})
+		seedExpired(t, repo, base.Add(-time.Second))
+		if code := laPost(t, h, "1", map[string]string{
+			"activity_id": "new-a2", "push_token": "ptok-2", "stop_id": "1_999",
+		}); code != http.StatusCreated {
+			t.Fatalf("status = %d, want 201", code)
+		}
+	})
+}

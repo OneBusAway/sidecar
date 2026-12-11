@@ -30,6 +30,7 @@ func RunLiveActivityRepository(t *testing.T, newStore newLiveActivityStoreFunc) 
 	t.Run("DeleteByIDRemovesExistingRow", func(t *testing.T) { testLADeleteByIDRemovesExistingRow(t, newStore) })
 	t.Run("DeleteByIDSkipsReRegisteredRow", func(t *testing.T) { testLADeleteByIDSkipsReRegisteredRow(t, newStore) })
 	t.Run("UsageCountsForRegistrationCaps", func(t *testing.T) { testLAUsage(t, newStore) })
+	t.Run("UsageIgnoresExpiredRows", func(t *testing.T) { testLAUsageIgnoresExpired(t, newStore) })
 	t.Run("AdminSnapshotAndActiveList", func(t *testing.T) { testLAAdminSnapshot(t, newStore) })
 }
 
@@ -125,7 +126,7 @@ func testLAUsage(t *testing.T, newStore newLiveActivityStoreFunc) {
 	add("t3", "a3", "p2", "s2", 1)
 	add("t4", "a4", "p3", "s1", 2)
 
-	u, err := repo.Usage(ctx, 1, "a2", "p1", "s1")
+	u, err := repo.Usage(ctx, 1, "a2", "p1", "s1", base)
 	if err != nil {
 		t.Fatalf("Usage: %v", err)
 	}
@@ -133,13 +134,76 @@ func testLAUsage(t *testing.T, newStore newLiveActivityStoreFunc) {
 	if u != want {
 		t.Fatalf("Usage(existing) = %+v, want %+v", u, want)
 	}
-	u, err = repo.Usage(ctx, 2, "new", "p9", "s9")
+	u, err = repo.Usage(ctx, 2, "new", "p9", "s9", base)
 	if err != nil {
 		t.Fatalf("Usage: %v", err)
 	}
 	want = liveactivities.Usage{Total: 4, InRegion: 1, StopsInRegion: 1, ForPushToken: 0, OnStop: 0}
 	if u != want {
 		t.Fatalf("Usage(new) = %+v, want %+v", u, want)
+	}
+}
+
+func testLAUsageIgnoresExpired(t *testing.T, newStore newLiveActivityStoreFunc) {
+	repo, regionRepo := newStore(t)
+	ctx := context.Background()
+	putStoretestRegion(t, regionRepo, 1)
+	putStoretestRegion(t, regionRepo, 2)
+	now := base.Add(time.Hour)
+	addWithExp := func(token, activity, push, stop string, region int64, exp time.Time) {
+		t.Helper()
+		in := fullLAIn(token, activity)
+		in.PushToken, in.StopID, in.RegionID, in.ExpiresAt = push, stop, region, exp
+		if _, err := repo.Upsert(ctx, in, base); err != nil {
+			t.Fatalf("Upsert %s: %v", token, err)
+		}
+	}
+	// Expired before now, expired at exact boundary (expires_at == now), and active (+1s).
+	addWithExp("t-exp1", "exp-1", "p-exp", "s-exp", 1, now.Add(-time.Second))
+	addWithExp("t-eq", "eq-1", "p-exp", "s-exp", 1, now)
+	addWithExp("t-exp-r2", "exp-r2", "p-r2", "s-r2", 2, now.Add(-time.Minute))
+	addWithExp("t-exp-shared", "exp-shared", "p-act", "s-act", 1, now.Add(-time.Second))
+	addWithExp("t-act", "act-1", "p-act", "s-act", 1, now.Add(time.Second))
+
+	u, err := repo.Usage(ctx, 1, "exp-1", "p-exp", "s-exp", now)
+	if err != nil {
+		t.Fatalf("Usage(expired): %v", err)
+	}
+	want := liveactivities.Usage{Total: 1, InRegion: 1, StopsInRegion: 1}
+	if u != want {
+		t.Fatalf("Usage(expired) = %+v, want %+v", u, want)
+	}
+
+	u, err = repo.Usage(ctx, 1, "eq-1", "p-act", "s-act", now)
+	if err != nil {
+		t.Fatalf("Usage(boundary): %v", err)
+	}
+	want = liveactivities.Usage{Total: 1, InRegion: 1, StopsInRegion: 1, ForPushToken: 1, OnStop: 1}
+	if u != want {
+		t.Fatalf("Usage(boundary) = %+v, want %+v", u, want)
+	}
+
+	u, err = repo.Usage(ctx, 1, "act-1", "p-act", "s-act", now)
+	if err != nil {
+		t.Fatalf("Usage(active): %v", err)
+	}
+	want = liveactivities.Usage{Total: 1, InRegion: 1, StopsInRegion: 1, ForPushToken: 1, OnStop: 1, Exists: true, ExistingStopID: "s-act"}
+	if u != want {
+		t.Fatalf("Usage(active) = %+v, want %+v", u, want)
+	}
+
+	// Once act-1 also passes expiry, Caps with limit 1 allow a new registration everywhere.
+	later := now.Add(time.Second)
+	u, err = repo.Usage(ctx, 1, "new", "p-act", "s-act", later)
+	if err != nil {
+		t.Fatalf("Usage(all expired): %v", err)
+	}
+	if u != (liveactivities.Usage{}) {
+		t.Fatalf("Usage(all expired) = %+v, want zero", u)
+	}
+	caps := liveactivities.Caps{PerPushToken: 1, PerRegion: 1, StopsPerRegion: 1, Total: 1}
+	if got := caps.Check(u, "s-act"); got != liveactivities.CapOK {
+		t.Fatalf("Caps.Check(all expired) = %v, want CapOK", got)
 	}
 }
 

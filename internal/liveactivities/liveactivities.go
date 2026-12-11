@@ -130,7 +130,7 @@ type Repository interface {
 	RecordPush(ctx context.Context, id int64, state ContentState, pushedAt time.Time) error
 	// Usage reports the counts the registration caps check (see Caps) for
 	// a registration of activityID with pushToken on stopID in regionID.
-	Usage(ctx context.Context, regionID int64, activityID, pushToken, stopID string) (Usage, error)
+	Usage(ctx context.Context, regionID int64, activityID, pushToken, stopID string, now time.Time) (Usage, error)
 	// Snapshot counts one region's unexpired activities (expires_at after
 	// now) for the admin console; see Snapshot.
 	Snapshot(ctx context.Context, regionID int64, now, staleBefore time.Time) (Snapshot, error)

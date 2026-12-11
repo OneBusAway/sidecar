@@ -94,7 +94,7 @@ func (r *fakeRepo) RecordPush(_ context.Context, id int64, state liveactivities.
 	r.rows[id] = la
 	return nil
 }
-func (r *fakeRepo) Usage(context.Context, int64, string, string, string) (liveactivities.Usage, error) {
+func (r *fakeRepo) Usage(context.Context, int64, string, string, string, time.Time) (liveactivities.Usage, error) {
 	return liveactivities.Usage{}, nil
 }
 func (r *fakeRepo) Snapshot(context.Context, int64, time.Time, time.Time) (liveactivities.Snapshot, error) {

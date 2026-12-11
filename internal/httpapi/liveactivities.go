@@ -76,7 +76,8 @@ func (h *liveActivitiesHandler) register(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	usage, err := h.deps.LiveActivities.Usage(r.Context(), region.ID, activityID, pushToken, stopID)
+	now := h.deps.Now()
+	usage, err := h.deps.LiveActivities.Usage(r.Context(), region.ID, activityID, pushToken, stopID, now)
 	if err != nil {
 		writeServerError(r.Context(), w, h.deps.Logger, region.ID, "live activity usage", sanitizeToken(err, pushToken))
 		return
@@ -98,7 +99,6 @@ func (h *liveActivitiesHandler) register(w http.ResponseWriter, r *http.Request)
 		writeServerError(r.Context(), w, h.deps.Logger, region.ID, "mint live activity token", err)
 		return
 	}
-	now := h.deps.Now()
 	in := liveactivities.NewLiveActivity{
 		RegionID: region.ID, Token: token, ExpiresAt: now.Add(liveactivities.Lifetime),
 		ActivityID: activityID, PushToken: pushToken, APNSSandbox: parseAPNSSandbox(p, h.deps.Logger),
