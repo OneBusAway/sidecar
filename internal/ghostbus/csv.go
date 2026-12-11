@@ -4,7 +4,6 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"io"
-	"math"
 	"strconv"
 	"time"
 
@@ -228,6 +227,25 @@ func stalenessCell(scheduledArrivalAt, predictionLastUpdatedAt *int64) string {
 	if scheduledArrivalAt == nil || predictionLastUpdatedAt == nil {
 		return ""
 	}
-	minutes := math.Round(float64(*scheduledArrivalAt-*predictionLastUpdatedAt) / 60000)
-	return strconv.FormatFloat(minutes, 'f', -1, 64)
+	// Compute |a - b| in uint64 so extreme signed timestamps never wrap around.
+	const msPerMinute = 60000
+	a, b := *scheduledArrivalAt, *predictionLastUpdatedAt
+	var mag uint64
+	neg := a < b
+	if neg {
+		mag = uint64(b) - uint64(a)
+	} else {
+		mag = uint64(a) - uint64(b)
+	}
+	minutes := mag / msPerMinute
+	if mag%msPerMinute >= msPerMinute/2 {
+		minutes++
+	}
+	if minutes == 0 {
+		return "0"
+	}
+	if neg {
+		return "-" + strconv.FormatUint(minutes, 10)
+	}
+	return strconv.FormatUint(minutes, 10)
 }

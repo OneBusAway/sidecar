@@ -354,3 +354,32 @@ func TestReportRowEmptyLastKnownLocationFallsBackToPositionDistance(t *testing.T
 		t.Fatalf("vehicle_distance_from_stop_m = %q not a number: %v", d, err)
 	}
 }
+
+func TestStalenessCell(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		a, b *int64
+		want string
+	}{
+		{"nil scheduled", nil, csvInt64Ptr(1), ""},
+		{"nil updated", csvInt64Ptr(1), nil, ""},
+		{"equal", csvInt64Ptr(42), csvInt64Ptr(42), "0"},
+		{"half minute rounds away from zero positive", csvInt64Ptr(90_000), csvInt64Ptr(0), "2"},
+		{"half minute rounds away from zero negative", csvInt64Ptr(0), csvInt64Ptr(90_000), "-2"},
+		{"sub-second negative rounds to 0 without sign", csvInt64Ptr(0), csvInt64Ptr(1), "0"},
+		{"MaxInt64 - (-1) avoids signed wraparound", csvInt64Ptr(math.MaxInt64), csvInt64Ptr(-1), "153722867280913"},
+		{"(-1) - MaxInt64", csvInt64Ptr(-1), csvInt64Ptr(math.MaxInt64), "-153722867280913"},
+		{"MaxInt64 - MinInt64", csvInt64Ptr(math.MaxInt64), csvInt64Ptr(math.MinInt64), "307445734561826"},
+		{"MinInt64 - MaxInt64", csvInt64Ptr(math.MinInt64), csvInt64Ptr(math.MaxInt64), "-307445734561826"},
+		{"MinInt64 - (-1)", csvInt64Ptr(math.MinInt64), csvInt64Ptr(-1), "-153722867280913"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := stalenessCell(tc.a, tc.b); got != tc.want {
+				t.Errorf("stalenessCell = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
