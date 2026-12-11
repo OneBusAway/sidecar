@@ -802,6 +802,8 @@ func testUpsertRejectsInvalidInput(t *testing.T, newStore newPushRegStoreFunc) {
 		up   pushreg.Upsert
 	}{
 		{"empty token", pushreg.Upsert{RegionID: 1, Token: "", OperatingSystem: pushreg.OSIOS}},
+		{"whitespace-only token", pushreg.Upsert{RegionID: 1, Token: "   ", OperatingSystem: pushreg.OSIOS}},
+		{"tab and newline token", pushreg.Upsert{RegionID: 1, Token: "\t\n", OperatingSystem: pushreg.OSAndroid}},
 		{"oversized token", pushreg.Upsert{RegionID: 1, Token: oversized, OperatingSystem: pushreg.OSIOS}},
 		{"empty os", pushreg.Upsert{RegionID: 1, Token: secret, OperatingSystem: ""}},
 		{"unknown os", pushreg.Upsert{RegionID: 1, Token: secret, OperatingSystem: "windows"}},

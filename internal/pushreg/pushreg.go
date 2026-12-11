@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -87,11 +88,11 @@ type Upsert struct {
 	Description           *string
 }
 
-// Validate checks that a registration write carries a non-empty token within
+// Validate checks that a registration write carries a non-blank token within
 // MaxTokenLen and a supported OperatingSystem (OSIOS or OSAndroid). Error
 // strings never embed Token, because tokens are device-addressable secrets.
 func (u Upsert) Validate() error {
-	if u.Token == "" {
+	if strings.TrimSpace(u.Token) == "" {
 		return errors.New("pushreg: token must not be empty")
 	}
 	if len(u.Token) > MaxTokenLen {

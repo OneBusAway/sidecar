@@ -157,3 +157,14 @@ func TestUnmarshalJSON_ParityFields(t *testing.T) {
 		t.Fatal("unknown field accepted")
 	}
 }
+
+func TestValidate_RejectsBlankPushTokens(t *testing.T) {
+	t.Parallel()
+	for _, blank := range []string{"", " ", "\t\n", "\u00a0"} {
+		d := validDoc()
+		d.PushRegistrations = []export.PushRegistration{{Token: blank, OperatingSystem: "ios"}}
+		if err := d.Validate(); err == nil {
+			t.Errorf("token %q accepted, want error", blank)
+		}
+	}
+}
