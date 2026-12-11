@@ -78,9 +78,11 @@ func (r *pushRegRepo) Upsert(ctx context.Context, in pushreg.Upsert, now time.Ti
 	return nil
 }
 
-// Register performs a serialized read-validate-write inside one immediate write
-// transaction so concurrent registrations on the same (region, token) cannot
-// interleave stale test_device/description snapshots into an invalid row.
+// Register performs a serialized read-resolve-write inside one immediate write
+// transaction (the store opens with _txlock=immediate) so concurrent
+// registrations on the same (region, token) cannot interleave stale
+// test_device/description snapshots into an invalid row. The rule itself is
+// pushreg.ResolveRegister; this method only supplies the transaction.
 func (r *pushRegRepo) Register(ctx context.Context, in pushreg.Upsert, now time.Time) error {
 	if err := in.Validate(); err != nil {
 		return fmt.Errorf("sqlite: register push registration (region %d): %w", in.RegionID, err)
@@ -103,7 +105,7 @@ func (r *pushRegRepo) Register(ctx context.Context, in pushreg.Upsert, now time.
 		return fmt.Errorf("sqlite: register push registration (region %d): %w", in.RegionID, err)
 	}
 
-	write, err := resolveTestDeviceWrite(stored, in)
+	write, err := pushreg.ResolveRegister(stored, in)
 	if err != nil {
 		return fmt.Errorf("sqlite: register push registration (region %d): %w", in.RegionID, err)
 	}
@@ -122,35 +124,6 @@ func (r *pushRegRepo) Register(ctx context.Context, in pushreg.Upsert, now time.
 		return fmt.Errorf("sqlite: register push registration (region %d): commit: %w", in.RegionID, err)
 	}
 	return nil
-}
-
-func resolveTestDeviceWrite(stored pushreg.Registration, in pushreg.Upsert) (pushreg.Upsert, error) {
-	effectiveTest := stored.TestDevice
-	if in.TestDevice != nil {
-		effectiveTest = *in.TestDevice
-	}
-	write := in
-	switch {
-	case effectiveTest:
-		merged := stored.Description
-		if in.Description != nil && *in.Description != "" {
-			merged = *in.Description
-		}
-		switch {
-		case merged == "":
-			return pushreg.Upsert{}, pushreg.ErrDescriptionRequired
-		case len(merged) > pushreg.MaxDescriptionLen:
-			return pushreg.Upsert{}, pushreg.ErrDescriptionTooLong
-		case in.Description != nil && *in.Description == "":
-			write.Description = nil
-		}
-	case in.TestDevice != nil:
-		cleared := ""
-		write.Description = &cleared
-	default:
-		write.Description = nil
-	}
-	return write, nil
 }
 
 func pushRegistrationFromRow(row gen.PushRegistration) pushreg.Registration {

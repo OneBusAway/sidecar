@@ -12,10 +12,7 @@ import (
 	"github.com/OneBusAway/sidecar/internal/ratelimit"
 )
 
-const (
-	maxTokenLen       = 4096
-	maxDescriptionLen = 255
-)
+const maxTokenLen = 4096
 
 type pushRegsHandler struct{ deps Deps }
 
@@ -54,9 +51,9 @@ func (h *pushRegsHandler) register(w http.ResponseWriter, r *http.Request) {
 		msgs = append(msgs, "Operating system is not included in the list")
 	}
 	if len(msgs) > 0 {
-		// Doomed requests must not cost a store read: the merged-row Get
-		// below is only worth anything for a request that can still 204,
-		// and this endpoint is unauthenticated (spec §2.6).
+		// Doomed requests must not cost a store call: the PushRegs.Register
+		// transaction below is only worth anything for a request that can
+		// still 204, and this endpoint is unauthenticated (spec §2.6).
 		errorWithMessages(w, h.deps.Logger, "Unable to register device", msgs)
 		return
 	}
@@ -90,7 +87,7 @@ func (h *pushRegsHandler) register(w http.ResponseWriter, r *http.Request) {
 		errorWithMessages(w, h.deps.Logger, "Unable to register device", []string{"Description can't be blank"})
 	case errors.Is(err, pushreg.ErrDescriptionTooLong):
 		errorWithMessages(w, h.deps.Logger, "Unable to register device", []string{
-			fmt.Sprintf("Description is too long (maximum is %d characters)", maxDescriptionLen),
+			fmt.Sprintf("Description is too long (maximum is %d characters)", pushreg.MaxDescriptionLen),
 		})
 	default:
 		writeServerError(r.Context(), w, h.deps.Logger, region.ID, "upsert push registration", sanitizeToken(err, token))
