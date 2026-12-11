@@ -186,15 +186,31 @@ type Repository interface {
 	Count(ctx context.Context, f Filter) (int64, error)
 }
 
-// TokenSuffix is the last tokenSuffixLen characters of a push token. A
-// token no longer than that (no real APNs or FCM token is) yields at most
-// half of itself, so the suffix can never be the whole token.
+// TokenSuffix is the last tokenSuffixLen characters (Unicode scalar values)
+// of a push token, guaranteed valid UTF-8. A token no longer than that (no
+// real APNs or FCM token is) yields half of itself rounded down, so the
+// suffix can never be the whole token.
 func TokenSuffix(token string) string {
-	n := tokenSuffixLen
-	if len(token) <= tokenSuffixLen {
-		n = len(token) / 2
+	var starts [tokenSuffixLen + 1]int
+	count := 0
+	pos := len(token)
+	for pos > 0 && count <= tokenSuffixLen {
+		_, size := utf8.DecodeLastRuneInString(token[:pos])
+		pos -= size
+		starts[count] = pos
+		count++
 	}
-	return token[len(token)-n:]
+	var start int
+	if count > tokenSuffixLen {
+		start = starts[tokenSuffixLen-1]
+	} else {
+		take := count / 2
+		if take == 0 {
+			return ""
+		}
+		start = starts[take-1]
+	}
+	return strings.ToValidUTF8(token[start:], "\uFFFD")
 }
 
 // TokenHash is the hex SHA-256 of a token: the alert rows' feedback key.

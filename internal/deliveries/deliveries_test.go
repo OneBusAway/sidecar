@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/OneBusAway/sidecar/internal/deliveries"
 )
@@ -23,10 +24,30 @@ func TestTokenSuffix(t *testing.T) {
 		"123456789":        "23456789",
 		"12345678":         "5678",
 		"abc":              "c",
+		"a":                "",
 		"":                 "",
+		"é":                "",
+		"éx":               "x",
+		"xé":               "é",
+		"aé":               "é",
+		"日本語":              "語",
+		"🙂":                "",
+		"🙂🙃":               "🙃",
+		"012345678é":       "2345678é",
+		"日本語123456":        "本語123456",
+		"\xff":             "",
+		"\xff\xfe":         "\uFFFD",
+		"0123456\xff89":    "23456\uFFFD89",
 	} {
-		if got := deliveries.TokenSuffix(in); got != want {
+		got := deliveries.TokenSuffix(in)
+		if !utf8.ValidString(got) {
+			t.Errorf("TokenSuffix(%q) produced invalid UTF-8: % x", in, got)
+		}
+		if got != want {
 			t.Errorf("TokenSuffix(%q) = %q, want %q", in, got, want)
+		}
+		if len(in) > 0 && got == in {
+			t.Errorf("TokenSuffix(%q) returned whole token", in)
 		}
 	}
 }
