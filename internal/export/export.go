@@ -405,7 +405,7 @@ func (d *Document) validateResponses() error {
 func (d *Document) validateRegistrations() error {
 	tokens := keySet{}
 	for _, p := range d.PushRegistrations {
-		if p.Token == "" || (p.OperatingSystem != "ios" && p.OperatingSystem != "android") {
+		if strings.TrimSpace(p.Token) == "" || (p.OperatingSystem != "ios" && p.OperatingSystem != "android") {
 			return fmt.Errorf("export: push registration %q needs a token and operating_system ios|android", p.Token)
 		}
 		if err := tokens.add("push registration", p.Token); err != nil {
