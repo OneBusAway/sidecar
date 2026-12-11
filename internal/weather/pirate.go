@@ -39,7 +39,12 @@ func NewPirateWeather(key string, httpClient *http.Client, now func() time.Time)
 func newPirateWeatherWithBase(base, key string, httpClient *http.Client, now func() time.Time) *pirateWeather {
 	// The key is a URL path segment, so a followed redirect would leak it to
 	// the redirect target via Referer; see httpx.NoRedirectClient.
-	return &pirateWeather{base: base, key: key, http: httpx.NoRedirectClient(httpClient), now: now}
+	return &pirateWeather{
+		base: base,
+		key:  key,
+		http: httpx.CapResponseBodies(httpx.NoRedirectClient(httpClient), maxBody),
+		now:  now,
+	}
 }
 
 // pirateResponse is the subset of the provider's payload this sidecar uses.
@@ -116,9 +121,15 @@ func (w *pirateWeather) Fetch(ctx context.Context, at regions.LatLon) (Snapshot,
 		return Snapshot{}, fmt.Errorf("weather: provider returned status %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
+		if errors.Is(err, httpx.ErrResponseTooLarge) {
+			return Snapshot{}, fmt.Errorf("weather: provider response exceeds %d bytes: %w", maxBody, httpx.ErrResponseTooLarge)
+		}
 		return Snapshot{}, errors.New("weather: reading provider response failed")
+	}
+	if int64(len(body)) > maxBody {
+		return Snapshot{}, fmt.Errorf("weather: provider response exceeds %d bytes: %w", maxBody, httpx.ErrResponseTooLarge)
 	}
 
 	var out pirateResponse

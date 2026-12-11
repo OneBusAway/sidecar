@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/sidecar/internal/cache"
+	"github.com/OneBusAway/sidecar/internal/httpx"
 	"github.com/OneBusAway/sidecar/internal/regions"
 )
 
@@ -235,25 +236,56 @@ func TestPirateWeatherHandlesEmptyDailyAndHourlyData(t *testing.T) {
 	}
 }
 
-// The provider is untrusted and the body read happens before anything is
-// validated, so the read must be capped. This body is only valid JSON once
-// its closing quote and brace -- the very last two bytes, past maxBody --
-// are read; if the cap is applied, decoding sees a truncated document and
-// fails, proving the read stopped at the cap rather than consuming the
-// whole (oversized) response.
+// TestPirateWeatherResponseBodyIsBounded guarantees that oversized responses
+// fail with httpx.ErrResponseTooLarge even when the first maxBody bytes form a
+// complete valid JSON document, while an exact-cap body is accepted. The
+// provider is untrusted and the body read happens before anything is validated.
 func TestPirateWeatherResponseBodyIsBounded(t *testing.T) {
-	prefix := `{"currently":{},"hourly":{"data":[]},"daily":{"data":[]},"padding":"`
-	body := prefix + strings.Repeat("x", maxBody) + `"}`
+	t.Parallel()
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(body))
-	}))
-	defer srv.Close()
+	padToExact := func(prefix, suffix string, target int) string {
+		padLen := target - len(prefix) - len(suffix)
+		if padLen < 0 {
+			t.Fatalf("target %d too small for prefix+suffix", target)
+		}
+		return prefix + strings.Repeat("x", padLen) + suffix
+	}
 
-	p := newPirateWeatherWithBase(srv.URL, sentinelKey, srv.Client(), fixedNow)
-	if _, err := p.Fetch(context.Background(), regions.LatLon{Lat: 1, Lon: 2}); err == nil {
-		t.Fatal("Fetch succeeded reading an oversized body, want a decode error from a truncated read")
+	validExact := padToExact(`{"currently":{},"hourly":{"data":[]},"daily":{"data":[]},"padding":"`, `"}`, maxBody)
+	cases := []struct {
+		name    string
+		body    string
+		wantErr bool
+	}{
+		{"exact cap accepted", validExact, false},
+		{"valid prefix plus trailing whitespace past cap rejected", validExact + " ", true},
+		{"valid prefix plus trailing garbage past cap rejected", validExact + "GARBAGE", true},
+		{"truncated inside string rejected", `{"currently":{},"hourly":{"data":[]},"daily":{"data":[]},"padding":"` + strings.Repeat("x", maxBody) + `"}`, true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+
+			p := newPirateWeatherWithBase(srv.URL, sentinelKey, srv.Client(), fixedNow)
+			_, err := p.Fetch(context.Background(), regions.LatLon{Lat: 1, Lon: 2})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("Fetch err = %v, wantErr %v", err, tc.wantErr)
+			}
+			if tc.wantErr {
+				if !errors.Is(err, httpx.ErrResponseTooLarge) {
+					t.Errorf("err = %v, want errors.Is(httpx.ErrResponseTooLarge)", err)
+				}
+				if errChainContains(err, sentinelKey) {
+					t.Errorf("oversized-body error leaked API key: %v", err)
+				}
+			}
+		})
 	}
 }
 
