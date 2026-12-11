@@ -163,6 +163,13 @@ type Definition struct {
 	Questions               []QuestionDefinition
 }
 
+// StudyPatch carries optional partial updates to a study's mutable fields.
+// A nil field leaves the stored value untouched; a non-nil field overwrites it.
+type StudyPatch struct {
+	Name        *string
+	Description *string
+}
+
 // Repository is the storage contract. Implementations are safe for
 // concurrent use; CreateSurvey, UpdateSurvey, DeleteSurvey and
 // AmendResponse each run in one write transaction (design spec §2.6, §3.2).
@@ -174,6 +181,10 @@ type Repository interface {
 	// study in another region is ErrNotFound and nothing is written
 	// (design spec section 3.2).
 	UpdateStudy(ctx context.Context, regionID, id int64, name, description string, now time.Time) (Study, error)
+	// PatchStudy atomically applies non-nil fields in patch onto the study
+	// inside one write transaction, scoped to regionID. Returns ErrNotFound if
+	// no matching study exists in that region (design spec section 3.2).
+	PatchStudy(ctx context.Context, regionID, id int64, patch StudyPatch, now time.Time) (Study, error)
 	// DeleteStudy removes a study with its surveys, their questions and
 	// their responses (Postgres parity). The region is a query condition,
 	// so a study in another region is ErrNotFound and nothing is deleted.

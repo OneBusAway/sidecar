@@ -39,8 +39,7 @@ type regionJSON struct {
 }
 
 // patchRegionRequest is the PATCH /regions/{regionId} body. Fields are pointers so
-// an omitted one keeps its current value; the store writes all three columns
-// in one statement, so the handler has to merge before writing.
+// an omitted one leaves the stored column unchanged inside PatchLocalFields.
 type patchRegionRequest struct {
 	DefaultAgencyID *string `json:"default_agency_id"`
 	Timezone        *string `json:"timezone"`
@@ -121,63 +120,52 @@ func (h *adminRegionsHandler) patch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	agencyID := current.DefaultAgencyID
+	var patch regions.LocalFieldPatch
 	if req.DefaultAgencyID != nil {
 		// An empty value is allowed: it clears the default, after which
 		// creating an alert for this region requires an explicit agency_id.
-		agencyID = *req.DefaultAgencyID
+		agencyID := *req.DefaultAgencyID
 		if agencyID != "" && strings.TrimSpace(agencyID) == "" {
 			writeJSONError(w, h.deps.Logger, http.StatusBadRequest,
 				`default_agency_id must not be whitespace only; send "" to clear it`)
 			return
 		}
+		patch.DefaultAgencyID = &agencyID
 	}
 
-	timezone := current.Timezone
 	if req.Timezone != nil {
 		if tzErr := validateTimezone(*req.Timezone); tzErr != nil {
 			writeJSONError(w, h.deps.Logger, http.StatusBadRequest, tzErr.Error())
 			return
 		}
-		timezone = *req.Timezone
+		tz := *req.Timezone
+		patch.Timezone = &tz
 	}
 
-	// A nil OBAAPIKey means unchanged -- carrying the current value through
-	// here is what keeps this PATCH from silently wiping a key an operator
-	// already configured on an unrelated edit. An explicit "" clears it.
+	// A nil OBAAPIKey leaves the column untouched. An explicit "" clears it.
 	// The key is trimmed the way the SPA and `region set --oba-api-key-stdin`
 	// already trim it: a pasted trailing newline would otherwise be sent to
 	// OBA, and a whitespace-only key would shadow the server default while
 	// GET reports the region as having its own key.
-	newKey := current.OBAAPIKey
 	if req.OBAAPIKey != nil {
 		if *req.OBAAPIKey != "" && strings.TrimSpace(*req.OBAAPIKey) == "" {
 			writeJSONError(w, h.deps.Logger, http.StatusBadRequest,
 				`oba_api_key must not be whitespace only; send "" to clear it`)
 			return
 		}
-		*req.OBAAPIKey = strings.TrimSpace(*req.OBAAPIKey)
-		switch *req.OBAAPIKey {
+		trimmed := strings.TrimSpace(*req.OBAAPIKey)
+		switch trimmed {
 		case keyStatusRegion, keyStatusDefault, keyStatusNone:
 			writeJSONError(w, h.deps.Logger, http.StatusBadRequest,
 				"oba_api_key must be the key itself, not the status word a GET returns")
 			return
 		}
-		newKey = *req.OBAAPIKey
+		patch.OBAAPIKey = &trimmed
 	}
 
-	if setErr := h.deps.Regions.SetLocalFields(ctx, id, regions.LocalFields{
-		DefaultAgencyID: agencyID,
-		Timezone:        timezone,
-		OBAAPIKey:       newKey,
-	}, h.deps.Now()); setErr != nil {
-		writeStoreError(r.Context(), w, h.deps.Logger, "set region local fields", setErr)
-		return
-	}
-
-	updated, err := h.deps.Regions.Get(ctx, id)
+	updated, err := h.deps.Regions.PatchLocalFields(ctx, id, patch, h.deps.Now())
 	if err != nil {
-		writeRegionError(r.Context(), w, h.deps.Logger, "get updated region", id, err)
+		writeStoreError(r.Context(), w, h.deps.Logger, "set region local fields", err)
 		return
 	}
 	writeJSON(w, h.deps.Logger, http.StatusOK, toRegionJSON(updated, h.deps.OBADefaultKeySet))

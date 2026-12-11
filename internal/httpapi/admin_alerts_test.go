@@ -1775,6 +1775,9 @@ func (failingRegions) UpsertFromDirectory(context.Context, []regions.Region, tim
 func (failingRegions) SetLocalFields(context.Context, int64, regions.LocalFields, time.Time) error {
 	return errStoreBroken
 }
+func (failingRegions) PatchLocalFields(context.Context, int64, regions.LocalFieldPatch, time.Time) (regions.Region, error) {
+	return regions.Region{}, errStoreBroken
+}
 
 // scopedRegions is failingRegions with a working Get, and only Get.
 //
@@ -1845,6 +1848,9 @@ func (failingSurveys) ListStudies(context.Context, int64) ([]surveys.Study, erro
 	return nil, errStoreBroken
 }
 func (failingSurveys) UpdateStudy(context.Context, int64, int64, string, string, time.Time) (surveys.Study, error) {
+	return surveys.Study{}, errStoreBroken
+}
+func (failingSurveys) PatchStudy(context.Context, int64, int64, surveys.StudyPatch, time.Time) (surveys.Study, error) {
 	return surveys.Study{}, errStoreBroken
 }
 func (failingSurveys) DeleteStudy(context.Context, int64, int64) error { return errStoreBroken }

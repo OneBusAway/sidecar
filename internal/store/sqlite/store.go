@@ -399,9 +399,13 @@ func (r *regionRepo) UpsertFromDirectory(ctx context.Context, in []regions.Regio
 	return nil
 }
 
+func validDefaultAgencyID(agencyID string) bool {
+	return agencyID == "" || strings.TrimSpace(agencyID) != ""
+}
+
 func (r *regionRepo) SetLocalFields(ctx context.Context, id int64, in regions.LocalFields, now time.Time) error {
 	// "" clears the default. Only whitespace would look set but match no agency.
-	if in.DefaultAgencyID != "" && strings.TrimSpace(in.DefaultAgencyID) == "" {
+	if !validDefaultAgencyID(in.DefaultAgencyID) {
 		return fmt.Errorf("sqlite: set local fields for region %d: default agency id must not be whitespace only", id)
 	}
 	if err := r.q.SetRegionLocalFields(ctx, gen.SetRegionLocalFieldsParams{
@@ -414,6 +418,55 @@ func (r *regionRepo) SetLocalFields(ctx context.Context, id int64, in regions.Lo
 		return fmt.Errorf("sqlite: set local fields for region %d: %w", id, err)
 	}
 	return nil
+}
+
+// PatchLocalFields reads, merges non-nil fields onto, and rewrites the region's
+// locally-managed columns inside one immediate write transaction so concurrent
+// disjoint patches serialize cleanly via _txlock=immediate instead of
+// clobbering each other with a stale caller snapshot.
+func (r *regionRepo) PatchLocalFields(ctx context.Context, id int64, patch regions.LocalFieldPatch, now time.Time) (regions.Region, error) {
+	if patch.DefaultAgencyID != nil && !validDefaultAgencyID(*patch.DefaultAgencyID) {
+		return regions.Region{}, fmt.Errorf("sqlite: patch local fields for region %d: default agency id must not be whitespace only", id)
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return regions.Region{}, fmt.Errorf("sqlite: patch local fields for region %d: begin tx: %w", id, err)
+	}
+	//nolint:errcheck // rollback after a successful commit is a documented no-op; the error is expected and safe to ignore
+	defer func() { _ = tx.Rollback() }()
+
+	q := r.q.WithTx(tx)
+	row, err := q.GetRegion(ctx, id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return regions.Region{}, fmt.Errorf("sqlite: patch local fields for region %d: %w", id, regions.ErrNotFound)
+		}
+		return regions.Region{}, fmt.Errorf("sqlite: patch local fields for region %d: %w", id, err)
+	}
+
+	if patch.DefaultAgencyID != nil {
+		row.DefaultAgencyID = *patch.DefaultAgencyID
+	}
+	if patch.Timezone != nil {
+		row.Timezone = *patch.Timezone
+	}
+	if patch.OBAAPIKey != nil {
+		row.ObaApiKey = *patch.OBAAPIKey
+	}
+	row.UpdatedAt = now.Unix()
+	if err := q.SetRegionLocalFields(ctx, gen.SetRegionLocalFieldsParams{
+		DefaultAgencyID: row.DefaultAgencyID,
+		Timezone:        row.Timezone,
+		ObaApiKey:       row.ObaApiKey,
+		UpdatedAt:       row.UpdatedAt,
+		ID:              id,
+	}); err != nil {
+		return regions.Region{}, fmt.Errorf("sqlite: patch local fields for region %d: %w", id, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return regions.Region{}, fmt.Errorf("sqlite: patch local fields for region %d: commit: %w", id, err)
+	}
+	return regionFromRow(row), nil
 }
 
 // WriteHalfSetCentroidForTest deliberately writes an invalid half-set

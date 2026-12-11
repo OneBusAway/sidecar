@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -53,6 +54,7 @@ func RunAlertRepository(t *testing.T, newStore newStoreFunc) {
 	t.Run("CentroidRejectsHalfSet", func(t *testing.T) { testCentroidRejectsHalfSet(t, newStore) })
 	t.Run("SetLocalFieldsWritesAllThree", func(t *testing.T) { testSetLocalFieldsWritesAllThree(t, newStore) })
 	t.Run("SetLocalFieldsRejectsBlankAgencyID", func(t *testing.T) { testSetLocalFieldsRejectsBlankAgencyID(t, newStore) })
+	t.Run("PatchLocalFieldsPreservesAndConcurrentDisjoint", func(t *testing.T) { testPatchLocalFields(t, newStore) })
 	t.Run("UpsertNeverDeletes", func(t *testing.T) { testUpsertNeverDeletes(t, newStore) })
 	t.Run("TranslationUpsertReplaces", func(t *testing.T) { testTranslationUpsertReplaces(t, newStore) })
 	t.Run("FeedAttachesTranslations", func(t *testing.T) { testFeedAttachesTranslations(t, newStore) })
@@ -1461,4 +1463,95 @@ type HalfSetCentroidWriter interface {
 	// InsertWholeCentroidForTest is the control for InsertHalfSetCentroidForTest:
 	// the same insert with both coordinates, which has to succeed.
 	InsertWholeCentroidForTest(ctx context.Context, id int64) error
+}
+
+func runConcurrently(fns ...func() error) error {
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	errs := make([]error, len(fns))
+	for i, fn := range fns {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			errs[i] = fn()
+		}()
+	}
+	close(start)
+	wg.Wait()
+	return errors.Join(errs...)
+}
+
+func strPtr(s string) *string { return &s }
+
+func testPatchLocalFields(t *testing.T, newStore newStoreFunc) {
+	_, repo := newStore(t)
+	ctx := context.Background()
+	putRegion(t, repo, 1)
+
+	if _, pErr := repo.PatchLocalFields(ctx, 999, regions.LocalFieldPatch{Timezone: strPtr("UTC")}, base); !errors.Is(pErr, regions.ErrNotFound) {
+		t.Fatalf("PatchLocalFields(999) err = %v, want ErrNotFound", pErr)
+	}
+
+	got, err := repo.PatchLocalFields(ctx, 1, regions.LocalFieldPatch{
+		DefaultAgencyID: strPtr("40"), Timezone: strPtr("America/Los_Angeles"), OBAAPIKey: strPtr("initial-key"),
+	}, base)
+	if err != nil {
+		t.Fatalf("PatchLocalFields initial: %v", err)
+	}
+	if got.DefaultAgencyID != "40" || got.Timezone != "America/Los_Angeles" || got.OBAAPIKey != "initial-key" {
+		t.Fatalf("initial = %+v", got)
+	}
+
+	assertBlankRejectedEmptyClears(t, "PatchLocalFields", "DefaultAgencyID", "40",
+		func(v string) error {
+			_, pErr := repo.PatchLocalFields(ctx, 1, regions.LocalFieldPatch{DefaultAgencyID: &v}, base)
+			return pErr
+		},
+		func() string {
+			r, gErr := repo.Get(ctx, 1)
+			if gErr != nil {
+				t.Fatalf("Get: %v", gErr)
+			}
+			return r.DefaultAgencyID
+		})
+	afterClear, err := repo.Get(ctx, 1)
+	if err != nil || afterClear.Timezone != "America/Los_Angeles" || afterClear.OBAAPIKey != "initial-key" {
+		t.Fatalf("after clearing agency id, sibling fields changed: %+v, err=%v", afterClear, err)
+	}
+
+	const rounds = 25
+	for round := range rounds {
+		wantAgency := fmt.Sprintf("ag-%d", round)
+		wantTZ := "America/Denver"
+		if round%2 == 1 {
+			wantTZ = "America/New_York"
+		}
+		wantKey := fmt.Sprintf("key-%d", round)
+		at := base.Add(time.Duration(round+1) * time.Minute)
+		if rErr := runConcurrently(
+			func() error {
+				_, pErr := repo.PatchLocalFields(ctx, 1, regions.LocalFieldPatch{DefaultAgencyID: &wantAgency}, at)
+				return pErr
+			},
+			func() error {
+				_, pErr := repo.PatchLocalFields(ctx, 1, regions.LocalFieldPatch{Timezone: &wantTZ}, at)
+				return pErr
+			},
+			func() error {
+				_, pErr := repo.PatchLocalFields(ctx, 1, regions.LocalFieldPatch{OBAAPIKey: &wantKey}, at)
+				return pErr
+			},
+		); rErr != nil {
+			t.Fatalf("round %d: concurrent PatchLocalFields: %v", round, rErr)
+		}
+		got, err = repo.Get(ctx, 1)
+		if err != nil {
+			t.Fatalf("round %d: Get: %v", round, err)
+		}
+		if got.DefaultAgencyID != wantAgency || got.Timezone != wantTZ || got.OBAAPIKey != wantKey {
+			t.Fatalf("round %d: lost update: got=(agency=%q tz=%q key=%q), want=(%q %q %q)",
+				round, got.DefaultAgencyID, got.Timezone, got.OBAAPIKey, wantAgency, wantTZ, wantKey)
+		}
+	}
 }

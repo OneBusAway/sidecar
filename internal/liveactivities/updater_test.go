@@ -132,6 +132,9 @@ func (f fakeRegions) UpsertFromDirectory(context.Context, []regions.Region, time
 func (f fakeRegions) SetLocalFields(context.Context, int64, regions.LocalFields, time.Time) error {
 	return nil
 }
+func (f fakeRegions) PatchLocalFields(context.Context, int64, regions.LocalFieldPatch, time.Time) (regions.Region, error) {
+	return regions.Region{}, nil
+}
 
 type fakeOBA struct {
 	mu    sync.Mutex

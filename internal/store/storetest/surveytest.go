@@ -60,6 +60,7 @@ func RunSurveyRepository(t *testing.T, newStore newSurveyStoreFunc) {
 	t.Run("ListResponsesOffset", func(t *testing.T) { testListResponsesOffset(t, newStore) })
 	t.Run("CountResponses", func(t *testing.T) { testCountResponses(t, newStore) })
 	t.Run("UpdateStudyIsRegionScoped", func(t *testing.T) { testUpdateStudyRegionScoped(t, newStore) })
+	t.Run("PatchStudyPreservesAndConcurrentDisjoint", func(t *testing.T) { testPatchStudy(t, newStore) })
 	t.Run("CreateSurveyInRegionRejectsForeignStudy", func(t *testing.T) { testCreateSurveyInRegion(t, newStore) })
 	t.Run("GetResponseInRegionIsScoped", func(t *testing.T) { testGetResponseInRegion(t, newStore) })
 	t.Run("CountResponsesByUser", func(t *testing.T) { testCountResponsesByUser(t, newStore) })
@@ -1294,5 +1295,56 @@ func testGetResponseInRegion(t *testing.T, newStore newSurveyStoreFunc) {
 	}
 	if _, getErr := repo.GetResponseInRegion(ctx, 0, "nope"); !errors.Is(getErr, surveys.ErrNotFound) {
 		t.Errorf("unknown public id: err = %v, want ErrNotFound", getErr)
+	}
+}
+
+func testPatchStudy(t *testing.T, newStore newSurveyStoreFunc) {
+	repo, regionRepo := newStore(t)
+	ctx := context.Background()
+	seedSurveyRegions(t, regionRepo)
+
+	inA, err := repo.CreateStudy(ctx, 0, "Initial", "keep-desc", base)
+	if err != nil {
+		t.Fatalf("CreateStudy: %v", err)
+	}
+	if _, pErr := repo.PatchStudy(ctx, 1, inA.ID, surveys.StudyPatch{Name: strPtr("Hijack")}, base); !errors.Is(pErr, surveys.ErrNotFound) {
+		t.Fatalf("cross-region PatchStudy err = %v, want ErrNotFound", pErr)
+	}
+	got, err := repo.PatchStudy(ctx, 0, inA.ID, surveys.StudyPatch{Name: strPtr("Renamed")}, base.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("PatchStudy name only: %v", err)
+	}
+	if got.Name != "Renamed" || got.Description != "keep-desc" {
+		t.Fatalf("after name patch = %+v, want Renamed / keep-desc", got)
+	}
+	if got, err = repo.PatchStudy(ctx, 0, inA.ID, surveys.StudyPatch{Description: strPtr("")}, base.Add(2*time.Minute)); err != nil || got.Name != "Renamed" || got.Description != "" {
+		t.Fatalf("after empty description patch = %+v, err=%v", got, err)
+	}
+
+	const rounds = 25
+	for round := range rounds {
+		wantName := fmt.Sprintf("Study-%d", round)
+		wantDesc := fmt.Sprintf("Description-%d", round)
+		at := base.Add(time.Duration(round+3) * time.Minute)
+		if rErr := runConcurrently(
+			func() error {
+				_, pErr := repo.PatchStudy(ctx, 0, inA.ID, surveys.StudyPatch{Name: &wantName}, at)
+				return pErr
+			},
+			func() error {
+				_, pErr := repo.PatchStudy(ctx, 0, inA.ID, surveys.StudyPatch{Description: &wantDesc}, at)
+				return pErr
+			},
+		); rErr != nil {
+			t.Fatalf("round %d: concurrent PatchStudy: %v", round, rErr)
+		}
+		stored, gErr := repo.GetStudy(ctx, inA.ID)
+		if gErr != nil {
+			t.Fatalf("round %d: GetStudy: %v", round, gErr)
+		}
+		if stored.Name != wantName || stored.Description != wantDesc {
+			t.Fatalf("round %d: lost update: got=(name=%q desc=%q), want=(%q %q)",
+				round, stored.Name, stored.Description, wantName, wantDesc)
+		}
 	}
 }

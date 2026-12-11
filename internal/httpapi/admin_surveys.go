@@ -199,8 +199,8 @@ func (h *adminSurveysHandler) getStudy(w http.ResponseWriter, r *http.Request) {
 }
 
 // patchStudy handles PATCH /api/admin/v1/regions/{regionId}/studies/{id}.
-// It merges onto the loaded study rather than replacing it: an absent field
-// keeps its current value, which is what makes this a patch.
+// It sends only the supplied fields to PatchStudy so concurrent disjoint
+// patches preserve each other atomically.
 func (h *adminSurveysHandler) patchStudy(w http.ResponseWriter, r *http.Request) {
 	region, ok := mustRegion(w, r, h.deps)
 	if !ok {
@@ -215,19 +215,20 @@ func (h *adminSurveysHandler) patchStudy(w http.ResponseWriter, r *http.Request)
 		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
 		return
 	}
-	name := current.Name
+	var patch surveys.StudyPatch
 	if req.Name != nil {
-		name = strings.TrimSpace(*req.Name)
+		name := strings.TrimSpace(*req.Name)
 		if name == "" {
 			writeJSONError(w, h.deps.Logger, http.StatusUnprocessableEntity, "name cannot be blank")
 			return
 		}
+		patch.Name = &name
 	}
-	description := current.Description
 	if req.Description != nil {
-		description = strings.TrimSpace(*req.Description)
+		description := strings.TrimSpace(*req.Description)
+		patch.Description = &description
 	}
-	updated, err := h.deps.Surveys.UpdateStudy(r.Context(), region.ID, current.ID, name, description, h.deps.Now())
+	updated, err := h.deps.Surveys.PatchStudy(r.Context(), region.ID, current.ID, patch, h.deps.Now())
 	if err != nil {
 		writeSurveyStoreError(r.Context(), w, h.deps.Logger, "update study", err)
 		return

@@ -122,6 +122,47 @@ func (r *surveyRepo) UpdateStudy(ctx context.Context, regionID, id int64, name, 
 	return studyFromRow(row), nil
 }
 
+// PatchStudy reads, merges non-nil fields onto, and updates a study inside one
+// immediate write transaction scoped to regionID so concurrent disjoint PATCH
+// requests serialize cleanly via _txlock=immediate instead of overwriting each
+// other from stale snapshots.
+func (r *surveyRepo) PatchStudy(ctx context.Context, regionID, id int64, patch surveys.StudyPatch, now time.Time) (surveys.Study, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return surveys.Study{}, fmt.Errorf("sqlite: patch study %d (region %d): begin tx: %w", id, regionID, err)
+	}
+	//nolint:errcheck // rollback after a successful commit is a documented no-op; the error is expected and safe to ignore
+	defer func() { _ = tx.Rollback() }()
+
+	q := r.q.WithTx(tx)
+	row, err := q.GetStudyInRegion(ctx, gen.GetStudyInRegionParams{ID: id, RegionID: regionID})
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return surveys.Study{}, fmt.Errorf("sqlite: patch study %d (region %d): %w", id, regionID, surveys.ErrNotFound)
+		}
+		return surveys.Study{}, fmt.Errorf("sqlite: patch study %d (region %d): %w", id, regionID, err)
+	}
+	if patch.Name != nil {
+		row.Name = *patch.Name
+	}
+	if patch.Description != nil {
+		row.Description = *patch.Description
+	}
+	updated, err := q.UpdateStudy(ctx, gen.UpdateStudyParams{
+		ID: id, RegionID: regionID, Name: row.Name, Description: row.Description, Now: now.Unix(),
+	})
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return surveys.Study{}, fmt.Errorf("sqlite: patch study %d (region %d): %w", id, regionID, surveys.ErrNotFound)
+		}
+		return surveys.Study{}, fmt.Errorf("sqlite: patch study %d (region %d): %w", id, regionID, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return surveys.Study{}, fmt.Errorf("sqlite: patch study %d (region %d): commit: %w", id, regionID, err)
+	}
+	return studyFromRow(updated), nil
+}
+
 // DeleteStudy removes the study and, through ON DELETE CASCADE, its
 // surveys, their questions and their responses (Postgres parity).
 func (r *surveyRepo) DeleteStudy(ctx context.Context, regionID, id int64) error {
