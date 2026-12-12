@@ -17,6 +17,7 @@ import (
 // embed tokens (device-addressable secrets, spec §13); callers still wrap
 // with sanitizeToken as defense in depth.
 type liveActivityRepo struct {
+	db     *sql.DB
 	q      *gen.Queries
 	logger *slog.Logger
 }
@@ -55,13 +56,26 @@ func (r *liveActivityRepo) fromRow(row gen.LiveActivity) liveactivities.LiveActi
 	}
 }
 
-// Upsert tries the update first; sql.ErrNoRows means no such registration,
-// so it inserts. Two concurrent first registrations both miss the update;
-// the loser's insert violates live_activities_activity_idx and surfaces as
-// ErrDuplicate for the caller's single retry (design spec §2.1).
+// Upsert tries the update first; sql.ErrNoRows means no such active
+// registration, so it inserts. Two concurrent first registrations both miss the
+// update; the loser's insert violates live_activities_activity_idx and surfaces
+// as ErrDuplicate for the caller's single retry (design spec §2.1).
+//
+// An expired, unreaped row with the same (region, activity_id) is left in place:
+// the 8-hour expiry is hard (spec §2.1/6.1), so re-registration must not mint a
+// new token or extend expires_at. The existing row is returned unchanged so the
+// handler can answer with the same URL; the sweeper reaps the row shortly.
 func (r *liveActivityRepo) Upsert(ctx context.Context, in liveactivities.NewLiveActivity, now time.Time) (liveactivities.LiveActivity, error) {
 	ts := now.Unix()
-	row, err := r.q.UpdateLiveActivityRegistration(ctx, gen.UpdateLiveActivityRegistrationParams{
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return liveactivities.LiveActivity{}, fmt.Errorf("sqlite: upsert live activity (region %d): begin tx: %w", in.RegionID, err)
+	}
+	//nolint:errcheck // rollback after a successful commit is a documented no-op; the error is expected and safe to ignore
+	defer func() { _ = tx.Rollback() }()
+	q := r.q.WithTx(tx)
+
+	row, err := q.UpdateLiveActivityRegistration(ctx, gen.UpdateLiveActivityRegistrationParams{
 		PushToken: in.PushToken, ApnsSandbox: in.APNSSandbox,
 		StopID: in.StopID, RouteShortName: in.RouteShortName, TripHeadsign: in.TripHeadsign,
 		TripID: in.TripID, ServiceDate: in.ServiceDate, VehicleID: in.VehicleID,
@@ -70,11 +84,14 @@ func (r *liveActivityRepo) Upsert(ctx context.Context, in liveactivities.NewLive
 	})
 	switch {
 	case err == nil:
+		if commitErr := tx.Commit(); commitErr != nil {
+			return liveactivities.LiveActivity{}, fmt.Errorf("sqlite: upsert live activity (region %d): commit: %w", in.RegionID, commitErr)
+		}
 		return r.fromRow(row), nil
 	case !errors.Is(err, sql.ErrNoRows):
 		return liveactivities.LiveActivity{}, fmt.Errorf("sqlite: update live activity (region %d): %w", in.RegionID, err)
 	}
-	row, err = r.q.InsertLiveActivity(ctx, gen.InsertLiveActivityParams{
+	row, err = q.InsertLiveActivity(ctx, gen.InsertLiveActivityParams{
 		RegionID: in.RegionID, Token: in.Token, ActivityID: in.ActivityID,
 		PushToken: in.PushToken, ApnsSandbox: in.APNSSandbox,
 		StopID: in.StopID, RouteShortName: in.RouteShortName, TripHeadsign: in.TripHeadsign,
@@ -82,10 +99,34 @@ func (r *liveActivityRepo) Upsert(ctx context.Context, in liveactivities.NewLive
 		StopSequence: int64ToNullInt64(in.StopSequence),
 		ExpiresAt:    in.ExpiresAt.Unix(), Now: ts,
 	})
-	if err != nil {
+	if err == nil {
+		if commitErr := tx.Commit(); commitErr != nil {
+			return liveactivities.LiveActivity{}, fmt.Errorf("sqlite: upsert live activity (region %d): commit: %w", in.RegionID, commitErr)
+		}
+		return r.fromRow(row), nil
+	}
+	if !isUniqueViolation(err, "live_activities.region_id") {
 		return liveactivities.LiveActivity{}, mapInsertErr(err, in.RegionID)
 	}
-	return r.fromRow(row), nil
+	// Unique conflict: either a concurrent active insert race, or an expired
+	// unreaped row exists (active rows would have been updated above). For an
+	// expired row, preserve token/expires_at and return it unchanged.
+	existing, getErr := q.GetLiveActivityByActivity(ctx, gen.GetLiveActivityByActivityParams{
+		RegionID: in.RegionID, ActivityID: in.ActivityID,
+	})
+	if getErr != nil {
+		if errors.Is(getErr, sql.ErrNoRows) {
+			return liveactivities.LiveActivity{}, fmt.Errorf("sqlite: insert live activity (region %d): %w", in.RegionID, liveactivities.ErrDuplicate)
+		}
+		return liveactivities.LiveActivity{}, fmt.Errorf("sqlite: get live activity (region %d): %w", in.RegionID, getErr)
+	}
+	if existing.ExpiresAt <= ts {
+		if commitErr := tx.Commit(); commitErr != nil {
+			return liveactivities.LiveActivity{}, fmt.Errorf("sqlite: upsert live activity (region %d): commit: %w", in.RegionID, commitErr)
+		}
+		return r.fromRow(existing), nil
+	}
+	return liveactivities.LiveActivity{}, fmt.Errorf("sqlite: insert live activity (region %d): %w", in.RegionID, liveactivities.ErrDuplicate)
 }
 
 // mapInsertErr wraps an InsertLiveActivity error, translating the

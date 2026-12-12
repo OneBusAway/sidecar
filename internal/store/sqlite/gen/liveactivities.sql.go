@@ -59,6 +59,43 @@ func (q *Queries) DeleteLiveActivityByToken(ctx context.Context, arg DeleteLiveA
 	return result.RowsAffected()
 }
 
+const getLiveActivityByActivity = `-- name: GetLiveActivityByActivity :one
+SELECT id, region_id, token, activity_id, push_token, apns_sandbox, stop_id, route_short_name, trip_headsign, trip_id, service_date, vehicle_id, stop_sequence, last_content_state, last_pushed_at, consecutive_failures, revision, expires_at, created_at, updated_at FROM live_activities WHERE region_id = ?1 AND activity_id = ?2
+`
+
+type GetLiveActivityByActivityParams struct {
+	RegionID   int64
+	ActivityID string
+}
+
+func (q *Queries) GetLiveActivityByActivity(ctx context.Context, arg GetLiveActivityByActivityParams) (LiveActivity, error) {
+	row := q.db.QueryRowContext(ctx, getLiveActivityByActivity, arg.RegionID, arg.ActivityID)
+	var i LiveActivity
+	err := row.Scan(
+		&i.ID,
+		&i.RegionID,
+		&i.Token,
+		&i.ActivityID,
+		&i.PushToken,
+		&i.ApnsSandbox,
+		&i.StopID,
+		&i.RouteShortName,
+		&i.TripHeadsign,
+		&i.TripID,
+		&i.ServiceDate,
+		&i.VehicleID,
+		&i.StopSequence,
+		&i.LastContentState,
+		&i.LastPushedAt,
+		&i.ConsecutiveFailures,
+		&i.Revision,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const insertLiveActivity = `-- name: InsertLiveActivity :one
 INSERT INTO live_activities (
   region_id, token, activity_id, push_token, apns_sandbox,
@@ -391,7 +428,7 @@ UPDATE live_activities SET
   stop_id = ?3, route_short_name = ?4, trip_headsign = ?5,
   trip_id = ?6, service_date = ?7, vehicle_id = ?8, stop_sequence = ?9,
   revision = revision + 1, updated_at = ?10
-WHERE region_id = ?11 AND activity_id = ?12
+WHERE region_id = ?11 AND activity_id = ?12 AND expires_at > ?10
 RETURNING id, region_id, token, activity_id, push_token, apns_sandbox, stop_id, route_short_name, trip_headsign, trip_id, service_date, vehicle_id, stop_sequence, last_content_state, last_pushed_at, consecutive_failures, revision, expires_at, created_at, updated_at
 `
 
@@ -410,14 +447,16 @@ type UpdateLiveActivityRegistrationParams struct {
 	ActivityID     string
 }
 
-// UpdateLiveActivityRegistration rewrites only the registration fields
-// (design spec section 2.1): token, expires_at, last_content_state,
+// UpdateLiveActivityRegistration rewrites only the registration fields of an
+// active row (design spec section 2.1): token, expires_at, last_content_state,
 // last_pushed_at and consecutive_failures are deliberately untouched.
-// revision is bumped so an in-flight sweep's DeleteLiveActivityByID, which
-// compares on it, cannot remove the refreshed registration. It is a
-// re-registration counter, deliberately NOT a write counter: the sweep's own
-// writes (RecordLiveActivityPush/Failure, ResetLiveActivityFailures) must not
-// bump it, or the sweep could never delete the rows it just listed.
+// Expired rows (expires_at <= @now) do not match here; the 8-hour expiry is
+// hard, so Upsert must not extend or replace an expired row. revision is bumped
+// so an in-flight sweep's DeleteLiveActivityByID, which compares on it, cannot
+// remove the refreshed registration. It is a re-registration counter,
+// deliberately NOT a write counter: the sweep's own writes
+// (RecordLiveActivityPush/Failure, ResetLiveActivityFailures) must not bump it,
+// or the sweep could never delete the rows it just listed.
 func (q *Queries) UpdateLiveActivityRegistration(ctx context.Context, arg UpdateLiveActivityRegistrationParams) (LiveActivity, error) {
 	row := q.db.QueryRowContext(ctx, updateLiveActivityRegistration,
 		arg.PushToken,
