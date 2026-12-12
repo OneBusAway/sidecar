@@ -166,6 +166,13 @@ func ResolveRegister(stored Registration, in Upsert) (Upsert, error) {
 
 // Repository stores push registrations. Implementations must be safe for
 // concurrent use.
+// AudienceCounts pairs a region's full and test-device counts from a single
+// read snapshot.
+type AudienceCounts struct {
+	All  AudienceCount
+	Test AudienceCount
+}
+
 type Repository interface {
 	// Upsert inserts or refreshes the (region, token) row, always updating
 	// last_seen_at. Must be atomic under concurrent first registration.
@@ -189,8 +196,14 @@ type Repository interface {
 	ListAudience(ctx context.Context, regionID int64, testOnly bool, afterID int64, limit int) ([]Registration, error)
 	// CountAudience is the size of the same set, split by platform.
 	CountAudience(ctx context.Context, regionID int64, testOnly bool) (AudienceCount, error)
+	// CountAudiences returns both full and test-device counts from a single
+	// consistent read snapshot.
+	CountAudiences(ctx context.Context, regionID int64) (AudienceCounts, error)
 	// ListTestDevices returns one offset page of a region's test devices,
 	// most recently seen first (the admin test-device list; its total is
 	// CountAudience with testOnly).
 	ListTestDevices(ctx context.Context, regionID int64, limit, offset int) ([]Registration, error)
+	// ListTestDevicesWithCount returns one offset page of test devices paired
+	// with the total test-device count from a single consistent read snapshot.
+	ListTestDevicesWithCount(ctx context.Context, regionID int64, limit, offset int) ([]Registration, int64, error)
 }

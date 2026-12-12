@@ -440,8 +440,14 @@ func (erroringPushRepo) ListAudience(context.Context, int64, bool, int64, int) (
 func (erroringPushRepo) CountAudience(context.Context, int64, bool) (pushreg.AudienceCount, error) {
 	return pushreg.AudienceCount{}, nil
 }
+func (erroringPushRepo) CountAudiences(context.Context, int64) (pushreg.AudienceCounts, error) {
+	return pushreg.AudienceCounts{}, nil
+}
 func (erroringPushRepo) ListTestDevices(context.Context, int64, int, int) ([]pushreg.Registration, error) {
 	return nil, nil
+}
+func (erroringPushRepo) ListTestDevicesWithCount(context.Context, int64, int, int) ([]pushreg.Registration, int64, error) {
+	return nil, 0, nil
 }
 
 func TestRegister_TokenNeverLogged(t *testing.T) {

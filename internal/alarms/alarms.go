@@ -155,6 +155,9 @@ type Repository interface {
 	// ListByRegionPage is one bounded page of ListByRegion (SC-21): at
 	// most limit alarms with ID > afterID, in ID order.
 	ListByRegionPage(ctx context.Context, regionID, afterID int64, limit int) ([]Alarm, error)
+	// ListByRegionPageWithCount returns ListByRegionPage paired with the region's
+	// total alarm count from a single consistent read snapshot.
+	ListByRegionPageWithCount(ctx context.Context, regionID, afterID int64, limit int) ([]Alarm, int64, error)
 	// GetInRegion takes the region as a query condition rather than
 	// comparing it afterwards, so an alarm addressed through the wrong
 	// region is ErrNotFound in SQL and cannot become a Go check somebody
@@ -165,6 +168,9 @@ type Repository interface {
 	// ListByRegionOffset is one offset page of a region's alarms: oldest
 	// first by ID, or newest created first when newestFirst is set.
 	ListByRegionOffset(ctx context.Context, regionID int64, limit, offset int, newestFirst bool) ([]Alarm, error)
+	// ListByRegionOffsetWithCount returns ListByRegionOffset paired with the
+	// region's total alarm count from a single consistent read snapshot.
+	ListByRegionOffsetWithCount(ctx context.Context, regionID int64, limit, offset int, newestFirst bool) ([]Alarm, int64, error)
 }
 
 // NormalizeSecondsBefore applies the §5.2 rule -- absent, non-numeric, or

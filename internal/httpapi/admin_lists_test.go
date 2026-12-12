@@ -128,6 +128,15 @@ func (s pagedSurveys) ListResponsesPage(ctx context.Context, id int64, after sur
 	return s.Repository.ListResponsesPage(ctx, id, after, limit)
 }
 
+func (s pagedSurveys) ExportResponsesSnapshot(ctx context.Context, id int64, fn func(func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error) error {
+	return s.Repository.ExportResponsesSnapshot(ctx, id, func(nextPage func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error {
+		return fn(func(after surveys.ResponseCursor, limit int) ([]surveys.Response, error) {
+			s.rec.saw(limit)
+			return nextPage(after, limit)
+		})
+	})
+}
+
 type pagedGhostBus struct {
 	ghostbus.Repository
 	rec *pageRecorder
@@ -140,6 +149,15 @@ func (g pagedGhostBus) ListForExport(context.Context, int64, int64) ([]ghostbus.
 func (g pagedGhostBus) ListForExportPage(ctx context.Context, region, since, after int64, limit int) ([]ghostbus.Report, error) {
 	g.rec.saw(limit)
 	return g.Repository.ListForExportPage(ctx, region, since, after, limit)
+}
+
+func (g pagedGhostBus) ExportSnapshot(ctx context.Context, region, since int64, fn func(map[ghostbus.TripKey]int, func(int64, int) ([]ghostbus.Report, error)) error) error {
+	return g.Repository.ExportSnapshot(ctx, region, since, func(counts map[ghostbus.TripKey]int, nextPage func(int64, int) ([]ghostbus.Report, error)) error {
+		return fn(counts, func(afterID int64, limit int) ([]ghostbus.Report, error) {
+			g.rec.saw(limit)
+			return nextPage(afterID, limit)
+		})
+	})
 }
 
 func csvRows(t *testing.T, rec *httptest.ResponseRecorder) [][]string {

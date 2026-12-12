@@ -80,6 +80,10 @@ func (r *fakeSnapRepo) TripReportCounts(context.Context, int64, int64) (map[Trip
 	panic("not used by the scheduler")
 }
 
+func (r *fakeSnapRepo) ExportSnapshot(context.Context, int64, int64, func(map[TripKey]int, func(int64, int) ([]Report, error)) error) error {
+	panic("not used by the scheduler")
+}
+
 func (r *fakeSnapRepo) GetByPublicID(context.Context, int64, string) (Report, error) {
 	panic("not used by the scheduler")
 }

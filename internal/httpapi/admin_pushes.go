@@ -201,12 +201,7 @@ func (h *adminPushesHandler) listRegion(w http.ResponseWriter, r *http.Request) 
 		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
 		return
 	}
-	total, err := h.deps.AlertPushes.CountByRegion(r.Context(), region.ID)
-	if err != nil {
-		h.storeError(r.Context(), w, "count region pushes", err)
-		return
-	}
-	pushes, err := h.deps.AlertPushes.ListByRegion(r.Context(), region.ID, limit, offset)
+	pushes, total, err := h.deps.AlertPushes.ListByRegionWithCount(r.Context(), region.ID, limit, offset)
 	if err != nil {
 		h.storeError(r.Context(), w, "list region pushes", err)
 		return

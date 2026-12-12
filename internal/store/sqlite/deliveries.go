@@ -118,12 +118,12 @@ func (r *deliveryRepo) PruneBatch(ctx context.Context, cutoff time.Time, limit i
 	return n, nil
 }
 
-func (r *deliveryRepo) Buckets(ctx context.Context, regionID int64, since, until time.Time, step time.Duration) ([]deliveries.BucketCount, error) {
+func bucketsWith(ctx context.Context, q *gen.Queries, regionID int64, since, until time.Time, step time.Duration) ([]deliveries.BucketCount, error) {
 	stepSec := int64(step / time.Second)
 	if stepSec <= 0 {
 		return nil, fmt.Errorf("sqlite: delivery buckets: step %s is under a second", step)
 	}
-	rows, err := r.q.PushDeliveryBuckets(ctx, gen.PushDeliveryBucketsParams{
+	rows, err := q.PushDeliveryBuckets(ctx, gen.PushDeliveryBucketsParams{
 		Step: stepSec, RegionID: regionID, Since: since.Unix(), Until: until.Unix(),
 	})
 	if err != nil {
@@ -139,8 +139,12 @@ func (r *deliveryRepo) Buckets(ctx context.Context, regionID int64, since, until
 	return out, nil
 }
 
-func (r *deliveryRepo) TopReasons(ctx context.Context, regionID int64, since, until time.Time, liveOnly bool, limit int) ([]deliveries.ReasonCount, error) {
-	rows, err := r.q.PushDeliveryTopReasons(ctx, gen.PushDeliveryTopReasonsParams{
+func (r *deliveryRepo) Buckets(ctx context.Context, regionID int64, since, until time.Time, step time.Duration) ([]deliveries.BucketCount, error) {
+	return bucketsWith(ctx, r.q, regionID, since, until, step)
+}
+
+func topReasonsWith(ctx context.Context, q *gen.Queries, regionID int64, since, until time.Time, liveOnly bool, limit int) ([]deliveries.ReasonCount, error) {
+	rows, err := q.PushDeliveryTopReasons(ctx, gen.PushDeliveryTopReasonsParams{
 		RegionID: regionID, Since: since.Unix(), Until: until.Unix(), LiveOnly: liveOnly, MaxRows: int64(limit),
 	})
 	if err != nil {
@@ -151,6 +155,28 @@ func (r *deliveryRepo) TopReasons(ctx context.Context, regionID int64, since, un
 		out = append(out, deliveries.ReasonCount{Reason: row.Reason, Count: row.N})
 	}
 	return out, nil
+}
+
+func (r *deliveryRepo) TopReasons(ctx context.Context, regionID int64, since, until time.Time, liveOnly bool, limit int) ([]deliveries.ReasonCount, error) {
+	return topReasonsWith(ctx, r.q, regionID, since, until, liveOnly, limit)
+}
+
+func (r *deliveryRepo) SummaryInputs(ctx context.Context, regionID int64, since, until time.Time, step time.Duration, reasonLimit int) (deliveries.SummaryInputs, error) {
+	return readTx(ctx, r.db, r.q, fmt.Sprintf("delivery summary (region %d)", regionID), func(q *gen.Queries) (deliveries.SummaryInputs, error) {
+		counts, err := bucketsWith(ctx, q, regionID, since, until, step)
+		if err != nil {
+			return deliveries.SummaryInputs{}, err
+		}
+		reasons, err := topReasonsWith(ctx, q, regionID, since, until, false, reasonLimit)
+		if err != nil {
+			return deliveries.SummaryInputs{}, err
+		}
+		liveReasons, err := topReasonsWith(ctx, q, regionID, since, until, true, reasonLimit)
+		if err != nil {
+			return deliveries.SummaryInputs{}, err
+		}
+		return deliveries.SummaryInputs{Counts: counts, Reasons: reasons, LiveReasons: liveReasons}, nil
+	})
 }
 
 // filterWindow resolves a Filter's optional window to epoch bounds.
@@ -165,9 +191,9 @@ func filterWindow(f deliveries.Filter) (since, until int64) {
 	return since, until
 }
 
-func (r *deliveryRepo) List(ctx context.Context, f deliveries.Filter, limit, offset int) ([]deliveries.Row, error) {
+func listDeliveriesWith(ctx context.Context, q *gen.Queries, f deliveries.Filter, limit, offset int) ([]deliveries.Row, error) {
 	since, until := filterWindow(f)
-	rows, err := r.q.ListPushDeliveries(ctx, gen.ListPushDeliveriesParams{
+	rows, err := q.ListPushDeliveries(ctx, gen.ListPushDeliveriesParams{
 		RegionID: f.RegionID, StatusFilter: f.Status, Platform: string(f.Platform), Kind: string(f.Kind),
 		Q: f.Query, Since: since, Until: until, MaxRows: int64(limit), SkipRows: int64(offset),
 	})
@@ -181,9 +207,13 @@ func (r *deliveryRepo) List(ctx context.Context, f deliveries.Filter, limit, off
 	return out, nil
 }
 
-func (r *deliveryRepo) Count(ctx context.Context, f deliveries.Filter) (int64, error) {
+func (r *deliveryRepo) List(ctx context.Context, f deliveries.Filter, limit, offset int) ([]deliveries.Row, error) {
+	return listDeliveriesWith(ctx, r.q, f, limit, offset)
+}
+
+func countDeliveriesWith(ctx context.Context, q *gen.Queries, f deliveries.Filter) (int64, error) {
 	since, until := filterWindow(f)
-	n, err := r.q.CountPushDeliveries(ctx, gen.CountPushDeliveriesParams{
+	n, err := q.CountPushDeliveries(ctx, gen.CountPushDeliveriesParams{
 		RegionID: f.RegionID, StatusFilter: f.Status, Platform: string(f.Platform), Kind: string(f.Kind),
 		Q: f.Query, Since: since, Until: until,
 	})
@@ -191,4 +221,30 @@ func (r *deliveryRepo) Count(ctx context.Context, f deliveries.Filter) (int64, e
 		return 0, fmt.Errorf("sqlite: count deliveries (region %d): %w", f.RegionID, err)
 	}
 	return n, nil
+}
+
+func (r *deliveryRepo) Count(ctx context.Context, f deliveries.Filter) (int64, error) {
+	return countDeliveriesWith(ctx, r.q, f)
+}
+
+func (r *deliveryRepo) ListWithCount(ctx context.Context, f deliveries.Filter, limit, offset int) ([]deliveries.Row, int64, error) {
+	type res struct {
+		rows  []deliveries.Row
+		total int64
+	}
+	got, err := readTx(ctx, r.db, r.q, fmt.Sprintf("list deliveries with count (region %d)", f.RegionID), func(q *gen.Queries) (res, error) {
+		total, err := countDeliveriesWith(ctx, q, f)
+		if err != nil {
+			return res{}, err
+		}
+		rows, err := listDeliveriesWith(ctx, q, f, limit, offset)
+		if err != nil {
+			return res{}, err
+		}
+		return res{rows: rows, total: total}, nil
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return got.rows, got.total, nil
 }

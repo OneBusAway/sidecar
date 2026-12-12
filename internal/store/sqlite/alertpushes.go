@@ -309,17 +309,7 @@ func (r *alertPushRepo) CountReachingAllSince(ctx context.Context, regionID int6
 	return n, nil
 }
 
-// ListByRegion is one offset page of a region's pushes, newest first, with
-// each row's failure rollup, read in one transaction.
-func (r *alertPushRepo) ListByRegion(ctx context.Context, regionID int64, limit, offset int) ([]alertpush.Push, error) {
-	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, fmt.Errorf("sqlite: list alert pushes for region %d: begin tx: %w", regionID, err)
-	}
-	//nolint:errcheck // rollback after a successful commit is a documented no-op; the error is expected and safe to ignore
-	defer func() { _ = tx.Rollback() }()
-	q := r.q.WithTx(tx)
-
+func listAlertPushesByRegionWith(ctx context.Context, q *gen.Queries, regionID int64, limit, offset int) ([]alertpush.Push, error) {
 	rows, err := q.ListAlertPushesByRegion(ctx, gen.ListAlertPushesByRegionParams{
 		RegionID: regionID, MaxRows: int64(limit), SkipRows: int64(offset),
 	})
@@ -337,10 +327,37 @@ func (r *alertPushRepo) ListByRegion(ctx context.Context, regionID int64, limit,
 		}
 		out = append(out, push)
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("sqlite: list alert pushes for region %d: commit: %w", regionID, err)
-	}
 	return out, nil
+}
+
+// ListByRegion is one offset page of a region's pushes, newest first, with
+// each row's failure rollup, read in one transaction.
+func (r *alertPushRepo) ListByRegion(ctx context.Context, regionID int64, limit, offset int) ([]alertpush.Push, error) {
+	return readTx(ctx, r.db, r.q, fmt.Sprintf("list alert pushes for region %d", regionID), func(q *gen.Queries) ([]alertpush.Push, error) {
+		return listAlertPushesByRegionWith(ctx, q, regionID, limit, offset)
+	})
+}
+
+func (r *alertPushRepo) ListByRegionWithCount(ctx context.Context, regionID int64, limit, offset int) ([]alertpush.Push, int64, error) {
+	type res struct {
+		list  []alertpush.Push
+		total int64
+	}
+	got, err := readTx(ctx, r.db, r.q, fmt.Sprintf("list alert pushes with count for region %d", regionID), func(q *gen.Queries) (res, error) {
+		total, err := q.CountAlertPushesByRegion(ctx, regionID)
+		if err != nil {
+			return res{}, fmt.Errorf("sqlite: count alert pushes for region %d: %w", regionID, err)
+		}
+		list, err := listAlertPushesByRegionWith(ctx, q, regionID, limit, offset)
+		if err != nil {
+			return res{}, err
+		}
+		return res{list: list, total: total}, nil
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return got.list, got.total, nil
 }
 
 // CountByRegion counts a region's pushes.

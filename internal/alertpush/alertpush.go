@@ -227,6 +227,9 @@ type Repository interface {
 	// ListByRegion returns one offset page of a region's pushes across every
 	// alert, newest first, FailureReasons attached.
 	ListByRegion(ctx context.Context, regionID int64, limit, offset int) ([]Push, error)
+	// ListByRegionWithCount returns ListByRegion paired with the region's total
+	// push count from a single consistent read snapshot.
+	ListByRegionWithCount(ctx context.Context, regionID int64, limit, offset int) ([]Push, int64, error)
 	// CountByRegion counts a region's pushes.
 	CountByRegion(ctx context.Context, regionID int64) (int64, error)
 }

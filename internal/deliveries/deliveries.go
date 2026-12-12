@@ -158,6 +158,14 @@ const MaxReasons = 8
 
 // Repository persists deliveries. Implementations are safe for concurrent
 // use.
+// SummaryInputs holds the bucket and top-reason queries read together for
+// BuildSummary from a single snapshot.
+type SummaryInputs struct {
+	Counts      []BucketCount
+	Reasons     []ReasonCount
+	LiveReasons []ReasonCount
+}
+
 type Repository interface {
 	// Record inserts rows in one transaction; a row's At (or now, when
 	// zero) is its created_at.
@@ -180,8 +188,14 @@ type Repository interface {
 	// status when blank) among one region's undelivered rows in the window,
 	// at most limit, restricted to the Live Activity kinds when liveOnly.
 	TopReasons(ctx context.Context, regionID int64, since, until time.Time, liveOnly bool, limit int) ([]ReasonCount, error)
+	// SummaryInputs reads Buckets and both TopReasons series (all undelivered
+	// and live-activity-only) from a single consistent read snapshot.
+	SummaryInputs(ctx context.Context, regionID int64, since, until time.Time, step time.Duration, reasonLimit int) (SummaryInputs, error)
 	// List returns one offset page of rows matching f, newest first.
 	List(ctx context.Context, f Filter, limit, offset int) ([]Row, error)
+	// ListWithCount returns List paired with Count(ctx, f) from a single
+	// consistent read snapshot.
+	ListWithCount(ctx context.Context, f Filter, limit, offset int) ([]Row, int64, error)
 	// Count counts the rows matching f.
 	Count(ctx context.Context, f Filter) (int64, error)
 }

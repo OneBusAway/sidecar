@@ -134,11 +134,19 @@ func (r *fakeAlarmRepo) ListByRegionPage(context.Context, int64, int64, int) ([]
 	panic("not used by the scheduler")
 }
 
+func (r *fakeAlarmRepo) ListByRegionPageWithCount(context.Context, int64, int64, int) ([]alarms.Alarm, int64, error) {
+	panic("not used by the scheduler")
+}
+
 func (r *fakeAlarmRepo) CountByRegion(context.Context, int64) (int64, error) {
 	panic("not used by the scheduler")
 }
 
 func (r *fakeAlarmRepo) ListByRegionOffset(context.Context, int64, int, int, bool) ([]alarms.Alarm, error) {
+	panic("not used by the scheduler")
+}
+
+func (r *fakeAlarmRepo) ListByRegionOffsetWithCount(context.Context, int64, int, int, bool) ([]alarms.Alarm, int64, error) {
 	panic("not used by the scheduler")
 }
 

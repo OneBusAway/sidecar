@@ -139,6 +139,9 @@ type Repository interface {
 	// ListActive returns one offset page of the same rows, newest created
 	// first.
 	ListActive(ctx context.Context, regionID int64, now time.Time, limit, offset int) ([]LiveActivity, error)
+	// SnapshotWithActive returns Snapshot counts paired with a paginated page
+	// of active subscriptions from a single consistent read snapshot.
+	SnapshotWithActive(ctx context.Context, regionID int64, now, staleBefore time.Time, limit, offset int) (Snapshot, []LiveActivity, error)
 }
 
 // Snapshot is one region's live subscriptions right now: Active unexpired

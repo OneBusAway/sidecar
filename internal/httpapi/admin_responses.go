@@ -87,16 +87,12 @@ func (h *adminResponsesHandler) listResponses(w http.ResponseWriter, r *http.Req
 		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
 		return
 	}
-	total, err := h.deps.Surveys.CountResponses(r.Context(), s.ID)
-	if err != nil {
-		writeSurveyStoreError(r.Context(), w, h.deps.Logger, "count survey responses", err)
-		return
-	}
 	var list []surveys.Response
+	var total int64
 	if offsetSet {
-		list, err = h.deps.Surveys.ListResponsesOffset(r.Context(), s.ID, limit, offset)
+		list, total, err = h.deps.Surveys.ListResponsesOffsetWithCount(r.Context(), s.ID, limit, offset)
 	} else {
-		list, err = h.deps.Surveys.ListResponsesPage(r.Context(), s.ID, after, limit+1)
+		list, total, err = h.deps.Surveys.ListResponsesPageWithCount(r.Context(), s.ID, after, limit+1)
 	}
 	if err != nil {
 		writeSurveyStoreError(r.Context(), w, h.deps.Logger, "list survey responses", err)
@@ -128,36 +124,39 @@ func (h *adminResponsesHandler) responsesCSV(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	// The first page is read before any header is written, so a store
-	// failure up front is still a clean 500. Later pages stream (SC-21):
-	// memory is one page, never the whole survey.
+	// failure up front is still a clean 500. All pages read inside one read
+	// snapshot and stream bounded memory (SC-21).
 	pageSize := h.deps.adminListCap()
-	first, err := h.deps.Surveys.ListResponsesPage(r.Context(), s.ID, surveys.ResponseCursor{}, pageSize)
-	if err != nil {
-		writeSurveyStoreError(r.Context(), w, h.deps.Logger, "list survey responses", err)
-		return
-	}
-	writeCSVHeaders(w, fmt.Sprintf("survey-%d-responses.csv", s.ID))
-	// The status line is already committed by writeCSVHeaders' Content-Type
-	// (the first Write below commits it if nothing already has); a write
-	// failure past that point can only be logged, never turned into a
-	// different status code.
-	err = surveys.StreamResponsesCSV(w, s, func(yield func([]surveys.Response) error) error {
-		page := first
-		for {
-			if yieldErr := yield(page); yieldErr != nil {
-				return yieldErr
-			}
-			if len(page) < pageSize {
-				return nil
-			}
-			next, pageErr := h.deps.Surveys.ListResponsesPage(r.Context(), s.ID, surveys.CursorAfter(page[len(page)-1]), pageSize)
-			if pageErr != nil {
-				return pageErr
-			}
-			page = next
+	var headersSent bool
+	err := h.deps.Surveys.ExportResponsesSnapshot(r.Context(), s.ID, func(nextPage func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error {
+		first, pageErr := nextPage(surveys.ResponseCursor{}, pageSize)
+		if pageErr != nil {
+			return pageErr
 		}
+		writeCSVHeaders(w, fmt.Sprintf("survey-%d-responses.csv", s.ID))
+		headersSent = true
+		return surveys.StreamResponsesCSV(w, s, func(yield func([]surveys.Response) error) error {
+			page := first
+			for {
+				if yieldErr := yield(page); yieldErr != nil {
+					return yieldErr
+				}
+				if len(page) < pageSize {
+					return nil
+				}
+				next, nextErr := nextPage(surveys.CursorAfter(page[len(page)-1]), pageSize)
+				if nextErr != nil {
+					return nextErr
+				}
+				page = next
+			}
+		})
 	})
 	if err != nil {
+		if !headersSent {
+			writeSurveyStoreError(r.Context(), w, h.deps.Logger, "list survey responses", err)
+			return
+		}
 		h.deps.Logger.Warn("httpapi: write survey responses csv", "err", err)
 	}
 }

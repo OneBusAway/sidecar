@@ -103,6 +103,9 @@ func (r *fakeRepo) Snapshot(context.Context, int64, time.Time, time.Time) (livea
 func (r *fakeRepo) ListActive(context.Context, int64, time.Time, int, int) ([]liveactivities.LiveActivity, error) {
 	panic("not used by the updater")
 }
+func (r *fakeRepo) SnapshotWithActive(context.Context, int64, time.Time, time.Time, int, int) (liveactivities.Snapshot, []liveactivities.LiveActivity, error) {
+	panic("not used by the updater")
+}
 func (r *fakeRepo) get(id int64) (liveactivities.LiveActivity, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

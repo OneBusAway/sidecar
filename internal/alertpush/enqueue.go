@@ -98,15 +98,11 @@ func (e *Enqueuer) AudienceFor(ctx context.Context, alertID int64) (AudienceRepo
 	if err != nil {
 		return AudienceReport{}, err
 	}
-	all, err := e.PushRegs.CountAudience(ctx, a.RegionID, false)
+	counts, err := e.PushRegs.CountAudiences(ctx, a.RegionID)
 	if err != nil {
-		return AudienceReport{}, fmt.Errorf("alertpush: count audience: %w", err)
+		return AudienceReport{}, fmt.Errorf("alertpush: count audiences: %w", err)
 	}
-	test, err := e.PushRegs.CountAudience(ctx, a.RegionID, true)
-	if err != nil {
-		return AudienceReport{}, fmt.Errorf("alertpush: count test audience: %w", err)
-	}
-	return AudienceReport{All: all, Test: test, ForcedTest: a.IsTest}, nil
+	return AudienceReport{All: counts.All, Test: counts.Test, ForcedTest: a.IsTest}, nil
 }
 
 // checkCooldown applies SC-27 to an "all" push of a: no second one for the

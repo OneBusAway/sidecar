@@ -124,6 +124,10 @@ type Repository interface {
 	// TripReportCounts counts ListForExport's reports per trip instance,
 	// for the CSV export's trip_report_count column.
 	TripReportCounts(ctx context.Context, regionID, sinceUnix int64) (map[TripKey]int, error)
+	// ExportSnapshot runs fn inside a single read snapshot so TripReportCounts
+	// and every bounded page fetched through nextPage observe the same committed
+	// state.
+	ExportSnapshot(ctx context.Context, regionID, sinceUnix int64, fn func(counts map[TripKey]int, nextPage func(afterID int64, limit int) ([]Report, error)) error) error
 	// GetByPublicID resolves one report within a region. The region is a
 	// query condition: a report in another region is ErrNotFound, never a
 	// row the caller has to remember to check.

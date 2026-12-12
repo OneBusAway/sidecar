@@ -1807,6 +1807,9 @@ func (failingLiveActivities) Snapshot(context.Context, int64, time.Time, time.Ti
 func (failingLiveActivities) ListActive(context.Context, int64, time.Time, int, int) ([]liveactivities.LiveActivity, error) {
 	return nil, errStoreBroken
 }
+func (failingLiveActivities) SnapshotWithActive(context.Context, int64, time.Time, time.Time, int, int) (liveactivities.Snapshot, []liveactivities.LiveActivity, error) {
+	return liveactivities.Snapshot{}, nil, errStoreBroken
+}
 
 // failingGateway fails every read.
 type failingGateway struct{ gateway.Repository }
@@ -1827,8 +1830,14 @@ func (failingDeliveries) Buckets(context.Context, int64, time.Time, time.Time, t
 func (failingDeliveries) TopReasons(context.Context, int64, time.Time, time.Time, bool, int) ([]deliveries.ReasonCount, error) {
 	return nil, errStoreBroken
 }
+func (failingDeliveries) SummaryInputs(context.Context, int64, time.Time, time.Time, time.Duration, int) (deliveries.SummaryInputs, error) {
+	return deliveries.SummaryInputs{}, errStoreBroken
+}
 func (failingDeliveries) List(context.Context, deliveries.Filter, int, int) ([]deliveries.Row, error) {
 	return nil, errStoreBroken
+}
+func (failingDeliveries) ListWithCount(context.Context, deliveries.Filter, int, int) ([]deliveries.Row, int64, error) {
+	return nil, 0, errStoreBroken
 }
 func (failingDeliveries) Count(context.Context, deliveries.Filter) (int64, error) {
 	return 0, errStoreBroken
@@ -1867,6 +1876,9 @@ func (failingSurveys) GetSurvey(context.Context, int64) (surveys.Survey, error) 
 func (failingSurveys) ListSurveys(context.Context, int64) ([]surveys.Survey, error) {
 	return nil, errStoreBroken
 }
+func (failingSurveys) ListSurveysWithCounts(context.Context, int64) ([]surveys.SurveyWithCount, error) {
+	return nil, errStoreBroken
+}
 func (failingSurveys) ListActiveSurveys(context.Context, int64, time.Time) ([]surveys.Survey, error) {
 	return nil, errStoreBroken
 }
@@ -1898,8 +1910,17 @@ func (failingSurveys) ListResponses(context.Context, int64) ([]surveys.Response,
 func (failingSurveys) ListResponsesPage(context.Context, int64, surveys.ResponseCursor, int) ([]surveys.Response, error) {
 	return nil, errStoreBroken
 }
+func (failingSurveys) ListResponsesPageWithCount(context.Context, int64, surveys.ResponseCursor, int) ([]surveys.Response, int64, error) {
+	return nil, 0, errStoreBroken
+}
 func (failingSurveys) ListResponsesOffset(context.Context, int64, int, int) ([]surveys.Response, error) {
 	return nil, errStoreBroken
+}
+func (failingSurveys) ListResponsesOffsetWithCount(context.Context, int64, int, int) ([]surveys.Response, int64, error) {
+	return nil, 0, errStoreBroken
+}
+func (failingSurveys) ExportResponsesSnapshot(context.Context, int64, func(func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error) error {
+	return errStoreBroken
 }
 func (failingSurveys) GetResponseInRegion(context.Context, int64, string) (surveys.Response, error) {
 	return surveys.Response{}, errStoreBroken
@@ -1933,6 +1954,9 @@ func (failingGhostBus) ListForExportPage(context.Context, int64, int64, int64, i
 }
 func (failingGhostBus) TripReportCounts(context.Context, int64, int64) (map[ghostbus.TripKey]int, error) {
 	return nil, errStoreBroken
+}
+func (failingGhostBus) ExportSnapshot(context.Context, int64, int64, func(map[ghostbus.TripKey]int, func(int64, int) ([]ghostbus.Report, error)) error) error {
+	return errStoreBroken
 }
 func (failingGhostBus) GetByPublicID(context.Context, int64, string) (ghostbus.Report, error) {
 	return ghostbus.Report{}, errStoreBroken
@@ -1971,9 +1995,15 @@ func (failingAlarms) ListByRegion(context.Context, int64) ([]alarms.Alarm, error
 func (failingAlarms) ListByRegionPage(context.Context, int64, int64, int) ([]alarms.Alarm, error) {
 	return nil, errStoreBroken
 }
+func (failingAlarms) ListByRegionPageWithCount(context.Context, int64, int64, int) ([]alarms.Alarm, int64, error) {
+	return nil, 0, errStoreBroken
+}
 func (failingAlarms) CountByRegion(context.Context, int64) (int64, error) { return 0, errStoreBroken }
 func (failingAlarms) ListByRegionOffset(context.Context, int64, int, int, bool) ([]alarms.Alarm, error) {
 	return nil, errStoreBroken
+}
+func (failingAlarms) ListByRegionOffsetWithCount(context.Context, int64, int, int, bool) ([]alarms.Alarm, int64, error) {
+	return nil, 0, errStoreBroken
 }
 func (failingAlarms) GetInRegion(context.Context, int64, int64) (alarms.Alarm, error) {
 	return alarms.Alarm{}, errStoreBroken
