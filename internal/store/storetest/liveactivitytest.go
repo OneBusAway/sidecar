@@ -259,11 +259,12 @@ func testLAUpsertInserts(t *testing.T, newStore newLiveActivityStoreFunc) {
 	}
 }
 
-func testLAUpsertUpdates(t *testing.T, newStore newLiveActivityStoreFunc) {
+func seedLAWithBookkeeping(t *testing.T, newStore newLiveActivityStoreFunc, token string) (liveactivities.Repository, liveactivities.LiveActivity) {
+	t.Helper()
 	repo, regionRepo := newStore(t)
 	ctx := context.Background()
 	putStoretestRegion(t, regionRepo, 1)
-	first, err := repo.Upsert(ctx, fullLAIn("tok-a", "act-a"), base)
+	first, err := repo.Upsert(ctx, fullLAIn(token, "act-a"), base)
 	if err != nil {
 		t.Fatalf("Upsert: %v", err)
 	}
@@ -274,6 +275,16 @@ func testLAUpsertUpdates(t *testing.T, newStore newLiveActivityStoreFunc) {
 	if pushErr := repo.RecordPush(ctx, first.ID, state, base.Add(time.Minute)); pushErr != nil {
 		t.Fatal(pushErr)
 	}
+	rows, err := repo.List(ctx)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("List after seed: %v rows=%+v", err, rows)
+	}
+	return repo, rows[0]
+}
+
+func testLAUpsertUpdates(t *testing.T, newStore newLiveActivityStoreFunc) {
+	repo, first := seedLAWithBookkeeping(t, newStore, "tok-a")
+	ctx := context.Background()
 
 	in := fullLAIn("tok-IGNORED", "act-a") // same activity, rotated token
 	in.PushToken = "push-rotated"
@@ -306,26 +317,8 @@ func testLAUpsertUpdates(t *testing.T, newStore newLiveActivityStoreFunc) {
 }
 
 func testLAUpsertExpiredKeepsTokenAndExpiry(t *testing.T, newStore newLiveActivityStoreFunc) {
-	repo, regionRepo := newStore(t)
+	repo, prev := seedLAWithBookkeeping(t, newStore, "tok-expired")
 	ctx := context.Background()
-	putStoretestRegion(t, regionRepo, 1)
-	first, err := repo.Upsert(ctx, fullLAIn("tok-expired", "act-a"), base)
-	if err != nil {
-		t.Fatalf("Upsert: %v", err)
-	}
-	if _, failErr := repo.RecordFailure(ctx, first.ID); failErr != nil {
-		t.Fatal(failErr)
-	}
-	state := liveactivities.ContentState{Arrivals: []liveactivities.ArrivalInfo{{DepartureTime: 1, ScheduleStatus: "on_time"}}}
-	pushedAt := base.Add(time.Minute)
-	if pushErr := repo.RecordPush(ctx, first.ID, state, pushedAt); pushErr != nil {
-		t.Fatal(pushErr)
-	}
-	rows, err := repo.List(ctx)
-	if err != nil || len(rows) != 1 {
-		t.Fatalf("List after seed: %v rows=%+v", err, rows)
-	}
-	prev := rows[0]
 
 	// Exercise both exact expiry (expires_at == now) and strictly past expiry.
 	for i, skew := range []time.Duration{0, time.Minute} {
