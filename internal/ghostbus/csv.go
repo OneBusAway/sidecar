@@ -129,8 +129,9 @@ func reportRow(r Report, loc *time.Location, tripCounts map[[2]any]int) []string
 	vehLat, vehLon := vehiclePosition(snap)
 	distance := ""
 	if vehLat != nil && vehLon != nil && snap.Display.StopLat != nil && snap.Display.StopLon != nil {
-		d := HaversineMeters(*vehLat, *vehLon, *snap.Display.StopLat, *snap.Display.StopLon)
-		distance = strconv.FormatFloat(d, 'f', -1, 64)
+		if d, ok := HaversineMeters(*vehLat, *vehLon, *snap.Display.StopLat, *snap.Display.StopLon); ok {
+			distance = strconv.FormatFloat(d, 'f', -1, 64)
+		}
 	}
 
 	return []string{

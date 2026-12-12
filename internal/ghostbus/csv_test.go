@@ -177,7 +177,10 @@ func assertGhostBusFullRow(t *testing.T, row []string, fx ghostBusExportFixture)
 	if err != nil {
 		t.Fatalf("R1 vehicle_distance_from_stop_m parse: %v", err)
 	}
-	wantDist := HaversineMeters(47.61, -122.34, 47.668, -122.376)
+	wantDist, wantOK := HaversineMeters(47.61, -122.34, 47.668, -122.376)
+	if !wantOK {
+		t.Fatal("HaversineMeters returned ok=false on valid Seattle coords")
+	}
 	if math.Abs(gotDist-wantDist)/wantDist > 0.2 {
 		t.Errorf("R1 vehicle_distance_from_stop_m = %v, want within 20%% of %v", gotDist, wantDist)
 	}
@@ -382,4 +385,18 @@ func TestStalenessCell(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReportRowOutOfRangeCoordinatesBlankDistance(t *testing.T) {
+	snap := `{"status":{"phase":"in_progress","lastKnownLocation":{"lat":1e308,"lon":0}},"display":{"stop_lat":0,"stop_lon":0}}`
+	row := reportRow(Report{PublicID: "p", TripIdentifier: "t", SnapshotStatus: SnapshotCaptured, SnapshotJSON: snap}, time.UTC, nil)
+	for i, h := range ghostBusHeader {
+		if h == "vehicle_distance_from_stop_m" {
+			if row[i] != "" {
+				t.Fatalf("vehicle_distance_from_stop_m = %q, want blank for out-of-range coords", row[i])
+			}
+			return
+		}
+	}
+	t.Fatal("missing vehicle_distance_from_stop_m column")
 }

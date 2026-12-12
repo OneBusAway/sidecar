@@ -9,17 +9,17 @@ func TestHaversineMeters(t *testing.T) {
 	// Pike Place Market to Space Needle: ~1,300 m. The tolerance is loose
 	// because the test pins "sane great-circle math", not a specific
 	// earth-radius constant.
-	got := HaversineMeters(47.6097, -122.3422, 47.6205, -122.3493)
-	if got < 1200 || got > 1450 {
-		t.Errorf("Seattle distance = %f, want ~1300", got)
+	got, ok := HaversineMeters(47.6097, -122.3422, 47.6205, -122.3493)
+	if !ok || got < 1200 || got > 1450 {
+		t.Errorf("Seattle distance = (%f, %v), want ~1300, true", got, ok)
 	}
-	if d := HaversineMeters(47.6, -122.3, 47.6, -122.3); d != 0 {
-		t.Errorf("zero distance = %f, want 0", d)
+	if d, zeroOK := HaversineMeters(47.6, -122.3, 47.6, -122.3); !zeroOK || d != 0 {
+		t.Errorf("zero distance = (%f, %v), want 0, true", d, zeroOK)
 	}
 	// Antipodal-ish sanity: half the earth's circumference, ~20,000 km.
-	far := HaversineMeters(0, 0, 0, 180)
-	if math.Abs(far-20015000) > 100000 {
-		t.Errorf("antipodal distance = %f, want ~20015000", far)
+	far, farOK := HaversineMeters(0, 0, 0, 180)
+	if !farOK || math.Abs(far-20015000) > 100000 {
+		t.Errorf("antipodal distance = (%f, %v), want ~20015000, true", far, farOK)
 	}
 }
 
@@ -31,12 +31,56 @@ func TestHaversineMeters(t *testing.T) {
 // antipodal pair rounds `a` to 1.0000000000000004 without the clamp.)
 func TestHaversineMetersAntipodalNoNaN(t *testing.T) {
 	// Antipode of (lat, lon) is (-lat, lon+180).
-	got := HaversineMeters(45.291145695562648, -49.360320746409997, -45.291145695562648, 130.639679253590002)
-	if math.IsNaN(got) || math.IsInf(got, 0) {
-		t.Fatalf("antipodal distance = %v, want a finite value", got)
+	got, ok := HaversineMeters(45.291145695562648, -49.360320746409997, -45.291145695562648, 130.639679253590002)
+	if !ok || math.IsNaN(got) || math.IsInf(got, 0) {
+		t.Fatalf("antipodal distance = (%v, %v), want finite value with ok=true", got, ok)
 	}
 	// Half the great circle: pi * earthRadiusM ~= 20,015,086.796 m.
 	if math.Abs(got-math.Pi*earthRadiusM) > 1.0 {
 		t.Errorf("antipodal distance = %f, want ~%f", got, math.Pi*earthRadiusM)
+	}
+}
+
+func TestHaversineMetersRejectsInvalidAndAcceptsBoundaries(t *testing.T) {
+	t.Parallel()
+	invalid := []struct {
+		name                   string
+		lat1, lon1, lat2, lon2 float64
+	}{
+		{"NaN lat1", math.NaN(), 0, 0, 0},
+		{"NaN lon2", 0, 0, 0, math.NaN()},
+		{"+Inf lat1", math.Inf(1), 0, 0, 0},
+		{"-Inf lon1", 0, math.Inf(-1), 0, 0},
+		{"large overflow lat", 1e308, 0, 0, 0},
+		{"lat above 90", 90.0001, 0, 0, 0},
+		{"lat below -90", 0, 0, -90.0001, 0},
+		{"lon above 180", 0, 180.0001, 0, 0},
+		{"lon below -180", 0, 0, 0, -180.0001},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if d, ok := HaversineMeters(tc.lat1, tc.lon1, tc.lat2, tc.lon2); ok || d != 0 {
+				t.Errorf("HaversineMeters = (%v, %v), want (0, false)", d, ok)
+			}
+		})
+	}
+
+	boundaries := []struct {
+		name                   string
+		lat1, lon1, lat2, lon2 float64
+	}{
+		{"poles", -90, 0, 90, 0},
+		{"antimeridian same point", 0, -180, 0, 180},
+		{"corner extremes", -90, -180, 90, 180},
+	}
+	for _, tc := range boundaries {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d, ok := HaversineMeters(tc.lat1, tc.lon1, tc.lat2, tc.lon2)
+			if !ok || math.IsNaN(d) || math.IsInf(d, 0) {
+				t.Errorf("HaversineMeters boundary = (%v, %v), want finite ok=true", d, ok)
+			}
+		})
 	}
 }
