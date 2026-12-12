@@ -495,6 +495,12 @@ func TestParseRequestParams_JSONInt64Precision(t *testing.T) {
 		{"fraction", `{"n":1.5}`, 0, false, "1.5"},
 		{"decimal zero", `{"n":5.0}`, 5, true, "5"},
 		{"exponent notation", `{"n":1e3}`, 1000, true, "1000"},
+		{"decimal 2^53-1 exact", `{"n":9007199254740991.0}`, 9007199254740991, true, "9007199254740991"},
+		{"decimal 2^53 rejected for int64", `{"n":9007199254740992.0}`, 0, false, "9007199254740992.0"},
+		{"decimal 2^53+1 not rounded", `{"n":9007199254740993.0}`, 0, false, "9007199254740993.0"},
+		{"exponent 2^53+1 not rounded", `{"n":9.007199254740993e15}`, 0, false, "9.007199254740993e15"},
+		{"negative decimal -2^53-1 not rounded", `{"n":-9007199254740993.0}`, 0, false, "-9007199254740993.0"},
+		{"decimal near MaxInt64 not rounded", `{"n":9223372036854775000.0}`, 0, false, "9223372036854775000.0"},
 		{"numeric string above 2^53", `{"n":"9007199254740993"}`, 9007199254740993, true, "9007199254740993"},
 		{"numeric string overflow", `{"n":"9223372036854775808"}`, 0, false, "9223372036854775808"},
 	}

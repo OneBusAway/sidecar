@@ -86,6 +86,31 @@ func parseRequestParams(w http.ResponseWriter, r *http.Request, maxBytes int64) 
 	return params{m: m}, nil
 }
 
+// parseJSONNumberInt64 parses a JSON number token into an exact int64. Plain
+// integer tokens parse directly via strconv.ParseInt (accurate across the full
+// int64 range). Decimal or exponent tokens only fall back to float64 within
+// float64's exact integer range (|f| < 2^53) so numbers >= 2^53 or <= -2^53
+// cannot silently round onto an adjacent int64.
+func parseJSONNumberInt64(t json.Number) (int64, bool) {
+	s := t.String()
+	// Prefer exact integer parsing to avoid float64 rounding above 2^53.
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+		return n, true
+	}
+	// Plain integer token that doesn't fit int64 is out of range; don't
+	// fall back to float64 or it will round and accept wrong values.
+	if !strings.ContainsAny(s, ".eE") {
+		return 0, false
+	}
+	// Whole-number floats like 5.0 or 1e3 are safe only below 2^53; at or
+	// beyond +-2^53, distinct numbers collapse onto one float64.
+	f, err := t.Float64()
+	if err != nil || f != math.Trunc(f) || math.Abs(f) >= 1<<53 {
+		return 0, false
+	}
+	return int64(f), true
+}
+
 func (p params) str(key string) (string, bool) {
 	v, ok := p.m[key]
 	if !ok {
@@ -97,24 +122,10 @@ func (p params) str(key string) (string, bool) {
 	case bool:
 		return strconv.FormatBool(t), true
 	case json.Number:
-		s := t.String()
-		// Preserve exact tokens for plain integers (including values above 2^53).
-		if _, err := strconv.ParseInt(s, 10, 64); err == nil {
-			return s, true
+		if n, ok := parseJSONNumberInt64(t); ok {
+			return strconv.FormatInt(n, 10), true
 		}
-		// Plain integer token that doesn't fit int64: preserve as-is (no float rounding).
-		if !strings.ContainsAny(s, ".eE") {
-			return s, true
-		}
-		// For integer-valued floats like 5.0 or exponent notation like 1e3,
-		// canonicalise through float formatting to match the pre-UseNumber
-		// behavior so boolish/string consumers keep accepting them.
-		if f, err := t.Float64(); err == nil {
-			if f == math.Trunc(f) && f < 1<<63 && f >= -(1<<63) {
-				return strconv.FormatFloat(f, 'f', -1, 64), true
-			}
-		}
-		return s, true
+		return t.String(), true
 	case float64:
 		return strconv.FormatFloat(t, 'f', -1, 64), true
 	default:
@@ -139,31 +150,7 @@ func (p params) int64(key string) (int64, bool) {
 	}
 	switch t := v.(type) {
 	case json.Number:
-		s := t.String()
-		// Prefer exact integer parsing to avoid float64 rounding above 2^53.
-		if n, err := strconv.ParseInt(s, 10, 64); err == nil {
-			return n, true
-		}
-		// Plain integer token that doesn't fit int64 is out of range; don't
-		// fall back to float64 or it will round and accept wrong values.
-		if !strings.ContainsAny(s, ".eE") {
-			return 0, false
-		}
-		// Fall back to the legacy whole-number float path so integer-valued
-		// JSON numbers like 5.0 and exponent notation like 1e3 keep working.
-		f, err := t.Float64()
-		if err != nil {
-			return 0, false
-		}
-		if f != math.Trunc(f) {
-			return 0, false
-		}
-		// Bound by 2^63, not math.MaxInt64: float64(math.MaxInt64) rounds
-		// up to 2^63, which int64 cannot hold.
-		if f >= 1<<63 || f < -(1<<63) {
-			return 0, false
-		}
-		return int64(f), true
+		return parseJSONNumberInt64(t)
 	case float64:
 		if t != math.Trunc(t) {
 			return 0, false
