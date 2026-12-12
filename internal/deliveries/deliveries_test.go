@@ -413,3 +413,24 @@ func (l *lockedBuilder) String() string {
 	defer l.mu.Unlock()
 	return l.b.String()
 }
+
+func TestBuildSummaryInvertedWindow(t *testing.T) {
+	t.Parallel()
+	// until preceding since across bucket boundaries used to produce a negative
+	// slice length and panic in make([]Point, n).
+	since := t0.Add(10 * time.Minute)
+	until := t0
+	counts := []deliveries.BucketCount{
+		{Bucket: t0.Unix() / 300, Platform: deliveries.PlatformIOS, Kind: deliveries.KindAlarm, Status: deliveries.StatusSubmitted, N: 1},
+	}
+	got := deliveries.BuildSummary(counts, nil, nil, since, until, 5*time.Minute)
+	if got.Throughput == nil || len(got.Throughput) != 0 {
+		t.Errorf("Throughput = %#v, want empty non-nil slice", got.Throughput)
+	}
+	if got.PlatformSeries == nil || len(got.PlatformSeries) != 0 {
+		t.Errorf("PlatformSeries = %#v, want empty map", got.PlatformSeries)
+	}
+	if got.KindSeries == nil || len(got.KindSeries) != 0 {
+		t.Errorf("KindSeries = %#v, want empty map", got.KindSeries)
+	}
+}
