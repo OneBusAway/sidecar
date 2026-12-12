@@ -305,7 +305,6 @@ func testLAUpsertUpdates(t *testing.T, newStore newLiveActivityStoreFunc) {
 	}
 }
 
-
 func testLAUpsertExpiredKeepsTokenAndExpiry(t *testing.T, newStore newLiveActivityStoreFunc) {
 	repo, regionRepo := newStore(t)
 	ctx := context.Background()
@@ -334,9 +333,9 @@ func testLAUpsertExpiredKeepsTokenAndExpiry(t *testing.T, newStore newLiveActivi
 		in := fullLAIn("tok-fresh", "act-a")
 		in.PushToken = "push-fresh"
 		in.ExpiresAt = now.Add(8 * time.Hour)
-		got, err := repo.Upsert(ctx, in, now)
-		if err != nil {
-			t.Fatalf("step %d Upsert: %v", i, err)
+		got, upsertErr := repo.Upsert(ctx, in, now)
+		if upsertErr != nil {
+			t.Fatalf("step %d Upsert: %v", i, upsertErr)
 		}
 		// Hard expiry (spec §2.1/6.1): expired row must not be replaced or extended.
 		if got.ID != prev.ID || got.Token != prev.Token || !got.ExpiresAt.Equal(prev.ExpiresAt) ||
@@ -357,6 +356,7 @@ func testLAUpsertExpiredKeepsTokenAndExpiry(t *testing.T, newStore newLiveActivi
 		t.Fatalf("List = %+v, want single row id=%d", list, prev.ID)
 	}
 }
+
 func testLAUpsertRegionScoped(t *testing.T, newStore newLiveActivityStoreFunc) {
 	repo, regionRepo := newStore(t)
 	ctx := context.Background()

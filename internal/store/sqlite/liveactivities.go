@@ -111,7 +111,9 @@ func (r *liveActivityRepo) Upsert(ctx context.Context, in liveactivities.NewLive
 	// Unique conflict: either a concurrent active insert race, or an expired
 	// unreaped row exists (active rows would have been updated above). For an
 	// expired row, preserve token/expires_at and return it unchanged.
-	existing, getErr := r.getByActivityTx(ctx, tx, in.RegionID, in.ActivityID)
+	existing, getErr := q.GetLiveActivityByActivity(ctx, gen.GetLiveActivityByActivityParams{
+		RegionID: in.RegionID, ActivityID: in.ActivityID,
+	})
 	if getErr != nil {
 		if errors.Is(getErr, sql.ErrNoRows) {
 			return liveactivities.LiveActivity{}, fmt.Errorf("sqlite: insert live activity (region %d): %w", in.RegionID, liveactivities.ErrDuplicate)
@@ -125,34 +127,6 @@ func (r *liveActivityRepo) Upsert(ctx context.Context, in liveactivities.NewLive
 		return r.fromRow(existing), nil
 	}
 	return liveactivities.LiveActivity{}, fmt.Errorf("sqlite: insert live activity (region %d): %w", in.RegionID, liveactivities.ErrDuplicate)
-}
-
-func (r *liveActivityRepo) getByActivityTx(ctx context.Context, tx *sql.Tx, regionID int64, activityID string) (gen.LiveActivity, error) {
-	row := tx.QueryRowContext(ctx, `SELECT id, region_id, token, activity_id, push_token, apns_sandbox, stop_id, route_short_name, trip_headsign, trip_id, service_date, vehicle_id, stop_sequence, last_content_state, last_pushed_at, consecutive_failures, revision, expires_at, created_at, updated_at FROM live_activities WHERE region_id = ? AND activity_id = ?`, regionID, activityID)
-	var i gen.LiveActivity
-	err := row.Scan(
-		&i.ID,
-		&i.RegionID,
-		&i.Token,
-		&i.ActivityID,
-		&i.PushToken,
-		&i.ApnsSandbox,
-		&i.StopID,
-		&i.RouteShortName,
-		&i.TripHeadsign,
-		&i.TripID,
-		&i.ServiceDate,
-		&i.VehicleID,
-		&i.StopSequence,
-		&i.LastContentState,
-		&i.LastPushedAt,
-		&i.ConsecutiveFailures,
-		&i.Revision,
-		&i.ExpiresAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
 }
 
 // mapInsertErr wraps an InsertLiveActivity error, translating the

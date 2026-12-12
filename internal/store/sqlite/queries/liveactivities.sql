@@ -99,3 +99,6 @@ SELECT * FROM live_activities
 WHERE region_id = sqlc.arg(region_id) AND expires_at > sqlc.arg(now)
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(max_rows) OFFSET sqlc.arg(skip_rows);
+
+-- name: GetLiveActivityByActivity :one
+SELECT * FROM live_activities WHERE region_id = @region_id AND activity_id = @activity_id;
