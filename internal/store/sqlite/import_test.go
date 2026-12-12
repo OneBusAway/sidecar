@@ -783,3 +783,56 @@ func TestImport_TranslationProvenanceAndRequireStopID(t *testing.T) {
 		}
 	}
 }
+
+func TestImport_PushRegistrationValidateRedactsRawTokens(t *testing.T) {
+	t.Parallel()
+	const secretToken = "apns-secret-device-token-1234567890"
+	const secretPrefix = "apns-secret-device-token"
+
+	for _, tc := range []struct {
+		name string
+		regs []export.PushRegistration
+	}{
+		{
+			name: "invalid os",
+			regs: []export.PushRegistration{
+				{Token: secretToken, OperatingSystem: "windows"},
+			},
+		},
+		{
+			name: "duplicate token",
+			regs: []export.PushRegistration{
+				{Token: secretToken, OperatingSystem: "ios"},
+				{Token: secretToken, OperatingSystem: "android"},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			store := sqlitetest.Open(t)
+			seedImportRegion(t, store)
+
+			doc := importDoc()
+			doc.PushRegistrations = tc.regs
+
+			_, importErr := store.Import(context.Background(), doc, importBase)
+			for _, check := range []struct {
+				op  string
+				err error
+			}{
+				{"ValidateImport", store.ValidateImport(context.Background(), doc, importBase)},
+				{"Import", importErr},
+			} {
+				if check.err == nil {
+					t.Fatalf("%s accepted invalid push registrations", check.op)
+				}
+				if strings.Contains(check.err.Error(), secretPrefix) {
+					t.Errorf("%s error = %q leaked raw push token prefix %q", check.op, check.err.Error(), secretPrefix)
+				}
+				if !strings.Contains(check.err.Error(), "…34567890") {
+					t.Errorf("%s error = %q, want redacted suffix …34567890", check.op, check.err.Error())
+				}
+			}
+		})
+	}
+}
