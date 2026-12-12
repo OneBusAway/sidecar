@@ -57,7 +57,7 @@ func TestAdminGhostBus_CSVSnapshotIgnoresConcurrentInserts(t *testing.T) {
 	}
 	var insertErr error
 	hook.hook = func() {
-		_, insertErr = hook.Repository.Create(context.Background(), ghostbus.NewReport{
+		_, insertErr = hook.Create(context.Background(), ghostbus.NewReport{
 			RegionID:            regionPuget,
 			PublicID:            "gb-mid-export",
 			UserIdentifier:      "user-mid",
@@ -113,13 +113,13 @@ func TestAdminResponses_CSVSnapshotIgnoresConcurrentInserts(t *testing.T) {
 		d.Surveys = hook
 	})
 	surveyID := f.seedSurveyWithResponses(t, regionPuget, []string{"first", "second"})
-	sv, err := hook.Repository.GetSurvey(context.Background(), surveyID)
+	sv, err := hook.GetSurvey(context.Background(), surveyID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var insertErr error
 	hook.hook = func() {
-		_, insertErr = hook.Repository.CreateResponse(context.Background(), surveys.NewResponse{
+		_, insertErr = hook.CreateResponse(context.Background(), surveys.NewResponse{
 			SurveyID:       surveyID,
 			PublicID:       "resp-mid-export",
 			UserIdentifier: "user-mid",

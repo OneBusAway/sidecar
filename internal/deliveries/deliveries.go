@@ -158,14 +158,6 @@ const MaxReasons = 8
 
 // Repository persists deliveries. Implementations are safe for concurrent
 // use.
-// SummaryInputs holds the bucket and top-reason queries read together for
-// BuildSummary from a single snapshot.
-type SummaryInputs struct {
-	Counts      []BucketCount
-	Reasons     []ReasonCount
-	LiveReasons []ReasonCount
-}
-
 type Repository interface {
 	// Record inserts rows in one transaction; a row's At (or now, when
 	// zero) is its created_at.
@@ -198,6 +190,14 @@ type Repository interface {
 	ListWithCount(ctx context.Context, f Filter, limit, offset int) ([]Row, int64, error)
 	// Count counts the rows matching f.
 	Count(ctx context.Context, f Filter) (int64, error)
+}
+
+// SummaryInputs holds the bucket and top-reason queries read together for
+// BuildSummary from a single snapshot.
+type SummaryInputs struct {
+	Counts      []BucketCount
+	Reasons     []ReasonCount
+	LiveReasons []ReasonCount
 }
 
 // TokenSuffix is the last tokenSuffixLen characters (Unicode scalar values)

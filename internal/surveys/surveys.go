@@ -173,13 +173,6 @@ type StudyPatch struct {
 // Repository is the storage contract. Implementations are safe for
 // concurrent use; CreateSurvey, UpdateSurvey, DeleteSurvey and
 // AmendResponse each run in one write transaction (design spec §2.6, §3.2).
-// SurveyWithCount pairs a survey definition with its response count from a
-// single read snapshot.
-type SurveyWithCount struct {
-	Survey        Survey
-	ResponseCount int64
-}
-
 type Repository interface {
 	CreateStudy(ctx context.Context, regionID int64, name, description string, now time.Time) (Study, error)
 	GetStudy(ctx context.Context, id int64) (Study, error) // ErrNotFound
@@ -257,6 +250,13 @@ type Repository interface {
 	// GetResponseInRegion resolves one response through its survey's study's
 	// region, in a single query.
 	GetResponseInRegion(ctx context.Context, regionID int64, publicID string) (Response, error)
+}
+
+// SurveyWithCount pairs a survey definition with its response count from a
+// single read snapshot.
+type SurveyWithCount struct {
+	Survey        Survey
+	ResponseCount int64
 }
 
 // ActiveAt reports whether the survey is one the rider-facing list shows at

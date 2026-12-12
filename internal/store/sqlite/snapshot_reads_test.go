@@ -60,27 +60,27 @@ func TestGhostBusExportSnapshot_IgnoresConcurrentInserts(t *testing.T) {
 	var snapshotCounts map[ghostbus.TripKey]int
 	err := gb.ExportSnapshot(ctx, 1, 0, func(counts map[ghostbus.TripKey]int, nextPage func(int64, int) ([]ghostbus.Report, error)) error {
 		snapshotCounts = counts
-		first, err := nextPage(0, 1)
-		if err != nil {
-			return err
+		first, pageErr := nextPage(0, 1)
+		if pageErr != nil {
+			return pageErr
 		}
 		for _, r := range first {
 			snapshotIDs = append(snapshotIDs, r.PublicID)
 		}
 		// Commit a concurrent report while the read transaction stays open.
-		if _, err := gb.Create(ctx, ghostbus.NewReport{
+		if _, createErr := gb.Create(ctx, ghostbus.NewReport{
 			RegionID:            1,
 			PublicID:            "gb-concurrent-late",
 			UserIdentifier:      "user-late",
 			TripIdentifier:      "trip-late",
 			ServiceDate:         base.UnixMilli(),
 			WaitDurationMinutes: 15,
-		}, base.Add(time.Minute)); err != nil {
-			return fmt.Errorf("concurrent create: %w", err)
+		}, base.Add(time.Minute)); createErr != nil {
+			return fmt.Errorf("concurrent create: %w", createErr)
 		}
-		rest, err := nextPage(first[len(first)-1].ID, 10)
-		if err != nil {
-			return err
+		rest, restErr := nextPage(first[len(first)-1].ID, 10)
+		if restErr != nil {
+			return restErr
 		}
 		for _, r := range rest {
 			snapshotIDs = append(snapshotIDs, r.PublicID)
@@ -136,40 +136,40 @@ func TestSurveyExportResponsesSnapshot_IgnoresConcurrentInserts(t *testing.T) {
 		t.Fatalf("CreateSurvey: %v", err)
 	}
 	for i := range 2 {
-		if _, err := sr.CreateResponse(ctx, surveys.NewResponse{
+		if _, respErr := sr.CreateResponse(ctx, surveys.NewResponse{
 			SurveyID:       sv.ID,
 			PublicID:       fmt.Sprintf("resp-%d", i),
 			UserIdentifier: fmt.Sprintf("u-%d", i),
 			Answers: []surveys.Answer{{
 				QuestionID: sv.Questions[0].ID, QuestionType: surveys.TypeText, QuestionLabel: "Q1", Answer: "ok",
 			}},
-		}, base.Add(time.Duration(i)*time.Second)); err != nil {
-			t.Fatalf("CreateResponse %d: %v", i, err)
+		}, base.Add(time.Duration(i)*time.Second)); respErr != nil {
+			t.Fatalf("CreateResponse %d: %v", i, respErr)
 		}
 	}
 
 	var exported []string
 	err = sr.ExportResponsesSnapshot(ctx, sv.ID, func(nextPage func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error {
-		first, err := nextPage(surveys.ResponseCursor{}, 1)
-		if err != nil {
-			return err
+		first, pageErr := nextPage(surveys.ResponseCursor{}, 1)
+		if pageErr != nil {
+			return pageErr
 		}
 		for _, r := range first {
 			exported = append(exported, r.PublicID)
 		}
-		if _, err := sr.CreateResponse(ctx, surveys.NewResponse{
+		if _, createErr := sr.CreateResponse(ctx, surveys.NewResponse{
 			SurveyID:       sv.ID,
 			PublicID:       "resp-late",
 			UserIdentifier: "u-late",
 			Answers: []surveys.Answer{{
 				QuestionID: sv.Questions[0].ID, QuestionType: surveys.TypeText, QuestionLabel: "Q1", Answer: "late",
 			}},
-		}, base.Add(time.Minute)); err != nil {
-			return fmt.Errorf("concurrent response: %w", err)
+		}, base.Add(time.Minute)); createErr != nil {
+			return fmt.Errorf("concurrent response: %w", createErr)
 		}
-		rest, err := nextPage(surveys.CursorAfter(first[len(first)-1]), 10)
-		if err != nil {
-			return err
+		rest, restErr := nextPage(surveys.CursorAfter(first[len(first)-1]), 10)
+		if restErr != nil {
+			return restErr
 		}
 		for _, r := range rest {
 			exported = append(exported, r.PublicID)
@@ -215,7 +215,7 @@ func TestSnapshotPairedMethods(t *testing.T) {
 
 	// Live activities
 	la := store.LiveActivities()
-	if _, err := la.Upsert(ctx, liveactivities.NewLiveActivity{
+	if _, err = la.Upsert(ctx, liveactivities.NewLiveActivity{
 		RegionID: 1, Token: "la-1", ActivityID: "act-1", PushToken: "pt-1",
 		StopID: "1_1", RouteShortName: "8", TripHeadsign: "Downtown", ExpiresAt: base.Add(time.Hour),
 	}, base); err != nil {
@@ -228,7 +228,7 @@ func TestSnapshotPairedMethods(t *testing.T) {
 
 	// Alarms
 	al := store.Alarms()
-	if _, err := al.Create(ctx, alarms.NewAlarm{
+	if _, err = al.Create(ctx, alarms.NewAlarm{
 		RegionID: 1, Token: "al-1", APIVersion: 2, UserPushID: "u-1", OperatingSystem: "ios",
 		StopID: "1_1", TripID: "1_t", SecondsBefore: 60, Message: "msg",
 	}, base); err != nil {
@@ -255,7 +255,7 @@ func TestSnapshotPairedMethods(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sr.CreateResponse(ctx, surveys.NewResponse{SurveyID: sv.ID, PublicID: "r1", UserIdentifier: "u1"}, base); err != nil {
+	if _, err = sr.CreateResponse(ctx, surveys.NewResponse{SurveyID: sv.ID, PublicID: "r1", UserIdentifier: "u1"}, base); err != nil {
 		t.Fatal(err)
 	}
 	sw, err := sr.ListSurveysWithCounts(ctx, 1)
@@ -277,7 +277,7 @@ func TestSnapshotPairedMethods(t *testing.T) {
 		t.Fatal(err)
 	}
 	ap := store.AlertPushes()
-	if _, err := ap.Create(ctx, alertpush.NewPush{
+	if _, err = ap.Create(ctx, alertpush.NewPush{
 		AlertID: a.ID, RegionID: 1, Audience: alertpush.AudienceAll,
 		Messages: alertpush.Messages{"en": {Title: "T", Body: "B"}},
 	}, base); err != nil {
@@ -290,7 +290,7 @@ func TestSnapshotPairedMethods(t *testing.T) {
 
 	// Deliveries
 	dl := store.Deliveries()
-	if err := dl.Record(ctx, []deliveries.Delivery{{
+	if err = dl.Record(ctx, []deliveries.Delivery{{
 		RegionID: 1, Kind: deliveries.KindAlarm, Platform: deliveries.PlatformIOS,
 		Status: deliveries.StatusFailed, ErrorMessage: "BadDeviceToken", TokenSuffix: "1234",
 	}}, base); err != nil {
