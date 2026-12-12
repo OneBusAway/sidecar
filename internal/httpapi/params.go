@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,8 +57,14 @@ func parseRequestParams(w http.ResponseWriter, r *http.Request, maxBytes int64) 
 	ct, _, parseErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if parseErr == nil && ct == "application/json" {
 		var decoded map[string]any
-		if unmarshalErr := json.Unmarshal(body, &decoded); unmarshalErr != nil {
-			return params{}, fmt.Errorf("invalid JSON body: %w", unmarshalErr)
+		dec := json.NewDecoder(bytes.NewReader(body))
+		dec.UseNumber()
+		if decodeErr := dec.Decode(&decoded); decodeErr != nil {
+			return params{}, fmt.Errorf("invalid JSON body: %w", decodeErr)
+		}
+		var trailing any
+		if trailErr := dec.Decode(&trailing); !errors.Is(trailErr, io.EOF) {
+			return params{}, errors.New("invalid JSON body: unexpected trailing data")
 		}
 		for k, v := range decoded {
 			if v == nil {
@@ -89,6 +96,25 @@ func (p params) str(key string) (string, bool) {
 		return strings.TrimSpace(t), true
 	case bool:
 		return strconv.FormatBool(t), true
+	case json.Number:
+		s := t.String()
+		// Preserve exact tokens for plain integers (including values above 2^53).
+		if _, err := strconv.ParseInt(s, 10, 64); err == nil {
+			return s, true
+		}
+		// Plain integer token that doesn't fit int64: preserve as-is (no float rounding).
+		if !strings.ContainsAny(s, ".eE") {
+			return s, true
+		}
+		// For integer-valued floats like 5.0 or exponent notation like 1e3,
+		// canonicalise through float formatting to match the pre-UseNumber
+		// behavior so boolish/string consumers keep accepting them.
+		if f, err := t.Float64(); err == nil {
+			if f == math.Trunc(f) && f < 1<<63 && f >= -(1<<63) {
+				return strconv.FormatFloat(f, 'f', -1, 64), true
+			}
+		}
+		return s, true
 	case float64:
 		return strconv.FormatFloat(t, 'f', -1, 64), true
 	default:
@@ -112,6 +138,32 @@ func (p params) int64(key string) (int64, bool) {
 		return 0, false
 	}
 	switch t := v.(type) {
+	case json.Number:
+		s := t.String()
+		// Prefer exact integer parsing to avoid float64 rounding above 2^53.
+		if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+			return n, true
+		}
+		// Plain integer token that doesn't fit int64 is out of range; don't
+		// fall back to float64 or it will round and accept wrong values.
+		if !strings.ContainsAny(s, ".eE") {
+			return 0, false
+		}
+		// Fall back to the legacy whole-number float path so integer-valued
+		// JSON numbers like 5.0 and exponent notation like 1e3 keep working.
+		f, err := t.Float64()
+		if err != nil {
+			return 0, false
+		}
+		if f != math.Trunc(f) {
+			return 0, false
+		}
+		// Bound by 2^63, not math.MaxInt64: float64(math.MaxInt64) rounds
+		// up to 2^63, which int64 cannot hold.
+		if f >= 1<<63 || f < -(1<<63) {
+			return 0, false
+		}
+		return int64(f), true
 	case float64:
 		if t != math.Trunc(t) {
 			return 0, false
