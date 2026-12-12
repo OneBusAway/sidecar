@@ -142,16 +142,17 @@ func ResolveRegister(stored Registration, in Upsert) (Upsert, error) {
 	write := in
 	switch {
 	case isTest:
+		inBlank := in.Description != nil && strings.TrimSpace(*in.Description) == ""
 		merged := stored.Description
-		if in.Description != nil && *in.Description != "" {
+		if in.Description != nil && !inBlank {
 			merged = *in.Description
 		}
 		switch {
-		case merged == "":
+		case strings.TrimSpace(merged) == "":
 			return Upsert{}, ErrDescriptionRequired
 		case len(merged) > MaxDescriptionLen:
 			return Upsert{}, ErrDescriptionTooLong
-		case in.Description != nil && *in.Description == "":
+		case inBlank:
 			write.Description = nil
 		}
 	case in.TestDevice != nil:

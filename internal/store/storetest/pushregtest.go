@@ -837,6 +837,12 @@ func testRegisterEnforcesTestDeviceInvariants(t *testing.T, newStore newPushRegS
 		t.Fatalf("Register test_device=true without description: err = %v, want ErrDescriptionRequired", err)
 	}
 	if err := repo.Register(ctx, pushreg.Upsert{
+		RegionID: 1, Token: "bad-ws", OperatingSystem: pushreg.OSIOS, TestDevice: ptr(true),
+		Description: ptr("   \t"),
+	}, base); !errors.Is(err, pushreg.ErrDescriptionRequired) {
+		t.Fatalf("Register test_device=true with whitespace description: err = %v, want ErrDescriptionRequired", err)
+	}
+	if err := repo.Register(ctx, pushreg.Upsert{
 		RegionID: 1, Token: "bad-2", OperatingSystem: pushreg.OSIOS, TestDevice: ptr(true),
 		Description: ptr(strings.Repeat("x", pushreg.MaxDescriptionLen+1)),
 	}, base); !errors.Is(err, pushreg.ErrDescriptionTooLong) {

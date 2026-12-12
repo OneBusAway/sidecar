@@ -88,13 +88,16 @@ func TestResolveRegister(t *testing.T) {
 		// in-cap description, from the request or else the stored row.
 		{"new test device, no description", none, &yes, nil, pushreg.ErrDescriptionRequired, nil},
 		{"new test device, blank description", none, &yes, ptr(""), pushreg.ErrDescriptionRequired, nil},
+		{"new test device, whitespace description", none, &yes, ptr("   \t"), pushreg.ErrDescriptionRequired, nil},
 		{"new test device, description over cap", none, &yes, ptr(overCap), pushreg.ErrDescriptionTooLong, nil},
 		{"new test device, description at cap", none, &yes, ptr(atCap), nil, ptr(atCap)},
 		{"promote plain row, no description", plainRow, &yes, nil, pushreg.ErrDescriptionRequired, nil},
+		{"promote plain row, whitespace description", plainRow, &yes, ptr(" \n "), pushreg.ErrDescriptionRequired, nil},
 		{"promote plain row with description", plainRow, &yes, ptr("Pixel"), nil, ptr("Pixel")},
 		{"test row restated, keeps stored description", testRow, &yes, nil, nil, nil},
 		{"test row, sticky re-POST", testRow, nil, nil, nil, nil},
 		{"test row, blank description dropped", testRow, nil, ptr(""), nil, nil},
+		{"test row, whitespace description dropped", testRow, nil, ptr("   "), nil, nil},
 		{"test row, description replaced", testRow, nil, ptr("Pixel"), nil, ptr("Pixel")},
 		{"test row, replacement over cap", testRow, nil, ptr(overCap), pushreg.ErrDescriptionTooLong, nil},
 
