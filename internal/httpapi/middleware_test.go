@@ -340,6 +340,21 @@ func TestCrossSiteGuard(t *testing.T) {
 			wantStatus: http.StatusNoContent, wantNext: true,
 		},
 		{
+			name: "POST matching Origin differing only in case", method: http.MethodPost, host: "sidecar.test",
+			headers:    map[string]string{"Origin": "https://SIDECAR.TEST"},
+			wantStatus: http.StatusNoContent, wantNext: true,
+		},
+		{
+			name: "POST matching Origin differing in host case with port", method: http.MethodPost, host: "Sidecar.Test:8080",
+			headers:    map[string]string{"Origin": "http://sidecar.test:8080"},
+			wantStatus: http.StatusNoContent, wantNext: true,
+		},
+		{
+			name: "POST null Origin with empty Host", method: http.MethodPost, host: "",
+			headers:    map[string]string{"Origin": "null"},
+			wantStatus: http.StatusForbidden, wantNext: false,
+		},
+		{
 			name: "POST with no browser headers (curl)", method: http.MethodPost, host: "sidecar.test",
 			headers:    nil,
 			wantStatus: http.StatusNoContent, wantNext: true,
