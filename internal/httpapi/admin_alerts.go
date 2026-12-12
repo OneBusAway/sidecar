@@ -601,11 +601,16 @@ func (h *adminAlertsHandler) storeError(ctx context.Context, w http.ResponseWrit
 // writeStoreError is storeError's implementation, shared with the regions
 // handler.
 func writeStoreError(ctx context.Context, w http.ResponseWriter, logger *slog.Logger, op string, err error) {
+	var valErr *alerts.ValidationError
 	switch {
 	case errors.Is(err, alerts.ErrNotFound):
 		writeJSONError(w, logger, http.StatusNotFound, "alert not found")
 	case errors.Is(err, regions.ErrNotFound):
 		writeJSONError(w, logger, http.StatusNotFound, "region not found")
+	case errors.As(err, &valErr):
+		writeJSONError(w, logger, http.StatusBadRequest, valErr.Error())
+	case errors.Is(err, alerts.ErrInvalid):
+		writeJSONError(w, logger, http.StatusBadRequest, alerts.ErrInvalid.Error())
 	default:
 		serverErrorJSON(ctx, w, logger, op, err)
 	}

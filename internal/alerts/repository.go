@@ -10,6 +10,37 @@ import (
 // with errors.Is; the HTTP layer maps it to 404.
 var ErrNotFound = errors.New("alert not found")
 
+// ErrInvalid is returned (wrapped) when Create or Update rejects an alert's
+// text fields or active window. Callers distinguish it with errors.Is; the
+// HTTP layer maps it to 400.
+var ErrInvalid = errors.New("invalid alert")
+
+// ValidationError is a domain validation failure wrapping ErrInvalid while
+// keeping the caller-facing reason separate from repository framing.
+type ValidationError struct {
+	Reason error
+}
+
+// Error returns the caller-facing validation reason.
+func (e *ValidationError) Error() string { return e.Reason.Error() }
+
+// Unwrap exposes ErrInvalid to errors.Is.
+func (e *ValidationError) Unwrap() error { return ErrInvalid }
+
+// Invalid wraps err as a *ValidationError so callers can match ErrInvalid with
+// errors.Is and recover the bare message with errors.As without store prefixes.
+// Passing nil returns nil, and an existing *ValidationError is returned as-is.
+func Invalid(err error) error {
+	if err == nil {
+		return nil
+	}
+	var ve *ValidationError
+	if errors.As(err, &ve) {
+		return err
+	}
+	return &ValidationError{Reason: err}
+}
+
 // NewAlert is the input to Create. AgencyID is already resolved — the CLI
 // applies the region default before calling, so the stored value never changes
 // underneath a published alert. Create rejects an empty AgencyID and an

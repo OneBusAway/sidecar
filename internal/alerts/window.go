@@ -24,16 +24,16 @@ func ValidateWindow(start time.Time, end *time.Time, now time.Time) error {
 	// TimeRange.start/end are uint64 in the proto, so a negative epoch wraps
 	// to an enormous value instead of failing.
 	if start.Before(minStart) {
-		return fmt.Errorf("start %s is before %s; check the year", start, minStart.Format("2006"))
+		return Invalid(fmt.Errorf("start %s is before %s; check the year", start, minStart.Format("2006")))
 	}
 	if start.After(now.AddDate(10, 0, 0)) {
-		return fmt.Errorf("start %s is more than 10 years out; check the year", start)
+		return Invalid(fmt.Errorf("start %s is more than 10 years out; check the year", start))
 	}
 	if end != nil && !end.After(start) {
 		// Publishing this would succeed and the alert would appear in the
 		// feed, but apps hide out-of-window alerts, so riders would never
 		// see it and nothing would report an error.
-		return fmt.Errorf("end %s must be after start %s", end, start)
+		return Invalid(fmt.Errorf("end %s must be after start %s", end, start))
 	}
 	return nil
 }

@@ -906,15 +906,15 @@ func testCreateRejectsInvalidWindow(t *testing.T, newStore newStoreFunc) {
 	putRegion(t, regionRepo, 1)
 
 	preEpoch := newAlertIn(1, time.Date(1969, 12, 31, 23, 0, 0, 0, time.UTC))
-	if _, err := repo.Create(ctx, preEpoch, base); err == nil {
-		t.Error("Create with a pre-2000 start: want error, got nil")
+	if _, err := repo.Create(ctx, preEpoch, base); !errors.Is(err, alerts.ErrInvalid) {
+		t.Errorf("Create with a pre-2000 start: err = %v, want alerts.ErrInvalid", err)
 	}
 
 	end := base
 	invalidEnd := newAlertIn(1, base)
 	invalidEnd.EndTime = &end // end == start, not after it
-	if _, err := repo.Create(ctx, invalidEnd, base); err == nil {
-		t.Error("Create with end <= start: want error, got nil")
+	if _, err := repo.Create(ctx, invalidEnd, base); !errors.Is(err, alerts.ErrInvalid) {
+		t.Errorf("Create with end <= start: err = %v, want alerts.ErrInvalid", err)
 	}
 }
 
@@ -935,8 +935,8 @@ func testCreateRejectsEmptyAgencyID(t *testing.T, newStore newStoreFunc) {
 	for _, blank := range blankValues {
 		in := newAlertIn(1, base)
 		in.AgencyID = blank
-		if _, err := repo.Create(ctx, in, base); err == nil {
-			t.Errorf("Create with AgencyID %q: want error, got nil", blank)
+		if _, err := repo.Create(ctx, in, base); !errors.Is(err, alerts.ErrInvalid) {
+			t.Errorf("Create with AgencyID %q: err = %v, want alerts.ErrInvalid", blank, err)
 		}
 	}
 }
