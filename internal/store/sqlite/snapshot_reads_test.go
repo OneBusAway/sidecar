@@ -32,9 +32,9 @@ func seedSnapshotRegion(t *testing.T, repo regions.Repository, base time.Time) {
 }
 
 // TestGhostBusExportSnapshot_IgnoresConcurrentInserts proves ExportSnapshot holds
-// one WAL read snapshot across TripReportCounts and every subsequent page call:
-// a report committed concurrently while paging is invisible to both counts and
-// remaining pages, instead of landing in page 2 with count 0.
+// one WAL read snapshot across per-trip report counting and every subsequent
+// page call: a report committed concurrently while paging is invisible to both
+// counts and remaining pages, instead of landing in page 2 with count 0.
 func TestGhostBusExportSnapshot_IgnoresConcurrentInserts(t *testing.T) {
 	t.Parallel()
 	store := sqlitetest.Open(t)
