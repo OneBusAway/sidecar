@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/OneBusAway/sidecar/internal/auth"
@@ -52,7 +53,7 @@ func crossSiteGuard(logger *slog.Logger, next http.Handler) http.Handler {
 				}
 			} else if origin := r.Header.Get("Origin"); origin != "" {
 				u, err := url.Parse(origin)
-				if err != nil || u.Host != r.Host {
+				if err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) {
 					rejectCrossSite(w, logger, r, "Origin="+origin)
 					return
 				}
