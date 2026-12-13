@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -62,6 +63,7 @@ func RunAlertRepository(t *testing.T, newStore newStoreFunc) {
 	t.Run("UpdatePatchSemantics", func(t *testing.T) { testUpdatePatchSemantics(t, newStore) })
 	t.Run("SetPublishedAndDeleteReportUnknownID", func(t *testing.T) { testSetPublishedAndDeleteReportUnknownID(t, newStore) })
 	t.Run("CreateRejectsInvalidWindow", func(t *testing.T) { testCreateRejectsInvalidWindow(t, newStore) })
+	t.Run("UpdateRejectsInvalidWindow", func(t *testing.T) { testUpdateRejectsInvalidWindow(t, newStore) })
 	t.Run("CreateRejectsEmptyAgencyID", func(t *testing.T) { testCreateRejectsEmptyAgencyID(t, newStore) })
 	t.Run("UpdateRejectsEmptyAgencyID", func(t *testing.T) { testUpdateRejectsEmptyAgencyID(t, newStore) })
 	t.Run("CreateRejectsEmptyHeaderText", func(t *testing.T) { testCreateRejectsEmptyHeaderText(t, newStore) })
@@ -918,6 +920,69 @@ func testCreateRejectsInvalidWindow(t *testing.T, newStore newStoreFunc) {
 	}
 }
 
+// assertAlertValidationError asserts that err wraps alerts.ErrInvalid and
+// carries an *alerts.ValidationError whose message is the domain reason
+// without adapter framing.
+func assertAlertValidationError(t *testing.T, op string, err error) {
+	t.Helper()
+	if !errors.Is(err, alerts.ErrInvalid) {
+		t.Errorf("%s: err = %v, want alerts.ErrInvalid", op, err)
+		return
+	}
+	var valErr *alerts.ValidationError
+	if !errors.As(err, &valErr) {
+		t.Errorf("%s: err = %v, want *alerts.ValidationError", op, err)
+		return
+	}
+	msg := valErr.Error()
+	if strings.TrimSpace(msg) == "" {
+		t.Errorf("%s: ValidationError.Error() is blank", op)
+	}
+	if strings.Contains(msg, "sqlite") || strings.Contains(msg, "postgres") || strings.Contains(msg, "update alert") {
+		t.Errorf("%s: ValidationError.Error() = %q leaks adapter framing", op, msg)
+	}
+}
+
+// testUpdateRejectsInvalidWindow asserts that Update validates the merged
+// start/end window with alerts.ValidateWindow and returns alerts.ErrInvalid /
+// *alerts.ValidationError without altering the stored alert.
+func testUpdateRejectsInvalidWindow(t *testing.T, newStore newStoreFunc) {
+	repo, regionRepo := newStore(t)
+	ctx := context.Background()
+	putRegion(t, regionRepo, 1)
+
+	end := base.Add(2 * time.Hour)
+	in := newAlertIn(1, base)
+	in.EndTime = &end
+	created, err := repo.Create(ctx, in, base)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	now := base.Add(time.Minute)
+	cases := []struct {
+		name  string
+		patch alerts.Patch
+	}{
+		{name: "StartTime past stored EndTime", patch: alerts.Patch{StartTime: timePtr(base.Add(3 * time.Hour))}},
+		{name: "StartTime equal to stored EndTime", patch: alerts.Patch{StartTime: timePtr(end)}},
+		{name: "EndTime <= stored StartTime", patch: alerts.Patch{EndTime: timePtr(base)}},
+		{name: "pre-2000 StartTime", patch: alerts.Patch{StartTime: timePtr(time.Date(1969, 12, 31, 23, 0, 0, 0, time.UTC))}},
+	}
+	for _, tc := range cases {
+		_, updateErr := repo.Update(ctx, created.ID, tc.patch, now)
+		assertAlertValidationError(t, "Update("+tc.name+")", updateErr)
+	}
+
+	got, err := repo.Get(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if !got.StartTime.Equal(base) || got.EndTime == nil || !got.EndTime.Equal(end) {
+		t.Errorf("window = (%v, %v) after rejected updates, want (%v, %v)", got.StartTime, got.EndTime, base, end)
+	}
+}
+
 // blankValues are the header, agency id, and translation values the
 // repository must treat as empty.
 var blankValues = []string{"", " \t"}
@@ -958,9 +1023,8 @@ func testUpdateRejectsEmptyAgencyID(t *testing.T, newStore newStoreFunc) {
 	}
 
 	for _, blank := range blankValues {
-		if _, updateErr := repo.Update(ctx, created.ID, alerts.Patch{AgencyID: &blank}, base.Add(time.Minute)); updateErr == nil {
-			t.Errorf("Update with AgencyID %q: want error, got nil", blank)
-		}
+		_, updateErr := repo.Update(ctx, created.ID, alerts.Patch{AgencyID: &blank}, base.Add(time.Minute))
+		assertAlertValidationError(t, fmt.Sprintf("Update(AgencyID=%q)", blank), updateErr)
 	}
 
 	got, err := repo.Get(ctx, created.ID)
@@ -1011,9 +1075,8 @@ func testUpdateRejectsEmptyHeaderText(t *testing.T, newStore newStoreFunc) {
 	}
 
 	for _, blank := range blankValues {
-		if _, updateErr := repo.Update(ctx, created.ID, alerts.Patch{HeaderText: &blank}, base.Add(time.Minute)); updateErr == nil {
-			t.Errorf("Update with HeaderText %q: want error, got nil", blank)
-		}
+		_, updateErr := repo.Update(ctx, created.ID, alerts.Patch{HeaderText: &blank}, base.Add(time.Minute))
+		assertAlertValidationError(t, fmt.Sprintf("Update(HeaderText=%q)", blank), updateErr)
 	}
 
 	got, err := repo.Get(ctx, created.ID)
@@ -1064,6 +1127,9 @@ func testUpdateRejectsBlankDescription(t *testing.T, newStore newStoreFunc) {
 	assertBlankRejectedEmptyClears(t, "Update", "DescriptionText", "Detail",
 		func(v string) error {
 			_, updateErr := repo.Update(ctx, created.ID, alerts.Patch{DescriptionText: &v}, base.Add(time.Minute))
+			if v == " \t" {
+				assertAlertValidationError(t, `Update(DescriptionText=" \t")`, updateErr)
+			}
 			return updateErr
 		},
 		func() string {
@@ -1483,6 +1549,8 @@ func runConcurrently(fns ...func() error) error {
 }
 
 func strPtr(s string) *string { return &s }
+
+func timePtr(t time.Time) *time.Time { return &t }
 
 func testPatchLocalFields(t *testing.T, newStore newStoreFunc) {
 	_, repo := newStore(t)
