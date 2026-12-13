@@ -168,3 +168,82 @@ func TestValidate_RejectsBlankPushTokens(t *testing.T) {
 		}
 	}
 }
+
+func TestValidate_RedactsPushTokens(t *testing.T) {
+	t.Parallel()
+
+	const secretToken = "apns-secret-device-token-1234567890"
+	const secretPrefix = "apns-secret-device-token"
+
+	cases := []struct {
+		name       string
+		regs       []export.PushRegistration
+		wantSubstr string
+		forbid     string
+	}{
+		{
+			name: "invalid os redacts full token",
+			regs: []export.PushRegistration{
+				{Token: secretToken, OperatingSystem: "windows"},
+			},
+			wantSubstr: "…34567890",
+			forbid:     secretPrefix,
+		},
+		{
+			name: "duplicate token redacts full token",
+			regs: []export.PushRegistration{
+				{Token: secretToken, OperatingSystem: "ios"},
+				{Token: secretToken, OperatingSystem: "android"},
+			},
+			wantSubstr: "…34567890",
+			forbid:     secretPrefix,
+		},
+		{
+			name: "short token never echoed in full",
+			regs: []export.PushRegistration{
+				{Token: "tok-1", OperatingSystem: "windows"},
+			},
+			wantSubstr: "…-1",
+			forbid:     "tok-1",
+		},
+		{
+			name: "blank token gives no suffix leak",
+			regs: []export.PushRegistration{
+				{Token: "   ", OperatingSystem: "ios"},
+			},
+			wantSubstr: "push registration",
+			forbid:     "   ",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d := validDoc()
+			d.PushRegistrations = tc.regs
+			err := d.Validate()
+			if err == nil {
+				t.Fatalf("Validate() = nil, want error")
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, tc.wantSubstr) {
+				t.Errorf("Validate() error = %q, want substring %q", msg, tc.wantSubstr)
+			}
+			if strings.Contains(msg, tc.forbid) {
+				t.Errorf("Validate() error = %q leaked forbidden token material %q", msg, tc.forbid)
+			}
+		})
+	}
+
+	t.Run("distinct tokens sharing suffix are not flagged duplicate", func(t *testing.T) {
+		t.Parallel()
+		d := validDoc()
+		d.PushRegistrations = []export.PushRegistration{
+			{Token: "aaaa-shared-12345678", OperatingSystem: "ios"},
+			{Token: "bbbb-shared-12345678", OperatingSystem: "android"},
+		}
+		if err := d.Validate(); err != nil {
+			t.Fatalf("Validate() = %v, want nil", err)
+		}
+	})
+}

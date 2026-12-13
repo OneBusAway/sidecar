@@ -17,6 +17,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/OneBusAway/sidecar/internal/deliveries"
 )
 
 // Format is the value of Document.Format this package reads and writes.
@@ -402,15 +404,23 @@ func (d *Document) validateResponses() error {
 	return nil
 }
 
+func pushRegistrationLabel(token string) string {
+	if strings.TrimSpace(token) == "" {
+		return "push registration"
+	}
+	return "push registration …" + deliveries.TokenSuffix(token)
+}
+
 func (d *Document) validateRegistrations() error {
-	tokens := keySet{}
+	tokens := make(map[string]struct{}, len(d.PushRegistrations))
 	for _, p := range d.PushRegistrations {
 		if strings.TrimSpace(p.Token) == "" || (p.OperatingSystem != "ios" && p.OperatingSystem != "android") {
-			return fmt.Errorf("export: push registration %q needs a token and operating_system ios|android", p.Token)
+			return fmt.Errorf("export: %s needs a token and operating_system ios|android", pushRegistrationLabel(p.Token))
 		}
-		if err := tokens.add("push registration", p.Token); err != nil {
-			return err
+		if _, dup := tokens[p.Token]; dup {
+			return fmt.Errorf("export: %s appears more than once", pushRegistrationLabel(p.Token))
 		}
+		tokens[p.Token] = struct{}{}
 	}
 	return nil
 }
