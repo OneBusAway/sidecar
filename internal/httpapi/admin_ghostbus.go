@@ -200,7 +200,7 @@ func (h *adminGhostBusHandler) csv(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !headersSent {
-			serverErrorJSON(r.Context(), w, h.deps.Logger, "count ghost bus reports", err)
+			serverErrorJSON(r.Context(), w, h.deps.Logger, "export ghost bus reports", err)
 			return
 		}
 		h.deps.Logger.Warn("httpapi: write ghost bus reports csv", "err", err)

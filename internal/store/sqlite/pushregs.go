@@ -197,10 +197,6 @@ func (r *pushRegRepo) ListAudience(ctx context.Context, regionID int64, testOnly
 	return out, nil
 }
 
-// CountAudience is the size of the ListAudience set, split by platform.
-// Platforms absent from the region contribute no row, so their count stays
-// zero; Total is summed from the rows rather than queried separately, which
-// keeps it consistent with the split by construction.
 func countAudienceWith(ctx context.Context, q *gen.Queries, regionID int64, testOnly bool) (pushreg.AudienceCount, error) {
 	rows, err := q.CountPushAudience(ctx, gen.CountPushAudienceParams{RegionID: regionID, TestOnly: testOnly})
 	if err != nil {
@@ -219,10 +215,16 @@ func countAudienceWith(ctx context.Context, q *gen.Queries, regionID int64, test
 	return c, nil
 }
 
+// CountAudience is the size of the ListAudience set, split by platform.
+// Platforms absent from the region contribute no row, so their count stays
+// zero; Total is summed from the rows rather than queried separately, which
+// keeps it consistent with the split by construction.
 func (r *pushRegRepo) CountAudience(ctx context.Context, regionID int64, testOnly bool) (pushreg.AudienceCount, error) {
 	return countAudienceWith(ctx, r.q, regionID, testOnly)
 }
 
+// CountAudiences returns both the full and test-only audience counts from a
+// single read transaction so the two splits observe the same snapshot.
 func (r *pushRegRepo) CountAudiences(ctx context.Context, regionID int64) (pushreg.AudienceCounts, error) {
 	return readTx(ctx, r.db, r.q, fmt.Sprintf("count push audiences (region %d)", regionID), func(q *gen.Queries) (pushreg.AudienceCounts, error) {
 		all, err := countAudienceWith(ctx, q, regionID, false)

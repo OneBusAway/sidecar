@@ -119,7 +119,9 @@ type Repository interface {
 	RecordSnapshotFailure(ctx context.Context, id int64, now time.Time) (int64, error)
 	ListForExport(ctx context.Context, regionID int64, sinceUnix int64) ([]Report, error) // created_at >= sinceUnix; 0 = all
 	// ListForExportPage is one bounded page of ListForExport (SC-21): at
-	// most limit reports with id > afterID, in id order.
+	// most limit reports with id > afterID, in id order. The admin JSON list
+	// endpoint uses this directly; the CSV export pages through ExportSnapshot
+	// so counts and pages share a single read snapshot.
 	ListForExportPage(ctx context.Context, regionID, sinceUnix, afterID int64, limit int) ([]Report, error)
 	// ExportSnapshot runs fn inside a single read snapshot so per-trip report
 	// counts and every bounded page fetched through nextPage (created_at >=

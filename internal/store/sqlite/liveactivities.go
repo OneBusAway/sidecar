@@ -238,7 +238,7 @@ func (r *liveActivityRepo) RecordPush(ctx context.Context, id int64, state livea
 	return nil
 }
 
-// Snapshot counts one region's unexpired activities in one statement, so
+// snapshotWith counts one region's unexpired activities in one statement, so
 // the splits agree with each other.
 func snapshotWith(ctx context.Context, q *gen.Queries, regionID int64, now, staleBefore time.Time) (liveactivities.Snapshot, error) {
 	row, err := q.LiveActivitySnapshot(ctx, gen.LiveActivitySnapshotParams{
