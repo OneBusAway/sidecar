@@ -232,17 +232,14 @@ type Repository interface {
 	GetResponse(ctx context.Context, publicID string) (Response, error)                                     // ErrNotFound
 	AmendResponse(ctx context.Context, publicID string, incoming []Answer, now time.Time) (Response, error) // ErrNotFound, ErrTooManyAnswers
 	ListResponses(ctx context.Context, surveyID int64) ([]Response, error)
-	// ListResponsesPage is one bounded page of ListResponses (SC-21): at
-	// most limit responses strictly after the cursor, in ListResponses'
-	// (CreatedAt, ID) order. The zero cursor starts at the beginning.
-	ListResponsesPage(ctx context.Context, surveyID int64, after ResponseCursor, limit int) ([]Response, error)
-	// ListResponsesPageWithCount returns ListResponsesPage paired with the
-	// survey's total response count from a single consistent read snapshot.
+	// ListResponsesPageWithCount returns one bounded page of ListResponses
+	// (SC-21) -- at most limit responses strictly after the cursor in
+	// ListResponses' (CreatedAt, ID) order -- paired with the survey's total
+	// response count from a single consistent read snapshot.
 	ListResponsesPageWithCount(ctx context.Context, surveyID int64, after ResponseCursor, limit int) ([]Response, int64, error)
-	// ListResponsesOffset is one offset page in ListResponses' order.
-	ListResponsesOffset(ctx context.Context, surveyID int64, limit, offset int) ([]Response, error)
-	// ListResponsesOffsetWithCount returns ListResponsesOffset paired with the
-	// survey's total response count from a single consistent read snapshot.
+	// ListResponsesOffsetWithCount returns one offset page in ListResponses'
+	// order paired with the survey's total response count from a single
+	// consistent read snapshot.
 	ListResponsesOffsetWithCount(ctx context.Context, surveyID int64, limit, offset int) ([]Response, int64, error)
 	// ExportResponsesSnapshot runs fn inside a single read snapshot so every
 	// bounded page fetched through nextPage observes the same committed state.

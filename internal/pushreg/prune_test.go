@@ -78,10 +78,6 @@ func (r *fakePruneRepo) CountAudiences(context.Context, int64) (pushreg.Audience
 	panic("Prune must not call CountAudiences")
 }
 
-func (r *fakePruneRepo) ListTestDevices(context.Context, int64, int, int) ([]pushreg.Registration, error) {
-	panic("Prune must not call ListTestDevices")
-}
-
 func (r *fakePruneRepo) ListTestDevicesWithCount(context.Context, int64, int, int) ([]pushreg.Registration, int64, error) {
 	panic("Prune must not call ListTestDevicesWithCount")
 }

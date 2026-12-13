@@ -168,9 +168,12 @@ func (h *adminGhostBusHandler) csv(w http.ResponseWriter, r *http.Request) {
 	// still returns a clean 500.
 	pageSize := h.deps.adminListCap()
 	var headersSent bool
+	var wroteError bool
 	err = h.deps.GhostBus.ExportSnapshot(r.Context(), region.ID, since, func(counts map[ghostbus.TripKey]int, nextPage func(int64, int) ([]ghostbus.Report, error)) error {
 		first, pageErr := nextPage(0, pageSize)
 		if pageErr != nil {
+			serverErrorJSON(r.Context(), w, h.deps.Logger, "list ghost bus reports", pageErr)
+			wroteError = true
 			return pageErr
 		}
 		writeCSVHeaders(w, fmt.Sprintf("ghost-bus-reports-%d.csv", region.ID))
@@ -193,8 +196,11 @@ func (h *adminGhostBusHandler) csv(w http.ResponseWriter, r *http.Request) {
 		})
 	})
 	if err != nil {
+		if wroteError {
+			return
+		}
 		if !headersSent {
-			serverErrorJSON(r.Context(), w, h.deps.Logger, "list ghost bus reports", err)
+			serverErrorJSON(r.Context(), w, h.deps.Logger, "count ghost bus reports", err)
 			return
 		}
 		h.deps.Logger.Warn("httpapi: write ghost bus reports csv", "err", err)

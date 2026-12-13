@@ -133,14 +133,9 @@ type Repository interface {
 	// Usage reports the counts the registration caps check (see Caps) for
 	// a registration of activityID with pushToken on stopID in regionID.
 	Usage(ctx context.Context, regionID int64, activityID, pushToken, stopID string, now time.Time) (Usage, error)
-	// Snapshot counts one region's unexpired activities (expires_at after
-	// now) for the admin console; see Snapshot.
-	Snapshot(ctx context.Context, regionID int64, now, staleBefore time.Time) (Snapshot, error)
-	// ListActive returns one offset page of the same rows, newest created
-	// first.
-	ListActive(ctx context.Context, regionID int64, now time.Time, limit, offset int) ([]LiveActivity, error)
-	// SnapshotWithActive returns Snapshot counts paired with a paginated page
-	// of active subscriptions from a single consistent read snapshot.
+	// SnapshotWithActive counts one region's unexpired activities (expires_at
+	// after now) paired with one offset page of those rows, newest created
+	// first, from a single consistent read snapshot.
 	SnapshotWithActive(ctx context.Context, regionID int64, now, staleBefore time.Time, limit, offset int) (Snapshot, []LiveActivity, error)
 }
 

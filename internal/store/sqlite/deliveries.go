@@ -139,10 +139,6 @@ func bucketsWith(ctx context.Context, q *gen.Queries, regionID int64, since, unt
 	return out, nil
 }
 
-func (r *deliveryRepo) Buckets(ctx context.Context, regionID int64, since, until time.Time, step time.Duration) ([]deliveries.BucketCount, error) {
-	return bucketsWith(ctx, r.q, regionID, since, until, step)
-}
-
 func topReasonsWith(ctx context.Context, q *gen.Queries, regionID int64, since, until time.Time, liveOnly bool, limit int) ([]deliveries.ReasonCount, error) {
 	rows, err := q.PushDeliveryTopReasons(ctx, gen.PushDeliveryTopReasonsParams{
 		RegionID: regionID, Since: since.Unix(), Until: until.Unix(), LiveOnly: liveOnly, MaxRows: int64(limit),
@@ -157,10 +153,8 @@ func topReasonsWith(ctx context.Context, q *gen.Queries, regionID int64, since, 
 	return out, nil
 }
 
-func (r *deliveryRepo) TopReasons(ctx context.Context, regionID int64, since, until time.Time, liveOnly bool, limit int) ([]deliveries.ReasonCount, error) {
-	return topReasonsWith(ctx, r.q, regionID, since, until, liveOnly, limit)
-}
-
+// SummaryInputs reads bucketed counts and both top failure-reason series from
+// one read transaction.
 func (r *deliveryRepo) SummaryInputs(ctx context.Context, regionID int64, since, until time.Time, step time.Duration, reasonLimit int) (deliveries.SummaryInputs, error) {
 	return readTx(ctx, r.db, r.q, fmt.Sprintf("delivery summary (region %d)", regionID), func(q *gen.Queries) (deliveries.SummaryInputs, error) {
 		counts, err := bucketsWith(ctx, q, regionID, since, until, step)
@@ -207,10 +201,6 @@ func listDeliveriesWith(ctx context.Context, q *gen.Queries, f deliveries.Filter
 	return out, nil
 }
 
-func (r *deliveryRepo) List(ctx context.Context, f deliveries.Filter, limit, offset int) ([]deliveries.Row, error) {
-	return listDeliveriesWith(ctx, r.q, f, limit, offset)
-}
-
 func countDeliveriesWith(ctx context.Context, q *gen.Queries, f deliveries.Filter) (int64, error) {
 	since, until := filterWindow(f)
 	n, err := q.CountPushDeliveries(ctx, gen.CountPushDeliveriesParams{
@@ -223,10 +213,8 @@ func countDeliveriesWith(ctx context.Context, q *gen.Queries, f deliveries.Filte
 	return n, nil
 }
 
-func (r *deliveryRepo) Count(ctx context.Context, f deliveries.Filter) (int64, error) {
-	return countDeliveriesWith(ctx, r.q, f)
-}
-
+// ListWithCount returns one offset page of rows matching f, newest first,
+// paired with the total matching count from one read transaction.
 func (r *deliveryRepo) ListWithCount(ctx context.Context, f deliveries.Filter, limit, offset int) ([]deliveries.Row, int64, error) {
 	type res struct {
 		rows  []deliveries.Row

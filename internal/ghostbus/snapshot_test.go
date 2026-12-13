@@ -76,10 +76,6 @@ func (r *fakeSnapRepo) ListForExportPage(context.Context, int64, int64, int64, i
 	panic("not used by the scheduler")
 }
 
-func (r *fakeSnapRepo) TripReportCounts(context.Context, int64, int64) (map[TripKey]int, error) {
-	panic("not used by the scheduler")
-}
-
 func (r *fakeSnapRepo) ExportSnapshot(context.Context, int64, int64, func(map[TripKey]int, func(int64, int) ([]Report, error)) error) error {
 	panic("not used by the scheduler")
 }

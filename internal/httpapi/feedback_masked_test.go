@@ -112,14 +112,14 @@ func TestFeedbackCountsMaskedAlertPushFailures(t *testing.T) {
 	if gotPush.FailedCount != 2 {
 		t.Errorf("alert push failed count = %d, want 2", gotPush.FailedCount)
 	}
-	alertFailed, err := store.Deliveries().Count(ctx, deliveries.Filter{RegionID: 1, Kind: deliveries.KindAlert, Status: string(deliveries.StatusFailed)})
+	_, alertFailed, err := store.Deliveries().ListWithCount(ctx, deliveries.Filter{RegionID: 1, Kind: deliveries.KindAlert, Status: string(deliveries.StatusFailed)}, 1, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if alertFailed != 0 {
 		t.Errorf("alert delivery failed count = %d, want 0", alertFailed)
 	}
-	alarmFailed, err := store.Deliveries().Count(ctx, deliveries.Filter{RegionID: 1, Kind: deliveries.KindAlarm, Status: string(deliveries.StatusFailed)})
+	_, alarmFailed, err := store.Deliveries().ListWithCount(ctx, deliveries.Filter{RegionID: 1, Kind: deliveries.KindAlarm, Status: string(deliveries.StatusFailed)}, 1, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

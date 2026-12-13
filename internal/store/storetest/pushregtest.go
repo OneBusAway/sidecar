@@ -92,9 +92,12 @@ func testListTestDevices(t *testing.T, newStore newPushRegStoreFunc) {
 		}
 		return out
 	}
-	page, err := repo.ListTestDevices(ctx, 1, 2, 0)
+	page, total, err := repo.ListTestDevicesWithCount(ctx, 1, 2, 0)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if total != 3 {
+		t.Fatalf("ListTestDevicesWithCount(1) total = %d, want 3", total)
 	}
 	if got := tokens(page); fmt.Sprint(got) != "[dev-new dev-mid]" {
 		t.Fatalf("first page = %v, want [dev-new dev-mid]", got)
@@ -102,12 +105,19 @@ func testListTestDevices(t *testing.T, newStore newPushRegStoreFunc) {
 	if page[0].Description != "Aaron's iPhone" || page[0].Locale != "es-MX" || !page[0].TestDevice {
 		t.Errorf("row = %+v, want the stored description, locale and test flag", page[0])
 	}
-	page, err = repo.ListTestDevices(ctx, 1, 2, 2)
+	page, total, err = repo.ListTestDevicesWithCount(ctx, 1, 2, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if total != 3 {
+		t.Fatalf("ListTestDevicesWithCount(1, page 2) total = %d, want 3", total)
+	}
 	if got := tokens(page); fmt.Sprint(got) != "[dev-old]" {
 		t.Fatalf("second page = %v, want [dev-old]", got)
+	}
+	empty, emptyTotal, err := repo.ListTestDevicesWithCount(ctx, 3, 10, 0)
+	if err != nil || emptyTotal != 0 || len(empty) != 0 {
+		t.Fatalf("ListTestDevicesWithCount(3) = (%v, %d, %v); want empty, 0", empty, emptyTotal, err)
 	}
 }
 
@@ -784,6 +794,17 @@ func testCountAudienceSplitsByPlatform(t *testing.T, newStore newPushRegStoreFun
 	}
 	if want := (pushreg.AudienceCount{Total: 1, IOS: 1, Android: 0}); test != want {
 		t.Errorf("test = %+v, want %+v", test, want)
+	}
+	paired, err := repo.CountAudiences(ctx, 1)
+	if err != nil {
+		t.Fatalf("CountAudiences(1): %v", err)
+	}
+	if paired.All != all || paired.Test != test {
+		t.Errorf("CountAudiences(1) = %+v, want {All:%+v Test:%+v}", paired, all, test)
+	}
+	emptyCounts, err := repo.CountAudiences(ctx, 3)
+	if err != nil || emptyCounts != (pushreg.AudienceCounts{}) {
+		t.Errorf("CountAudiences(3) = (%+v, %v), want zero", emptyCounts, err)
 	}
 }
 

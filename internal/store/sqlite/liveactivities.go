@@ -250,10 +250,6 @@ func snapshotWith(ctx context.Context, q *gen.Queries, regionID int64, now, stal
 	return liveactivities.Snapshot{Active: row.Active, Stale: row.Stale, Failing: row.Failing, Sandbox: row.Sandbox}, nil
 }
 
-func (r *liveActivityRepo) Snapshot(ctx context.Context, regionID int64, now, staleBefore time.Time) (liveactivities.Snapshot, error) {
-	return snapshotWith(ctx, r.q, regionID, now, staleBefore)
-}
-
 func (r *liveActivityRepo) listActiveWith(ctx context.Context, q *gen.Queries, regionID int64, now time.Time, limit, offset int) ([]liveactivities.LiveActivity, error) {
 	rows, err := q.ListActiveLiveActivities(ctx, gen.ListActiveLiveActivitiesParams{
 		RegionID: regionID, Now: now.Unix(), MaxRows: int64(limit), SkipRows: int64(offset),
@@ -268,12 +264,8 @@ func (r *liveActivityRepo) listActiveWith(ctx context.Context, q *gen.Queries, r
 	return out, nil
 }
 
-// ListActive is one offset page of a region's unexpired activities, newest
-// created first.
-func (r *liveActivityRepo) ListActive(ctx context.Context, regionID int64, now time.Time, limit, offset int) ([]liveactivities.LiveActivity, error) {
-	return r.listActiveWith(ctx, r.q, regionID, now, limit, offset)
-}
-
+// SnapshotWithActive counts one region's unexpired activities and returns one
+// offset page, newest created first, from one read transaction.
 func (r *liveActivityRepo) SnapshotWithActive(ctx context.Context, regionID int64, now, staleBefore time.Time, limit, offset int) (liveactivities.Snapshot, []liveactivities.LiveActivity, error) {
 	type res struct {
 		snap liveactivities.Snapshot

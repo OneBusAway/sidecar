@@ -251,12 +251,9 @@ func listTestDevicesWith(ctx context.Context, q *gen.Queries, regionID int64, li
 	return out, nil
 }
 
-// ListTestDevices is one offset page of a region's test devices, most
-// recently seen first.
-func (r *pushRegRepo) ListTestDevices(ctx context.Context, regionID int64, limit, offset int) ([]pushreg.Registration, error) {
-	return listTestDevicesWith(ctx, r.q, regionID, limit, offset)
-}
-
+// ListTestDevicesWithCount returns one offset page of a region's test devices,
+// most recently seen first, paired with the total test-device count from one
+// read transaction.
 func (r *pushRegRepo) ListTestDevicesWithCount(ctx context.Context, regionID int64, limit, offset int) ([]pushreg.Registration, int64, error) {
 	type res struct {
 		list  []pushreg.Registration

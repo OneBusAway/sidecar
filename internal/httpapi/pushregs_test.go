@@ -443,9 +443,6 @@ func (erroringPushRepo) CountAudience(context.Context, int64, bool) (pushreg.Aud
 func (erroringPushRepo) CountAudiences(context.Context, int64) (pushreg.AudienceCounts, error) {
 	return pushreg.AudienceCounts{}, nil
 }
-func (erroringPushRepo) ListTestDevices(context.Context, int64, int, int) ([]pushreg.Registration, error) {
-	return nil, nil
-}
 func (erroringPushRepo) ListTestDevicesWithCount(context.Context, int64, int, int) ([]pushreg.Registration, int64, error) {
 	return nil, 0, nil
 }

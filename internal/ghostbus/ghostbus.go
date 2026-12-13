@@ -121,12 +121,9 @@ type Repository interface {
 	// ListForExportPage is one bounded page of ListForExport (SC-21): at
 	// most limit reports with id > afterID, in id order.
 	ListForExportPage(ctx context.Context, regionID, sinceUnix, afterID int64, limit int) ([]Report, error)
-	// TripReportCounts counts ListForExport's reports per trip instance,
-	// for the CSV export's trip_report_count column.
-	TripReportCounts(ctx context.Context, regionID, sinceUnix int64) (map[TripKey]int, error)
-	// ExportSnapshot runs fn inside a single read snapshot so TripReportCounts
-	// and every bounded page fetched through nextPage observe the same committed
-	// state.
+	// ExportSnapshot runs fn inside a single read snapshot so per-trip report
+	// counts and every bounded page fetched through nextPage (created_at >=
+	// sinceUnix, id > afterID in id order) observe the same committed state.
 	ExportSnapshot(ctx context.Context, regionID, sinceUnix int64, fn func(counts map[TripKey]int, nextPage func(afterID int64, limit int) ([]Report, error)) error) error
 	// GetByPublicID resolves one report within a region. The region is a
 	// query condition: a report in another region is ErrNotFound, never a

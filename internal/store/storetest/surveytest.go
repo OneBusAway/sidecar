@@ -58,6 +58,8 @@ func RunSurveyRepository(t *testing.T, newStore newSurveyStoreFunc) {
 	t.Run("ListResponsesOrdered", func(t *testing.T) { testListResponsesOrdered(t, newStore) })
 	t.Run("ListResponsesPageFollowsCursor", func(t *testing.T) { testListResponsesPage(t, newStore) })
 	t.Run("ListResponsesOffset", func(t *testing.T) { testListResponsesOffset(t, newStore) })
+	t.Run("ListSurveysWithCounts", func(t *testing.T) { testListSurveysWithCounts(t, newStore) })
+	t.Run("ExportResponsesSnapshot", func(t *testing.T) { testExportResponsesSnapshot(t, newStore) })
 	t.Run("CountResponses", func(t *testing.T) { testCountResponses(t, newStore) })
 	t.Run("UpdateStudyIsRegionScoped", func(t *testing.T) { testUpdateStudyRegionScoped(t, newStore) })
 	t.Run("PatchStudyPreservesAndConcurrentDisjoint", func(t *testing.T) { testPatchStudy(t, newStore) })
@@ -1128,13 +1130,99 @@ func testListResponsesPage(t *testing.T, newStore newSurveyStoreFunc) {
 	}
 	a := mustCreateResponse(t, repo, s.ID, "a")
 	b := mustCreateResponse(t, repo, s.ID, "b")
-	page, err := repo.ListResponsesPage(ctx, s.ID, surveys.ResponseCursor{}, 2)
-	if err != nil || len(page) != 2 || page[0].ID != a.ID || page[1].ID != b.ID {
-		t.Fatalf("first page = %+v, %v; want [a b]", page, err)
+	page, total, err := repo.ListResponsesPageWithCount(ctx, s.ID, surveys.ResponseCursor{}, 2)
+	if err != nil || total != 3 || len(page) != 2 || page[0].ID != a.ID || page[1].ID != b.ID {
+		t.Fatalf("first page = (%+v, %d, %v); want ([a b], 3)", page, total, err)
 	}
-	page, err = repo.ListResponsesPage(ctx, s.ID, surveys.CursorAfter(page[1]), 2)
-	if err != nil || len(page) != 1 || page[0].ID != later.ID {
-		t.Fatalf("second page = %+v, %v; want [later]", page, err)
+	page, total, err = repo.ListResponsesPageWithCount(ctx, s.ID, surveys.CursorAfter(page[1]), 2)
+	if err != nil || total != 3 || len(page) != 1 || page[0].ID != later.ID {
+		t.Fatalf("second page = (%+v, %d, %v); want ([later], 3)", page, total, err)
+	}
+}
+
+func testListSurveysWithCounts(t *testing.T, newStore newSurveyStoreFunc) {
+	repo, regs := newStore(t)
+	ctx := context.Background()
+	st1 := seedStudy(t, repo, regs, 1)
+	st2 := seedStudy(t, repo, regs, 2)
+	sA := mustCreateSurvey(t, repo, st1.ID, surveyDef("a"))
+	sB := mustCreateSurvey(t, repo, st1.ID, surveyDef("b"))
+	sOther := mustCreateSurvey(t, repo, st2.ID, surveyDef("other"))
+	mustCreateResponse(t, repo, sA.ID, "r1")
+	mustCreateResponse(t, repo, sA.ID, "r2")
+	mustCreateResponse(t, repo, sOther.ID, "r3")
+
+	got, err := repo.ListSurveysWithCounts(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := repo.ListSurveys(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(plain) || len(got) != 2 {
+		t.Fatalf("ListSurveysWithCounts len = %d (ListSurveys = %d), want 2", len(got), len(plain))
+	}
+	wantCounts := map[int64]int64{sA.ID: 2, sB.ID: 0}
+	for i, it := range got {
+		if it.Survey.ID != plain[i].ID {
+			t.Errorf("order[%d] = %d, want %d (matching ListSurveys)", i, it.Survey.ID, plain[i].ID)
+		}
+		if it.ResponseCount != wantCounts[it.Survey.ID] {
+			t.Errorf("survey %d count = %d, want %d", it.Survey.ID, it.ResponseCount, wantCounts[it.Survey.ID])
+		}
+	}
+	empty, err := repo.ListSurveysWithCounts(ctx, 3)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("ListSurveysWithCounts(3) = (%+v, %v); want empty", empty, err)
+	}
+}
+
+func testExportResponsesSnapshot(t *testing.T, newStore newSurveyStoreFunc) {
+	repo, regs := newStore(t)
+	ctx := context.Background()
+	st := seedStudy(t, repo, regs, 1)
+	s := mustCreateSurvey(t, repo, st.ID, surveyDef("export-snap"))
+	later, err := repo.CreateResponse(ctx, surveys.NewResponse{SurveyID: s.ID, PublicID: "later", UserIdentifier: "d"}, base.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := mustCreateResponse(t, repo, s.ID, "a")
+	b := mustCreateResponse(t, repo, s.ID, "b")
+
+	var p1, p2 []surveys.Response
+	err = repo.ExportResponsesSnapshot(ctx, s.ID, func(nextPage func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error {
+		var pageErr error
+		p1, pageErr = nextPage(surveys.ResponseCursor{}, 2)
+		if pageErr != nil {
+			return pageErr
+		}
+		// Write concurrently through a separate repository call before reading page 2.
+		if _, wErr := repo.CreateResponse(ctx, surveys.NewResponse{
+			SurveyID: s.ID, PublicID: "post-snapshot", UserIdentifier: "post-user",
+		}, base.Add(2*time.Hour)); wErr != nil {
+			return wErr
+		}
+		if len(p1) == 2 {
+			p2, pageErr = nextPage(surveys.CursorAfter(p1[1]), 2)
+			if pageErr != nil {
+				return pageErr
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("ExportResponsesSnapshot: %v", err)
+	}
+	if len(p1) != 2 || p1[0].ID != a.ID || p1[1].ID != b.ID {
+		t.Fatalf("first page = %+v; want [a b]", p1)
+	}
+	if len(p2) != 1 || p2[0].ID != later.ID {
+		t.Fatalf("second page = %+v; want only [later] without post-snapshot write", p2)
+	}
+	_, total, err := repo.ListResponsesPageWithCount(ctx, s.ID, surveys.ResponseCursor{}, 10)
+	if err != nil || total != 4 {
+		t.Fatalf("post-snapshot total = (%d, %v); want 4", total, err)
 	}
 }
 
@@ -1157,16 +1245,19 @@ func testListResponsesOffset(t *testing.T, newStore newSurveyStoreFunc) {
 		limit, offset int
 		want          []int64
 	}{{2, 0, []int64{a.ID, b.ID}}, {2, 1, []int64{b.ID, later.ID}}, {2, 2, []int64{later.ID}}, {2, 3, nil}} {
-		page, err := repo.ListResponsesOffset(ctx, s.ID, tc.limit, tc.offset)
+		page, total, err := repo.ListResponsesOffsetWithCount(ctx, s.ID, tc.limit, tc.offset)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if total != 3 {
+			t.Fatalf("ListResponsesOffsetWithCount(%d, %d) total = %d, want 3", tc.limit, tc.offset, total)
 		}
 		var got []int64
 		for _, r := range page {
 			got = append(got, r.ID)
 		}
 		if fmt.Sprint(got) != fmt.Sprint(tc.want) {
-			t.Errorf("ListResponsesOffset(%d, %d) = %v, want %v", tc.limit, tc.offset, got, tc.want)
+			t.Errorf("ListResponsesOffsetWithCount(%d, %d) = %v, want %v", tc.limit, tc.offset, got, tc.want)
 		}
 	}
 }

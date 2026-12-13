@@ -192,12 +192,9 @@ type Repository interface {
 	// CountAudiences returns both full and test-device counts from a single
 	// consistent read snapshot.
 	CountAudiences(ctx context.Context, regionID int64) (AudienceCounts, error)
-	// ListTestDevices returns one offset page of a region's test devices,
-	// most recently seen first (the admin test-device list; its total is
-	// CountAudience with testOnly).
-	ListTestDevices(ctx context.Context, regionID int64, limit, offset int) ([]Registration, error)
-	// ListTestDevicesWithCount returns one offset page of test devices paired
-	// with the total test-device count from a single consistent read snapshot.
+	// ListTestDevicesWithCount returns one offset page of a region's test
+	// devices, most recently seen first, paired with the total test-device
+	// count from a single consistent read snapshot.
 	ListTestDevicesWithCount(ctx context.Context, regionID int64, limit, offset int) ([]Registration, int64, error)
 }
 

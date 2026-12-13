@@ -614,7 +614,7 @@ func TestDispatcherRecordsDeliveries(t *testing.T) {
 	d.RunOnce(context.Background())
 	d.Deliveries.Flush()
 
-	rows, err := f.store.Deliveries().List(context.Background(), deliveries.Filter{RegionID: 1}, 10, 0)
+	rows, _, err := f.store.Deliveries().ListWithCount(context.Background(), deliveries.Filter{RegionID: 1}, 10, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -708,11 +708,11 @@ func TestDispatcherMaskedRejectionsStillCount(t *testing.T) {
 	d.RunOnce(context.Background())
 	d.Deliveries.Flush()
 	final, _ := f.store.AlertPushes().Get(context.Background(), p.ID)
-	failedRows, err := f.store.Deliveries().Count(context.Background(), deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusFailed)})
+	_, failedRows, err := f.store.Deliveries().ListWithCount(context.Background(), deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusFailed)}, 1, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	submittedRows, _ := f.store.Deliveries().Count(context.Background(), deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusSubmitted)})
+	_, submittedRows, _ := f.store.Deliveries().ListWithCount(context.Background(), deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusSubmitted)}, 1, 0)
 	if final.SubmittedCount != 1 || final.FailedCount != 1 || submittedRows != final.SubmittedCount || failedRows != final.FailedCount {
 		t.Errorf("push submitted=%d failed=%d; rows submitted=%d failed=%d -- want them to agree (1/1)",
 			final.SubmittedCount, final.FailedCount, submittedRows, failedRows)
@@ -875,8 +875,8 @@ func assertPushAndDeliveryCounts(t *testing.T, f fixture, pushID, wantSub, wantF
 	if len(final.FailureReasons) != 2 {
 		t.Fatalf("FailureReasons = %+v, want both distinct reasons kept", final.FailureReasons)
 	}
-	failedRows, _ := f.store.Deliveries().Count(ctx, deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusFailed)})
-	submittedRows, _ := f.store.Deliveries().Count(ctx, deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusSubmitted)})
+	_, failedRows, _ := f.store.Deliveries().ListWithCount(ctx, deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusFailed)}, 1, 0)
+	_, submittedRows, _ := f.store.Deliveries().ListWithCount(ctx, deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusSubmitted)}, 1, 0)
 	if submittedRows != wantRowSub || failedRows != wantRowFail {
 		t.Errorf("delivery rows = (submitted=%d, failed=%d), want (%d, %d)", submittedRows, failedRows, wantRowSub, wantRowFail)
 	}
@@ -963,7 +963,7 @@ func TestDispatcherCanceledCtxUnrelatedErrorsWriteNothing(t *testing.T) {
 		if got.Attempts != 0 || got.Status != alertpush.StatusSending {
 			t.Errorf("push = (attempts=%d, status=%s), want (0, sending)", got.Attempts, got.Status)
 		}
-		if errored, _ := f.store.Deliveries().Count(context.Background(), deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusErrored)}); errored != 1 {
+		if _, errored, _ := f.store.Deliveries().ListWithCount(context.Background(), deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusErrored)}, 1, 0); errored != 1 {
 			t.Errorf("errored delivery rows = %d, want 1 so delivery outcome matches canceled send", errored)
 		}
 	})
@@ -979,7 +979,7 @@ func TestDispatcherCanceledCtxUnrelatedErrorsWriteNothing(t *testing.T) {
 		if got.BatchCursor != 0 || got.SubmittedCount != 0 || got.FailedCount != 0 || got.Status != alertpush.StatusSending {
 			t.Errorf("push = %+v, want cursor/counts at 0 and status sending", got)
 		}
-		if failed, _ := f.store.Deliveries().Count(context.Background(), deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusFailed)}); failed != 1 {
+		if _, failed, _ := f.store.Deliveries().ListWithCount(context.Background(), deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusFailed)}, 1, 0); failed != 1 {
 			t.Errorf("failed delivery rows = %d, want 1 so inline rejection outcome lands on delivery log", failed)
 		}
 	})

@@ -59,25 +59,29 @@ func testAlertPushListByRegion(t *testing.T, newStore newAlertPushStoreFunc) {
 	third := createPush(t, repo, a1, base.Add(2*time.Minute))
 	createPush(t, repo, foreign, base.Add(3*time.Minute))
 
-	if n, err := repo.CountByRegion(ctx, 1); err != nil || n != 3 {
-		t.Fatalf("CountByRegion(1) = %d, %v; want 3", n, err)
-	}
-	page, err := repo.ListByRegion(ctx, 1, 2, 0)
+	page, total, err := repo.ListByRegionWithCount(ctx, 1, 2, 0)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if total != 3 {
+		t.Fatalf("ListByRegionWithCount(1) total = %d, want 3", total)
 	}
 	if got := idsOf(page); fmt.Sprint(got) != fmt.Sprint([]int64{third.ID, second.ID}) {
 		t.Fatalf("first page = %v, want [%d %d]", got, third.ID, second.ID)
 	}
-	page, err = repo.ListByRegion(ctx, 1, 2, 2)
+	page, total, err = repo.ListByRegionWithCount(ctx, 1, 2, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(page) != 1 || page[0].ID != first.ID {
-		t.Fatalf("second page = %v, want [%d]", idsOf(page), first.ID)
+	if total != 3 || len(page) != 1 || page[0].ID != first.ID {
+		t.Fatalf("second page = (%v, %d), want ([%d], 3)", idsOf(page), total, first.ID)
 	}
 	if len(page[0].FailureReasons) != 1 || page[0].FailureReasons[0].Reason != "BadDeviceToken" {
 		t.Errorf("failure reasons = %+v, want one BadDeviceToken", page[0].FailureReasons)
+	}
+	empty, emptyTotal, err := repo.ListByRegionWithCount(ctx, 3, 10, 0)
+	if err != nil || emptyTotal != 0 || len(empty) != 0 {
+		t.Fatalf("ListByRegionWithCount(3) = (%+v, %d, %v); want empty, 0", empty, emptyTotal, err)
 	}
 }
 

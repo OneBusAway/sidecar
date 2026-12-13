@@ -60,12 +60,6 @@ func testAlarmOffsetPage(t *testing.T, newStore newAlarmStoreFunc) {
 	if _, err := repo.Create(ctx, other, base.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := repo.CountByRegion(ctx, 1); err != nil || n != 3 {
-		t.Fatalf("CountByRegion(1) = %d, %v; want 3", n, err)
-	}
-	if n, err := repo.CountByRegion(ctx, 3); err != nil || n != 0 {
-		t.Fatalf("CountByRegion(3) = %d, %v; want 0", n, err)
-	}
 	for _, tc := range []struct {
 		limit, offset int
 		newest        bool
@@ -77,17 +71,24 @@ func testAlarmOffsetPage(t *testing.T, newStore newAlarmStoreFunc) {
 		{2, 0, true, []int64{ids[2], ids[1]}},
 		{2, 1, true, []int64{ids[1], ids[0]}},
 	} {
-		page, err := repo.ListByRegionOffset(ctx, 1, tc.limit, tc.offset, tc.newest)
+		page, total, err := repo.ListByRegionOffsetWithCount(ctx, 1, tc.limit, tc.offset, tc.newest)
 		if err != nil {
-			t.Fatalf("ListByRegionOffset(%+v): %v", tc, err)
+			t.Fatalf("ListByRegionOffsetWithCount(%+v): %v", tc, err)
+		}
+		if total != 3 {
+			t.Fatalf("ListByRegionOffsetWithCount(1, %+v) total = %d, want 3", tc, total)
 		}
 		var got []int64
 		for _, a := range page {
 			got = append(got, a.ID)
 		}
 		if fmt.Sprint(got) != fmt.Sprint(tc.want) {
-			t.Errorf("ListByRegionOffset(limit %d, offset %d, newest %v) = %v, want %v", tc.limit, tc.offset, tc.newest, got, tc.want)
+			t.Errorf("ListByRegionOffsetWithCount(limit %d, offset %d, newest %v) = %v, want %v", tc.limit, tc.offset, tc.newest, got, tc.want)
 		}
+	}
+	empty, total, err := repo.ListByRegionOffsetWithCount(ctx, 3, 10, 0, false)
+	if err != nil || total != 0 || len(empty) != 0 {
+		t.Fatalf("ListByRegionOffsetWithCount(3) = (%+v, %d, %v); want empty, 0", empty, total, err)
 	}
 }
 
@@ -110,13 +111,17 @@ func testAlarmListByRegionPage(t *testing.T, newStore newAlarmStoreFunc) {
 	if _, err := repo.Create(ctx, other, base); err != nil {
 		t.Fatal(err)
 	}
-	page, err := repo.ListByRegionPage(ctx, 1, 0, 2)
-	if err != nil || len(page) != 2 || page[0].ID != ids[0] || page[1].ID != ids[1] {
-		t.Fatalf("first page = %+v, %v", page, err)
+	page, total, err := repo.ListByRegionPageWithCount(ctx, 1, 0, 2)
+	if err != nil || total != 3 || len(page) != 2 || page[0].ID != ids[0] || page[1].ID != ids[1] {
+		t.Fatalf("first page = (%+v, %d, %v)", page, total, err)
 	}
-	page, err = repo.ListByRegionPage(ctx, 1, ids[1], 2)
-	if err != nil || len(page) != 1 || page[0].ID != ids[2] {
-		t.Fatalf("second page = %+v, %v", page, err)
+	page, total, err = repo.ListByRegionPageWithCount(ctx, 1, ids[1], 2)
+	if err != nil || total != 3 || len(page) != 1 || page[0].ID != ids[2] {
+		t.Fatalf("second page = (%+v, %d, %v)", page, total, err)
+	}
+	empty, emptyTotal, err := repo.ListByRegionPageWithCount(ctx, 3, 0, 10)
+	if err != nil || emptyTotal != 0 || len(empty) != 0 {
+		t.Fatalf("ListByRegionPageWithCount(3) = (%+v, %d, %v); want empty, 0", empty, emptyTotal, err)
 	}
 }
 

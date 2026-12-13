@@ -80,17 +80,14 @@ func testLAAdminSnapshot(t *testing.T, newStore newLiveActivityStoreFunc) {
 	add("expired", base.Add(3*time.Minute), func(in *liveactivities.NewLiveActivity) { in.ExpiresAt = now })
 	add("foreign", base.Add(4*time.Minute), func(in *liveactivities.NewLiveActivity) { in.RegionID = 2 })
 
-	snap, err := repo.Snapshot(ctx, 1, now, now.Add(-2*time.Minute))
-	if err != nil {
-		t.Fatal(err)
-	}
+	staleBefore := now.Add(-2 * time.Minute)
 	want := liveactivities.Snapshot{Active: 4, Stale: 2, Failing: 1, Sandbox: 3}
-	if snap != want {
-		t.Fatalf("Snapshot = %+v, want %+v", snap, want)
-	}
-	page, err := repo.ListActive(ctx, 1, now, 3, 0)
+	snap, page, err := repo.SnapshotWithActive(ctx, 1, now, staleBefore, 3, 0)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if snap != want {
+		t.Fatalf("SnapshotWithActive.snap = %+v, want %+v", snap, want)
 	}
 	if len(page) != 3 || page[0].ID != newcomer.ID || page[1].ID != old.ID || page[2].ID != failing.ID {
 		t.Fatalf("first page = %+v, want [newcomer old failing]", page)
@@ -99,12 +96,16 @@ func testLAAdminSnapshot(t *testing.T, newStore newLiveActivityStoreFunc) {
 	if page[1].LastPushedAt == nil || page[1].ConsecutiveFailures != 1 || page[1].APNSSandbox {
 		t.Errorf("failing row = %+v", page[1])
 	}
-	page, err = repo.ListActive(ctx, 1, now, 3, 3)
+	snap2, page2, err := repo.SnapshotWithActive(ctx, 1, now, staleBefore, 3, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(page) != 1 || page[0].ID != stale.ID {
-		t.Fatalf("second page = %+v, want [stale]", page)
+	if snap2 != want || len(page2) != 1 || page2[0].ID != stale.ID {
+		t.Fatalf("second page = (%+v, %+v), want (%+v, [stale])", snap2, page2, want)
+	}
+	emptySnap, emptyPage, err := repo.SnapshotWithActive(ctx, 3, now, staleBefore, 10, 0)
+	if err != nil || emptySnap != (liveactivities.Snapshot{}) || len(emptyPage) != 0 {
+		t.Fatalf("SnapshotWithActive(3) = (%+v, %+v, %v); want zero", emptySnap, emptyPage, err)
 	}
 }
 

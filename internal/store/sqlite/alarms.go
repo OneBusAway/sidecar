@@ -225,11 +225,9 @@ func listAlarmsPageWith(ctx context.Context, q *gen.Queries, regionID, afterID i
 	return alarmsFromRows(rows), nil
 }
 
-// ListByRegionPage returns one bounded page of a region's alarms after afterID.
-func (r *alarmRepo) ListByRegionPage(ctx context.Context, regionID, afterID int64, limit int) ([]alarms.Alarm, error) {
-	return listAlarmsPageWith(ctx, r.q, regionID, afterID, limit)
-}
-
+// ListByRegionPageWithCount returns one bounded page of a region's alarms
+// after afterID together with the region's total alarm count from one read
+// transaction.
 func (r *alarmRepo) ListByRegionPageWithCount(ctx context.Context, regionID, afterID int64, limit int) ([]alarms.Alarm, int64, error) {
 	return r.listRegionWithCount(ctx, regionID, func(q *gen.Queries) ([]alarms.Alarm, error) {
 		return listAlarmsPageWith(ctx, q, regionID, afterID, limit)
@@ -269,11 +267,6 @@ func countAlarmsByRegionWith(ctx context.Context, q *gen.Queries, regionID int64
 	return n, nil
 }
 
-// CountByRegion counts one region's alarms (the admin list's total).
-func (r *alarmRepo) CountByRegion(ctx context.Context, regionID int64) (int64, error) {
-	return countAlarmsByRegionWith(ctx, r.q, regionID)
-}
-
 func listAlarmsOffsetWith(ctx context.Context, q *gen.Queries, regionID int64, limit, offset int, newestFirst bool) ([]alarms.Alarm, error) {
 	var rows []gen.Alarm
 	var err error
@@ -292,12 +285,9 @@ func listAlarmsOffsetWith(ctx context.Context, q *gen.Queries, regionID int64, l
 	return alarmsFromRows(rows), nil
 }
 
-// ListByRegionOffset is one offset page of a region's alarms, oldest first
-// by id or, with newestFirst, newest created first.
-func (r *alarmRepo) ListByRegionOffset(ctx context.Context, regionID int64, limit, offset int, newestFirst bool) ([]alarms.Alarm, error) {
-	return listAlarmsOffsetWith(ctx, r.q, regionID, limit, offset, newestFirst)
-}
-
+// ListByRegionOffsetWithCount returns one offset page of a region's alarms,
+// oldest first by id or, with newestFirst, newest created first, paired with
+// the region's total alarm count from one read transaction.
 func (r *alarmRepo) ListByRegionOffsetWithCount(ctx context.Context, regionID int64, limit, offset int, newestFirst bool) ([]alarms.Alarm, int64, error) {
 	return r.listRegionWithCount(ctx, regionID, func(q *gen.Queries) ([]alarms.Alarm, error) {
 		return listAlarmsOffsetWith(ctx, q, regionID, limit, offset, newestFirst)

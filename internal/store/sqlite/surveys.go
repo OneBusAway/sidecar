@@ -854,10 +854,8 @@ func listResponsesPageWith(ctx context.Context, q *gen.Queries, surveyID int64, 
 	return decodeSurveyResponses("list responses page", surveyID, rows)
 }
 
-func (r *surveyRepo) ListResponsesPage(ctx context.Context, surveyID int64, after surveys.ResponseCursor, limit int) ([]surveys.Response, error) {
-	return listResponsesPageWith(ctx, r.q, surveyID, after, limit)
-}
-
+// ListResponsesPageWithCount returns one bounded page of ListResponses
+// paired with the survey's total response count from one read transaction.
 func (r *surveyRepo) ListResponsesPageWithCount(ctx context.Context, surveyID int64, after surveys.ResponseCursor, limit int) ([]surveys.Response, int64, error) {
 	return r.listResponsesWithCount(ctx, surveyID, func(q *gen.Queries) ([]surveys.Response, error) {
 		return listResponsesPageWith(ctx, q, surveyID, after, limit)
@@ -882,11 +880,8 @@ func listResponsesOffsetWith(ctx context.Context, q *gen.Queries, surveyID int64
 	return decodeSurveyResponses("list responses offset page", surveyID, rows)
 }
 
-// ListResponsesOffset is one offset page in ListResponses' order.
-func (r *surveyRepo) ListResponsesOffset(ctx context.Context, surveyID int64, limit, offset int) ([]surveys.Response, error) {
-	return listResponsesOffsetWith(ctx, r.q, surveyID, limit, offset)
-}
-
+// ListResponsesOffsetWithCount returns one offset page in ListResponses' order
+// paired with the survey's total response count from one read transaction.
 func (r *surveyRepo) ListResponsesOffsetWithCount(ctx context.Context, surveyID int64, limit, offset int) ([]surveys.Response, int64, error) {
 	return r.listResponsesWithCount(ctx, surveyID, func(q *gen.Queries) ([]surveys.Response, error) {
 		return listResponsesOffsetWith(ctx, q, surveyID, limit, offset)

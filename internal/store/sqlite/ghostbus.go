@@ -234,12 +234,7 @@ func tripReportCountsWith(ctx context.Context, q *gen.Queries, regionID, sinceUn
 	return out, nil
 }
 
-// TripReportCounts counts the export's reports per trip instance.
-func (r *ghostBusRepo) TripReportCounts(ctx context.Context, regionID, sinceUnix int64) (map[ghostbus.TripKey]int, error) {
-	return tripReportCountsWith(ctx, r.q, regionID, sinceUnix)
-}
-
-// ExportSnapshot runs fn with TripReportCounts and a snapshot-bound page
+// ExportSnapshot runs fn with per-trip counts and a snapshot-bound page
 // reader inside one read-only transaction.
 func (r *ghostBusRepo) ExportSnapshot(ctx context.Context, regionID, sinceUnix int64, fn func(counts map[ghostbus.TripKey]int, nextPage func(afterID int64, limit int) ([]ghostbus.Report, error)) error) error {
 	return readTxErr(ctx, r.db, r.q, fmt.Sprintf("export ghost bus reports (region %d)", regionID), func(q *gen.Queries) error {

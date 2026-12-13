@@ -526,12 +526,6 @@ func (failingAlertPushes) Get(context.Context, int64) (alertpush.Push, error) {
 func (failingAlertPushes) ListByAlert(context.Context, int64) ([]alertpush.Push, error) {
 	return nil, errStoreBroken
 }
-func (failingAlertPushes) ListByRegion(context.Context, int64, int, int) ([]alertpush.Push, error) {
-	return nil, errStoreBroken
-}
-func (failingAlertPushes) CountByRegion(context.Context, int64) (int64, error) {
-	return 0, errStoreBroken
-}
 func (failingAlertPushes) ListByRegionWithCount(context.Context, int64, int, int) ([]alertpush.Push, int64, error) {
 	return nil, 0, errStoreBroken
 }
@@ -589,9 +583,6 @@ func (failingPushRegs) CountAudience(context.Context, int64, bool) (pushreg.Audi
 }
 func (failingPushRegs) CountAudiences(context.Context, int64) (pushreg.AudienceCounts, error) {
 	return pushreg.AudienceCounts{}, errStoreBroken
-}
-func (failingPushRegs) ListTestDevices(context.Context, int64, int, int) ([]pushreg.Registration, error) {
-	return nil, errStoreBroken
 }
 func (failingPushRegs) ListTestDevicesWithCount(context.Context, int64, int, int) ([]pushreg.Registration, int64, error) {
 	return nil, 0, errStoreBroken

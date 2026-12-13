@@ -123,11 +123,6 @@ func (s pagedSurveys) ListResponses(context.Context, int64) ([]surveys.Response,
 	panic("the CSV export must page, not load every response")
 }
 
-func (s pagedSurveys) ListResponsesPage(ctx context.Context, id int64, after surveys.ResponseCursor, limit int) ([]surveys.Response, error) {
-	s.rec.saw(limit)
-	return s.Repository.ListResponsesPage(ctx, id, after, limit)
-}
-
 func (s pagedSurveys) ExportResponsesSnapshot(ctx context.Context, id int64, fn func(func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error) error {
 	return s.Repository.ExportResponsesSnapshot(ctx, id, func(nextPage func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error {
 		return fn(func(after surveys.ResponseCursor, limit int) ([]surveys.Response, error) {
