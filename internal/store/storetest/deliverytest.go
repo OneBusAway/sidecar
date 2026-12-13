@@ -73,12 +73,12 @@ func testDeliveryRecordListFilter(t *testing.T, newStore newDeliveryStoreFunc) {
 		deliveries.Delivery{RegionID: 2, Kind: deliveries.KindAlarm, Platform: deliveries.PlatformIOS,
 			Status: deliveries.StatusFailed, ErrorMessage: "BadDeviceToken", NotifID: "n-4", TokenSuffix: "dddd4444"})
 
-	all, err := repo.List(ctx, deliveries.Filter{RegionID: 1}, 10, 0)
+	all, allTotal, err := repo.ListWithCount(ctx, deliveries.Filter{RegionID: 1}, 10, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(all) != 3 {
-		t.Fatalf("List(region 1) = %d rows, want 3", len(all))
+	if allTotal != 3 || len(all) != 3 {
+		t.Fatalf("ListWithCount(region 1) = (%d rows, total %d), want 3", len(all), allTotal)
 	}
 	// Newest first; rows written in one Record share an instant, so id
 	// breaks the tie.
@@ -108,7 +108,7 @@ func testDeliveryRecordListFilter(t *testing.T, newStore newDeliveryStoreFunc) {
 		{"until", deliveries.Filter{Until: ptr(base)}, []string{"n-1"}},
 	} {
 		tc.f.RegionID = 1
-		rows, listErr := repo.List(ctx, tc.f, 10, 0)
+		rows, total, listErr := repo.ListWithCount(ctx, tc.f, 10, 0)
 		if listErr != nil {
 			t.Fatalf("%s: %v", tc.name, listErr)
 		}
@@ -117,17 +117,20 @@ func testDeliveryRecordListFilter(t *testing.T, newStore newDeliveryStoreFunc) {
 			ids = append(ids, r.NotifID)
 		}
 		if fmt.Sprint(ids) != fmt.Sprint(tc.want) {
-			t.Errorf("%s: List = %v, want %v", tc.name, ids, tc.want)
+			t.Errorf("%s: ListWithCount rows = %v, want %v", tc.name, ids, tc.want)
 		}
-		n, countErr := repo.Count(ctx, tc.f)
-		if countErr != nil || n != int64(len(tc.want)) {
-			t.Errorf("%s: Count = %d, %v; want %d", tc.name, n, countErr, len(tc.want))
+		if total != int64(len(tc.want)) {
+			t.Errorf("%s: ListWithCount total = %d; want %d", tc.name, total, len(tc.want))
 		}
 	}
 
-	page, err := repo.List(ctx, deliveries.Filter{RegionID: 1}, 1, 1)
-	if err != nil || len(page) != 1 || page[0].NotifID != "n-2" {
-		t.Errorf("List(limit 1, offset 1) = %v, %v; want [n-2]", deliveryIDs(page), err)
+	page, pageTotal, err := repo.ListWithCount(ctx, deliveries.Filter{RegionID: 1}, 1, 1)
+	if err != nil || pageTotal != 3 || len(page) != 1 || page[0].NotifID != "n-2" {
+		t.Errorf("ListWithCount(limit 1, offset 1) = (%v, %d, %v); want ([n-2], 3)", deliveryIDs(page), pageTotal, err)
+	}
+	empty, emptyTotal, err := repo.ListWithCount(ctx, deliveries.Filter{RegionID: 3}, 10, 0)
+	if err != nil || emptyTotal != 0 || len(empty) != 0 {
+		t.Errorf("ListWithCount(region 3) = (%v, %d, %v); want empty, 0", deliveryIDs(empty), emptyTotal, err)
 	}
 }
 
@@ -153,7 +156,7 @@ func testDeliveryMarkFailedByNotifID(t *testing.T, newStore newDeliveryStoreFunc
 			t.Errorf("%s (matched=%v, err=%v)", tc.why, again, markErr)
 		}
 	}
-	rows, err := repo.List(ctx, deliveries.Filter{RegionID: 1}, 10, 0)
+	rows, _, err := repo.ListWithCount(ctx, deliveries.Filter{RegionID: 1}, 10, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +205,7 @@ func testDeliveryMarkFailedByAlertToken(t *testing.T, newStore newDeliveryStoreF
 	if err != nil || moved != 1 {
 		t.Fatalf("MarkAlertTokens = %d, %v; want 1 (a token the push never sent matches nothing)", moved, err)
 	}
-	rows, err := st.Deliveries.List(ctx, deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusFailed)}, 10, 0)
+	rows, _, err := st.Deliveries.ListWithCount(ctx, deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusFailed)}, 10, 0)
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("failed rows = %+v, %v; want exactly one", rows, err)
 	}
@@ -220,13 +223,9 @@ func testDeliveryMarkFailedByAlertToken(t *testing.T, newStore newDeliveryStoreF
 	if delErr := st.Alerts.Delete(ctx, a.ID); delErr != nil {
 		t.Fatal(delErr)
 	}
-	n, err := st.Deliveries.Count(ctx, deliveries.Filter{RegionID: 1})
+	rows, n, err := st.Deliveries.ListWithCount(ctx, deliveries.Filter{RegionID: 1}, 10, 0)
 	if err != nil || n != 4 {
-		t.Fatalf("rows after the alert was deleted = %d, %v; want 4", n, err)
-	}
-	rows, err = st.Deliveries.List(ctx, deliveries.Filter{RegionID: 1}, 10, 0)
-	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("rows after the alert was deleted = (%d, %d), %v; want 4", len(rows), n, err)
 	}
 	for _, r := range rows {
 		if r.AlertPushID != nil && *r.AlertPushID == p.ID {
@@ -250,7 +249,7 @@ func testDeliveryPrune(t *testing.T, newStore newDeliveryStoreFunc) {
 	if n, err = st.Deliveries.PruneBatch(ctx, base.Add(-deliveries.Retention), 2); err != nil || n != 1 {
 		t.Fatalf("second PruneBatch = %d, %v; want the last old row", n, err)
 	}
-	if left, countErr := st.Deliveries.Count(ctx, deliveries.Filter{RegionID: 1}); countErr != nil || left != 1 {
+	if _, left, countErr := st.Deliveries.ListWithCount(ctx, deliveries.Filter{RegionID: 1}, 1, 0); countErr != nil || left != 1 {
 		t.Errorf("rows left = %d, %v; want 1", left, countErr)
 	}
 }
@@ -264,7 +263,7 @@ func testDeliveryRecordHonorsAt(t *testing.T, newStore newDeliveryStoreFunc) {
 	d := deliveries.Delivery{RegionID: 1, Kind: deliveries.KindAlarm, Platform: deliveries.PlatformIOS,
 		Status: deliveries.StatusSubmitted, At: base.Add(-time.Hour)}
 	recordAt(t, st.Deliveries, base, d)
-	rows, err := st.Deliveries.List(ctx, deliveries.Filter{RegionID: 1}, 1, 0)
+	rows, _, err := st.Deliveries.ListWithCount(ctx, deliveries.Filter{RegionID: 1}, 1, 0)
 	if err != nil || len(rows) != 1 || !rows[0].CreatedAt.Equal(base.Add(-time.Hour)) {
 		t.Fatalf("rows = %+v, %v; want created_at from At", rows, err)
 	}
@@ -291,7 +290,7 @@ func testDeliveryBucketsAndReasons(t *testing.T, newStore newDeliveryStoreFunc) 
 	recordAt(t, repo, base, d(2, deliveries.KindAlarm, deliveries.StatusFailed, "Other region"))
 
 	since, until := base, base.Add(10*time.Minute)
-	got, err := repo.Buckets(ctx, 1, since, until, 5*time.Minute)
+	in, err := repo.SummaryInputs(ctx, 1, since, until, 5*time.Minute, 8)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,28 +303,20 @@ func testDeliveryBucketsAndReasons(t *testing.T, newStore newDeliveryStoreFunc) 
 		fmt.Sprintf("%d/ios/alarm/failed", b1):                 1,
 	}
 	have := map[string]int64{}
-	for _, c := range got {
+	for _, c := range in.Counts {
 		have[fmt.Sprintf("%d/%s/%s/%s", c.Bucket, c.Platform, c.Kind, c.Status)] = c.N
 	}
 	if !reflect.DeepEqual(have, want) {
-		t.Errorf("Buckets = %v, want %v", have, want)
+		t.Errorf("SummaryInputs.Counts = %v, want %v", have, want)
 	}
 
-	reasons, err := repo.TopReasons(ctx, 1, since, until, false, 8)
-	if err != nil {
-		t.Fatal(err)
+	if want := []deliveries.ReasonCount{{Reason: "BadDeviceToken", Count: 3}, {Reason: "errored", Count: 1}}; !reflect.DeepEqual(in.Reasons, want) {
+		t.Errorf("SummaryInputs.Reasons = %+v, want %+v", in.Reasons, want)
 	}
-	if want := []deliveries.ReasonCount{{Reason: "BadDeviceToken", Count: 3}, {Reason: "errored", Count: 1}}; !reflect.DeepEqual(reasons, want) {
-		t.Errorf("TopReasons = %+v, want %+v", reasons, want)
+	if want := []deliveries.ReasonCount{{Reason: "BadDeviceToken", Count: 1}, {Reason: "errored", Count: 1}}; !reflect.DeepEqual(in.LiveReasons, want) {
+		t.Errorf("SummaryInputs.LiveReasons = %+v, want %+v", in.LiveReasons, want)
 	}
-	if one, oneErr := repo.TopReasons(ctx, 1, since, until, false, 1); oneErr != nil || len(one) != 1 {
-		t.Errorf("TopReasons(limit 1) = %+v, %v", one, oneErr)
-	}
-	live, err := repo.TopReasons(ctx, 1, since, until, true, 8)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []deliveries.ReasonCount{{Reason: "BadDeviceToken", Count: 1}, {Reason: "errored", Count: 1}}; !reflect.DeepEqual(live, want) {
-		t.Errorf("TopReasons(live only) = %+v, want %+v", live, want)
+	if one, oneErr := repo.SummaryInputs(ctx, 1, since, until, 5*time.Minute, 1); oneErr != nil || len(one.Reasons) != 1 || len(one.LiveReasons) != 1 {
+		t.Errorf("SummaryInputs(reasonLimit 1) = (%+v, %+v), %v", one.Reasons, one.LiveReasons, oneErr)
 	}
 }

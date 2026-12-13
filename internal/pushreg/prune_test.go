@@ -74,8 +74,12 @@ func (r *fakePruneRepo) CountAudience(context.Context, int64, bool) (pushreg.Aud
 	panic("Prune must not call CountAudience")
 }
 
-func (r *fakePruneRepo) ListTestDevices(context.Context, int64, int, int) ([]pushreg.Registration, error) {
-	panic("Prune must not call ListTestDevices")
+func (r *fakePruneRepo) CountAudiences(context.Context, int64) (pushreg.AudienceCounts, error) {
+	panic("Prune must not call CountAudiences")
+}
+
+func (r *fakePruneRepo) ListTestDevicesWithCount(context.Context, int64, int, int) ([]pushreg.Registration, int64, error) {
+	panic("Prune must not call ListTestDevicesWithCount")
 }
 
 // TestPrune_CutoffIsNowMinusMaxAge proves one pass prunes exactly once,

@@ -113,16 +113,12 @@ func (h *adminAlarmsHandler) list(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
 		return
 	}
-	total, err := h.deps.Alarms.CountByRegion(r.Context(), region.ID)
-	if err != nil {
-		serverErrorJSON(r.Context(), w, h.deps.Logger, "count alarms", err)
-		return
-	}
 	var list []alarms.Alarm
+	var total int64
 	if offsetSet || newestFirst {
-		list, err = h.deps.Alarms.ListByRegionOffset(r.Context(), region.ID, limit, offset, newestFirst)
+		list, total, err = h.deps.Alarms.ListByRegionOffsetWithCount(r.Context(), region.ID, limit, offset, newestFirst)
 	} else {
-		list, err = h.deps.Alarms.ListByRegionPage(r.Context(), region.ID, after, limit+1)
+		list, total, err = h.deps.Alarms.ListByRegionPageWithCount(r.Context(), region.ID, after, limit+1)
 	}
 	if err != nil {
 		serverErrorJSON(r.Context(), w, h.deps.Logger, "list alarms", err)

@@ -201,8 +201,8 @@ func (r *pushRegRepo) ListAudience(ctx context.Context, regionID int64, testOnly
 // Platforms absent from the region contribute no row, so their count stays
 // zero; Total is summed from the rows rather than queried separately, which
 // keeps it consistent with the split by construction.
-func (r *pushRegRepo) CountAudience(ctx context.Context, regionID int64, testOnly bool) (pushreg.AudienceCount, error) {
-	rows, err := r.q.CountPushAudience(ctx, gen.CountPushAudienceParams{RegionID: regionID, TestOnly: testOnly})
+func countAudienceWith(ctx context.Context, q *gen.Queries, regionID int64, testOnly bool) (pushreg.AudienceCount, error) {
+	rows, err := q.CountPushAudience(ctx, gen.CountPushAudienceParams{RegionID: regionID, TestOnly: testOnly})
 	if err != nil {
 		return pushreg.AudienceCount{}, fmt.Errorf("sqlite: count push audience (region %d): %w", regionID, err)
 	}
@@ -219,10 +219,26 @@ func (r *pushRegRepo) CountAudience(ctx context.Context, regionID int64, testOnl
 	return c, nil
 }
 
-// ListTestDevices is one offset page of a region's test devices, most
-// recently seen first.
-func (r *pushRegRepo) ListTestDevices(ctx context.Context, regionID int64, limit, offset int) ([]pushreg.Registration, error) {
-	rows, err := r.q.ListTestDevices(ctx, gen.ListTestDevicesParams{
+func (r *pushRegRepo) CountAudience(ctx context.Context, regionID int64, testOnly bool) (pushreg.AudienceCount, error) {
+	return countAudienceWith(ctx, r.q, regionID, testOnly)
+}
+
+func (r *pushRegRepo) CountAudiences(ctx context.Context, regionID int64) (pushreg.AudienceCounts, error) {
+	return readTx(ctx, r.db, r.q, fmt.Sprintf("count push audiences (region %d)", regionID), func(q *gen.Queries) (pushreg.AudienceCounts, error) {
+		all, err := countAudienceWith(ctx, q, regionID, false)
+		if err != nil {
+			return pushreg.AudienceCounts{}, err
+		}
+		test, err := countAudienceWith(ctx, q, regionID, true)
+		if err != nil {
+			return pushreg.AudienceCounts{}, err
+		}
+		return pushreg.AudienceCounts{All: all, Test: test}, nil
+	})
+}
+
+func listTestDevicesWith(ctx context.Context, q *gen.Queries, regionID int64, limit, offset int) ([]pushreg.Registration, error) {
+	rows, err := q.ListTestDevices(ctx, gen.ListTestDevicesParams{
 		RegionID: regionID, MaxRows: int64(limit), SkipRows: int64(offset),
 	})
 	if err != nil {
@@ -233,4 +249,29 @@ func (r *pushRegRepo) ListTestDevices(ctx context.Context, regionID int64, limit
 		out = append(out, pushRegistrationFromRow(row))
 	}
 	return out, nil
+}
+
+// ListTestDevicesWithCount returns one offset page of a region's test devices,
+// most recently seen first, paired with the total test-device count from one
+// read transaction.
+func (r *pushRegRepo) ListTestDevicesWithCount(ctx context.Context, regionID int64, limit, offset int) ([]pushreg.Registration, int64, error) {
+	type res struct {
+		list  []pushreg.Registration
+		total int64
+	}
+	got, err := readTx(ctx, r.db, r.q, fmt.Sprintf("list test devices (region %d)", regionID), func(q *gen.Queries) (res, error) {
+		counts, err := countAudienceWith(ctx, q, regionID, true)
+		if err != nil {
+			return res{}, err
+		}
+		list, err := listTestDevicesWith(ctx, q, regionID, limit, offset)
+		if err != nil {
+			return res{}, err
+		}
+		return res{list: list, total: counts.Total}, nil
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return got.list, got.total, nil
 }

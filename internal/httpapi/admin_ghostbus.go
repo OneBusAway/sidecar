@@ -162,42 +162,47 @@ func (h *adminGhostBusHandler) csv(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
 		return
 	}
-	// trip_report_count spans the whole export, so it is counted in the
-	// store up front; the rows then stream in pages (SC-21). Both reads that
-	// precede the headers can still fail cleanly with a 500.
-	counts, err := h.deps.GhostBus.TripReportCounts(r.Context(), region.ID, since)
-	if err != nil {
-		serverErrorJSON(r.Context(), w, h.deps.Logger, "count ghost bus reports", err)
-		return
-	}
+	// Read trip_report_count and all CSV pages inside a single read snapshot so a
+	// report inserted mid-export cannot land in a later page with count 0; the
+	// first page is fetched before headers commit so an upfront store failure
+	// still returns a clean 500.
 	pageSize := h.deps.adminListCap()
-	first, err := h.deps.GhostBus.ListForExportPage(r.Context(), region.ID, since, 0, pageSize)
-	if err != nil {
-		serverErrorJSON(r.Context(), w, h.deps.Logger, "list ghost bus reports", err)
-		return
-	}
-	writeCSVHeaders(w, fmt.Sprintf("ghost-bus-reports-%d.csv", region.ID))
-	// The status line is already committed by writeCSVHeaders' Content-Type
-	// (the first Write below commits it if nothing already has); a write
-	// failure past that point can only be logged, never turned into a
-	// different status code.
-	err = ghostbus.StreamReportsCSV(w, region, counts, func(yield func([]ghostbus.Report) error) error {
-		page := first
-		for {
-			if yieldErr := yield(page); yieldErr != nil {
-				return yieldErr
-			}
-			if len(page) < pageSize {
-				return nil
-			}
-			next, pageErr := h.deps.GhostBus.ListForExportPage(r.Context(), region.ID, since, page[len(page)-1].ID, pageSize)
-			if pageErr != nil {
-				return pageErr
-			}
-			page = next
+	var headersSent bool
+	var wroteError bool
+	err = h.deps.GhostBus.ExportSnapshot(r.Context(), region.ID, since, func(counts map[ghostbus.TripKey]int, nextPage func(int64, int) ([]ghostbus.Report, error)) error {
+		first, pageErr := nextPage(0, pageSize)
+		if pageErr != nil {
+			serverErrorJSON(r.Context(), w, h.deps.Logger, "list ghost bus reports", pageErr)
+			wroteError = true
+			return pageErr
 		}
+		writeCSVHeaders(w, fmt.Sprintf("ghost-bus-reports-%d.csv", region.ID))
+		headersSent = true
+		return ghostbus.StreamReportsCSV(w, region, counts, func(yield func([]ghostbus.Report) error) error {
+			page := first
+			for {
+				if yieldErr := yield(page); yieldErr != nil {
+					return yieldErr
+				}
+				if len(page) < pageSize {
+					return nil
+				}
+				next, nextErr := nextPage(page[len(page)-1].ID, pageSize)
+				if nextErr != nil {
+					return nextErr
+				}
+				page = next
+			}
+		})
 	})
 	if err != nil {
+		if wroteError {
+			return
+		}
+		if !headersSent {
+			serverErrorJSON(r.Context(), w, h.deps.Logger, "count ghost bus reports", err)
+			return
+		}
 		h.deps.Logger.Warn("httpapi: write ghost bus reports csv", "err", err)
 	}
 }

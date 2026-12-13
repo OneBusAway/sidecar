@@ -211,16 +211,12 @@ func surveyList(ctx context.Context, stdout io.Writer, store *sqlite.Store, args
 	if err != nil {
 		return fmt.Errorf("survey list: %w", err)
 	}
-	list, err := store.Surveys().ListSurveys(ctx, *regionID)
+	list, err := store.Surveys().ListSurveysWithCounts(ctx, *regionID)
 	if err != nil {
 		return fmt.Errorf("survey list: %w", err)
 	}
-	for _, s := range list {
-		var n int64
-		n, err = store.Surveys().CountResponses(ctx, s.ID)
-		if err != nil {
-			return fmt.Errorf("survey list: %w", err)
-		}
+	for _, it := range list {
+		s, n := it.Survey, it.ResponseCount
 		window := "always"
 		if s.StartTime != nil && s.EndTime != nil {
 			window = formatInZone(*s.StartTime, reg.Timezone) + " .. " + formatInZone(*s.EndTime, reg.Timezone)

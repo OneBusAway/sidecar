@@ -199,8 +199,11 @@ type Repository interface {
 	// to another region is ErrNotFound. Body-borne ids never go through a
 	// load-then-compare. Question ids are refused as in CreateSurvey.
 	CreateSurveyInRegion(ctx context.Context, regionID, studyID int64, def Definition, now time.Time) (Survey, error)
-	GetSurvey(ctx context.Context, id int64) (Survey, error)                                // ErrNotFound; with Questions and Study
-	ListSurveys(ctx context.Context, regionID int64) ([]Survey, error)                      // every survey, authoring
+	GetSurvey(ctx context.Context, id int64) (Survey, error)           // ErrNotFound; with Questions and Study
+	ListSurveys(ctx context.Context, regionID int64) ([]Survey, error) // every survey, authoring
+	// ListSurveysWithCounts lists one region's surveys together with each
+	// survey's response count from a single consistent read snapshot.
+	ListSurveysWithCounts(ctx context.Context, regionID int64) ([]SurveyWithCount, error)
 	ListActiveSurveys(ctx context.Context, regionID int64, now time.Time) ([]Survey, error) // spec §7.1 filter
 	// UpdateSurvey replaces the question set only when it differs from the
 	// stored one. A question the document names by id keeps that id; one
@@ -229,15 +232,28 @@ type Repository interface {
 	GetResponse(ctx context.Context, publicID string) (Response, error)                                     // ErrNotFound
 	AmendResponse(ctx context.Context, publicID string, incoming []Answer, now time.Time) (Response, error) // ErrNotFound, ErrTooManyAnswers
 	ListResponses(ctx context.Context, surveyID int64) ([]Response, error)
-	// ListResponsesPage is one bounded page of ListResponses (SC-21): at
-	// most limit responses strictly after the cursor, in ListResponses'
-	// (CreatedAt, ID) order. The zero cursor starts at the beginning.
-	ListResponsesPage(ctx context.Context, surveyID int64, after ResponseCursor, limit int) ([]Response, error)
-	// ListResponsesOffset is one offset page in ListResponses' order.
-	ListResponsesOffset(ctx context.Context, surveyID int64, limit, offset int) ([]Response, error)
+	// ListResponsesPageWithCount returns one bounded page of ListResponses
+	// (SC-21) -- at most limit responses strictly after the cursor in
+	// ListResponses' (CreatedAt, ID) order -- paired with the survey's total
+	// response count from a single consistent read snapshot.
+	ListResponsesPageWithCount(ctx context.Context, surveyID int64, after ResponseCursor, limit int) ([]Response, int64, error)
+	// ListResponsesOffsetWithCount returns one offset page in ListResponses'
+	// order paired with the survey's total response count from a single
+	// consistent read snapshot.
+	ListResponsesOffsetWithCount(ctx context.Context, surveyID int64, limit, offset int) ([]Response, int64, error)
+	// ExportResponsesSnapshot runs fn inside a single read snapshot so every
+	// bounded page fetched through nextPage observes the same committed state.
+	ExportResponsesSnapshot(ctx context.Context, surveyID int64, fn func(nextPage func(after ResponseCursor, limit int) ([]Response, error)) error) error
 	// GetResponseInRegion resolves one response through its survey's study's
 	// region, in a single query.
 	GetResponseInRegion(ctx context.Context, regionID int64, publicID string) (Response, error)
+}
+
+// SurveyWithCount pairs a survey definition with its response count from a
+// single read snapshot.
+type SurveyWithCount struct {
+	Survey        Survey
+	ResponseCount int64
 }
 
 // ActiveAt reports whether the survey is one the rider-facing list shows at

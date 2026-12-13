@@ -224,11 +224,10 @@ type Repository interface {
 	// Cancel moves a queued or sending push to canceled. ErrNotFound if
 	// absent, ErrTerminal if already completed.
 	Cancel(ctx context.Context, id int64, now time.Time) error
-	// ListByRegion returns one offset page of a region's pushes across every
-	// alert, newest first, FailureReasons attached.
-	ListByRegion(ctx context.Context, regionID int64, limit, offset int) ([]Push, error)
-	// CountByRegion counts a region's pushes.
-	CountByRegion(ctx context.Context, regionID int64) (int64, error)
+	// ListByRegionWithCount returns one offset page of a region's pushes across
+	// every alert, newest first, FailureReasons attached, paired with the
+	// region's total push count from a single consistent read snapshot.
+	ListByRegionWithCount(ctx context.Context, regionID int64, limit, offset int) ([]Push, int64, error)
 }
 
 // NotifID is the gorush notif_id for a push.

@@ -16,7 +16,8 @@ import (
 // logged verbatim by callers, and scrubbing at the source is what makes
 // httpapi's sanitizeToken defense-in-depth rather than the only line.
 type alarmRepo struct {
-	q *gen.Queries
+	db *sql.DB
+	q  *gen.Queries
 }
 
 // int64ToNullInt64 converts alarms.NewAlarm.StopSequence (*int64, nil =
@@ -214,15 +215,23 @@ func (r *alarmRepo) ResetFailures(ctx context.Context, id int64) error {
 	return nil
 }
 
-// ListByRegionPage returns one bounded page of a region's alarms after afterID.
-func (r *alarmRepo) ListByRegionPage(ctx context.Context, regionID, afterID int64, limit int) ([]alarms.Alarm, error) {
-	rows, err := r.q.ListAlarmsByRegionPage(ctx, gen.ListAlarmsByRegionPageParams{
+func listAlarmsPageWith(ctx context.Context, q *gen.Queries, regionID, afterID int64, limit int) ([]alarms.Alarm, error) {
+	rows, err := q.ListAlarmsByRegionPage(ctx, gen.ListAlarmsByRegionPageParams{
 		RegionID: regionID, AfterID: afterID, MaxRows: int64(limit),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: list alarms page (region %d): %w", regionID, err)
 	}
 	return alarmsFromRows(rows), nil
+}
+
+// ListByRegionPageWithCount returns one bounded page of a region's alarms
+// after afterID together with the region's total alarm count from one read
+// transaction.
+func (r *alarmRepo) ListByRegionPageWithCount(ctx context.Context, regionID, afterID int64, limit int) ([]alarms.Alarm, int64, error) {
+	return r.listRegionWithCount(ctx, regionID, func(q *gen.Queries) ([]alarms.Alarm, error) {
+		return listAlarmsPageWith(ctx, q, regionID, afterID, limit)
+	})
 }
 
 // ListByRegion returns one region's alarms, oldest first, for the admin API.
@@ -250,26 +259,23 @@ func (r *alarmRepo) GetInRegion(ctx context.Context, regionID, id int64) (alarms
 	return alarmFromRow(row), nil
 }
 
-// CountByRegion counts one region's alarms (the admin list's total).
-func (r *alarmRepo) CountByRegion(ctx context.Context, regionID int64) (int64, error) {
-	n, err := r.q.CountAlarmsByRegion(ctx, regionID)
+func countAlarmsByRegionWith(ctx context.Context, q *gen.Queries, regionID int64) (int64, error) {
+	n, err := q.CountAlarmsByRegion(ctx, regionID)
 	if err != nil {
 		return 0, fmt.Errorf("sqlite: count alarms (region %d): %w", regionID, err)
 	}
 	return n, nil
 }
 
-// ListByRegionOffset is one offset page of a region's alarms, oldest first
-// by id or, with newestFirst, newest created first.
-func (r *alarmRepo) ListByRegionOffset(ctx context.Context, regionID int64, limit, offset int, newestFirst bool) ([]alarms.Alarm, error) {
+func listAlarmsOffsetWith(ctx context.Context, q *gen.Queries, regionID int64, limit, offset int, newestFirst bool) ([]alarms.Alarm, error) {
 	var rows []gen.Alarm
 	var err error
 	if newestFirst {
-		rows, err = r.q.ListAlarmsByRegionOffsetNewest(ctx, gen.ListAlarmsByRegionOffsetNewestParams{
+		rows, err = q.ListAlarmsByRegionOffsetNewest(ctx, gen.ListAlarmsByRegionOffsetNewestParams{
 			RegionID: regionID, MaxRows: int64(limit), SkipRows: int64(offset),
 		})
 	} else {
-		rows, err = r.q.ListAlarmsByRegionOffset(ctx, gen.ListAlarmsByRegionOffsetParams{
+		rows, err = q.ListAlarmsByRegionOffset(ctx, gen.ListAlarmsByRegionOffsetParams{
 			RegionID: regionID, MaxRows: int64(limit), SkipRows: int64(offset),
 		})
 	}
@@ -277,4 +283,35 @@ func (r *alarmRepo) ListByRegionOffset(ctx context.Context, regionID int64, limi
 		return nil, fmt.Errorf("sqlite: list alarms offset page (region %d): %w", regionID, err)
 	}
 	return alarmsFromRows(rows), nil
+}
+
+// ListByRegionOffsetWithCount returns one offset page of a region's alarms,
+// oldest first by id or, with newestFirst, newest created first, paired with
+// the region's total alarm count from one read transaction.
+func (r *alarmRepo) ListByRegionOffsetWithCount(ctx context.Context, regionID int64, limit, offset int, newestFirst bool) ([]alarms.Alarm, int64, error) {
+	return r.listRegionWithCount(ctx, regionID, func(q *gen.Queries) ([]alarms.Alarm, error) {
+		return listAlarmsOffsetWith(ctx, q, regionID, limit, offset, newestFirst)
+	})
+}
+
+func (r *alarmRepo) listRegionWithCount(ctx context.Context, regionID int64, fetch func(*gen.Queries) ([]alarms.Alarm, error)) ([]alarms.Alarm, int64, error) {
+	type res struct {
+		list  []alarms.Alarm
+		total int64
+	}
+	got, err := readTx(ctx, r.db, r.q, fmt.Sprintf("list alarms with count (region %d)", regionID), func(q *gen.Queries) (res, error) {
+		total, err := countAlarmsByRegionWith(ctx, q, regionID)
+		if err != nil {
+			return res{}, err
+		}
+		list, err := fetch(q)
+		if err != nil {
+			return res{}, err
+		}
+		return res{list: list, total: total}, nil
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return got.list, got.total, nil
 }

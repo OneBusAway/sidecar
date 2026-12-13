@@ -189,8 +189,18 @@ type Repository interface {
 	ListAudience(ctx context.Context, regionID int64, testOnly bool, afterID int64, limit int) ([]Registration, error)
 	// CountAudience is the size of the same set, split by platform.
 	CountAudience(ctx context.Context, regionID int64, testOnly bool) (AudienceCount, error)
-	// ListTestDevices returns one offset page of a region's test devices,
-	// most recently seen first (the admin test-device list; its total is
-	// CountAudience with testOnly).
-	ListTestDevices(ctx context.Context, regionID int64, limit, offset int) ([]Registration, error)
+	// CountAudiences returns both full and test-device counts from a single
+	// consistent read snapshot.
+	CountAudiences(ctx context.Context, regionID int64) (AudienceCounts, error)
+	// ListTestDevicesWithCount returns one offset page of a region's test
+	// devices, most recently seen first, paired with the total test-device
+	// count from a single consistent read snapshot.
+	ListTestDevicesWithCount(ctx context.Context, regionID int64, limit, offset int) ([]Registration, int64, error)
+}
+
+// AudienceCounts pairs a region's full and test-device counts from a single
+// read snapshot.
+type AudienceCounts struct {
+	All  AudienceCount
+	Test AudienceCount
 }

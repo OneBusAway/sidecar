@@ -228,7 +228,7 @@ func (s *Store) PushRegs() pushreg.Repository {
 
 // Alarms returns the alarms.Repository backed by this store.
 func (s *Store) Alarms() alarms.Repository {
-	return &alarmRepo{q: s.q}
+	return &alarmRepo{db: s.db, q: s.q}
 }
 
 // LiveActivities returns the liveactivities.Repository backed by this store
@@ -250,7 +250,7 @@ func (s *Store) AlertPushes() alertpush.Repository {
 
 // GhostBus returns the ghostbus.Repository backed by this store (spec §8).
 func (s *Store) GhostBus() ghostbus.Repository {
-	return &ghostBusRepo{q: s.q}
+	return &ghostBusRepo{db: s.db, q: s.q}
 }
 
 // Leases returns the lease.Repository the background-loop runner
@@ -908,4 +908,33 @@ func (r *alertRepo) DeleteTranslation(ctx context.Context, alertID int64, langua
 		return fmt.Errorf("sqlite: delete translations for alert %d: %w", alertID, alerts.ErrNotFound)
 	}
 	return nil
+}
+
+// readTx runs fn inside one read-only transaction so multi-query reads share a
+// single database snapshot. On SQLite WAL, the snapshot is pinned on fn's
+// first SELECT and held until fn returns.
+func readTx[T any](ctx context.Context, db *sql.DB, q *gen.Queries, op string, fn func(*gen.Queries) (T, error)) (T, error) {
+	var zero T
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return zero, fmt.Errorf("sqlite: %s: begin tx: %w", op, err)
+	}
+	//nolint:errcheck // rollback after a successful commit is a documented no-op; the error is expected and safe to ignore
+	defer func() { _ = tx.Rollback() }()
+	out, err := fn(q.WithTx(tx))
+	if err != nil {
+		return zero, err
+	}
+	if err := tx.Commit(); err != nil {
+		return zero, fmt.Errorf("sqlite: %s: commit: %w", op, err)
+	}
+	return out, nil
+}
+
+// readTxErr runs a side-effect-free callback inside one read-only transaction.
+func readTxErr(ctx context.Context, db *sql.DB, q *gen.Queries, op string, fn func(*gen.Queries) error) error {
+	_, err := readTx(ctx, db, q, op, func(txQ *gen.Queries) (struct{}, error) {
+		return struct{}{}, fn(txQ)
+	})
+	return err
 }

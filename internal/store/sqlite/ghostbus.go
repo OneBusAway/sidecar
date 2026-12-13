@@ -20,7 +20,10 @@ import (
 // reports every unique violation as the same SQLITE_CONSTRAINT_UNIQUE code;
 // the message names the violated index's columns (same pattern as
 // alarms.go's V1 dedupe).
-type ghostBusRepo struct{ q *gen.Queries }
+type ghostBusRepo struct {
+	db *sql.DB
+	q  *gen.Queries
+}
 
 // boolToNullInt64 converts ghostbus.NewReport.Predicted (*bool, nil =
 // client didn't say) to the column form: the generated Predicted field is
@@ -200,9 +203,8 @@ func (r *ghostBusRepo) ListForExport(ctx context.Context, regionID int64, sinceU
 	return out, nil
 }
 
-// ListForExportPage returns one bounded page of ListForExport after afterID.
-func (r *ghostBusRepo) ListForExportPage(ctx context.Context, regionID, sinceUnix, afterID int64, limit int) ([]ghostbus.Report, error) {
-	rows, err := r.q.ListGhostBusReportsForExportPage(ctx, gen.ListGhostBusReportsForExportPageParams{
+func listForExportPageWith(ctx context.Context, q *gen.Queries, regionID, sinceUnix, afterID int64, limit int) ([]ghostbus.Report, error) {
+	rows, err := q.ListGhostBusReportsForExportPage(ctx, gen.ListGhostBusReportsForExportPageParams{
 		RegionID: regionID, Since: sinceUnix, AfterID: afterID, MaxRows: int64(limit),
 	})
 	if err != nil {
@@ -215,9 +217,13 @@ func (r *ghostBusRepo) ListForExportPage(ctx context.Context, regionID, sinceUni
 	return out, nil
 }
 
-// TripReportCounts counts the export's reports per trip instance.
-func (r *ghostBusRepo) TripReportCounts(ctx context.Context, regionID, sinceUnix int64) (map[ghostbus.TripKey]int, error) {
-	rows, err := r.q.CountGhostBusReportsByTrip(ctx, gen.CountGhostBusReportsByTripParams{RegionID: regionID, Since: sinceUnix})
+// ListForExportPage returns one bounded page of ListForExport after afterID.
+func (r *ghostBusRepo) ListForExportPage(ctx context.Context, regionID, sinceUnix, afterID int64, limit int) ([]ghostbus.Report, error) {
+	return listForExportPageWith(ctx, r.q, regionID, sinceUnix, afterID, limit)
+}
+
+func tripReportCountsWith(ctx context.Context, q *gen.Queries, regionID, sinceUnix int64) (map[ghostbus.TripKey]int, error) {
+	rows, err := q.CountGhostBusReportsByTrip(ctx, gen.CountGhostBusReportsByTripParams{RegionID: regionID, Since: sinceUnix})
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: count ghost bus reports by trip (region %d): %w", regionID, err)
 	}
@@ -226,6 +232,20 @@ func (r *ghostBusRepo) TripReportCounts(ctx context.Context, regionID, sinceUnix
 		out[ghostbus.TripKey{TripIdentifier: row.TripIdentifier, ServiceDate: row.ServiceDate}] = int(row.Reports)
 	}
 	return out, nil
+}
+
+// ExportSnapshot runs fn with per-trip counts and a snapshot-bound page
+// reader inside one read-only transaction.
+func (r *ghostBusRepo) ExportSnapshot(ctx context.Context, regionID, sinceUnix int64, fn func(counts map[ghostbus.TripKey]int, nextPage func(afterID int64, limit int) ([]ghostbus.Report, error)) error) error {
+	return readTxErr(ctx, r.db, r.q, fmt.Sprintf("export ghost bus reports (region %d)", regionID), func(q *gen.Queries) error {
+		counts, err := tripReportCountsWith(ctx, q, regionID, sinceUnix)
+		if err != nil {
+			return err
+		}
+		return fn(counts, func(afterID int64, limit int) ([]ghostbus.Report, error) {
+			return listForExportPageWith(ctx, q, regionID, sinceUnix, afterID, limit)
+		})
+	})
 }
 
 // GetByPublicID reports ghostbus.ErrNotFound for an unknown public id --

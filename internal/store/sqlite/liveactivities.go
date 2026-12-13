@@ -240,8 +240,8 @@ func (r *liveActivityRepo) RecordPush(ctx context.Context, id int64, state livea
 
 // Snapshot counts one region's unexpired activities in one statement, so
 // the splits agree with each other.
-func (r *liveActivityRepo) Snapshot(ctx context.Context, regionID int64, now, staleBefore time.Time) (liveactivities.Snapshot, error) {
-	row, err := r.q.LiveActivitySnapshot(ctx, gen.LiveActivitySnapshotParams{
+func snapshotWith(ctx context.Context, q *gen.Queries, regionID int64, now, staleBefore time.Time) (liveactivities.Snapshot, error) {
+	row, err := q.LiveActivitySnapshot(ctx, gen.LiveActivitySnapshotParams{
 		RegionID: regionID, Now: now.Unix(), StaleBefore: sql.NullInt64{Int64: staleBefore.Unix(), Valid: true},
 	})
 	if err != nil {
@@ -250,10 +250,8 @@ func (r *liveActivityRepo) Snapshot(ctx context.Context, regionID int64, now, st
 	return liveactivities.Snapshot{Active: row.Active, Stale: row.Stale, Failing: row.Failing, Sandbox: row.Sandbox}, nil
 }
 
-// ListActive is one offset page of a region's unexpired activities, newest
-// created first.
-func (r *liveActivityRepo) ListActive(ctx context.Context, regionID int64, now time.Time, limit, offset int) ([]liveactivities.LiveActivity, error) {
-	rows, err := r.q.ListActiveLiveActivities(ctx, gen.ListActiveLiveActivitiesParams{
+func (r *liveActivityRepo) listActiveWith(ctx context.Context, q *gen.Queries, regionID int64, now time.Time, limit, offset int) ([]liveactivities.LiveActivity, error) {
+	rows, err := q.ListActiveLiveActivities(ctx, gen.ListActiveLiveActivitiesParams{
 		RegionID: regionID, Now: now.Unix(), MaxRows: int64(limit), SkipRows: int64(offset),
 	})
 	if err != nil {
@@ -264,4 +262,28 @@ func (r *liveActivityRepo) ListActive(ctx context.Context, regionID int64, now t
 		out = append(out, r.fromRow(row))
 	}
 	return out, nil
+}
+
+// SnapshotWithActive counts one region's unexpired activities and returns one
+// offset page, newest created first, from one read transaction.
+func (r *liveActivityRepo) SnapshotWithActive(ctx context.Context, regionID int64, now, staleBefore time.Time, limit, offset int) (liveactivities.Snapshot, []liveactivities.LiveActivity, error) {
+	type res struct {
+		snap liveactivities.Snapshot
+		list []liveactivities.LiveActivity
+	}
+	got, err := readTx(ctx, r.db, r.q, fmt.Sprintf("snapshot live activities (region %d)", regionID), func(q *gen.Queries) (res, error) {
+		snap, err := snapshotWith(ctx, q, regionID, now, staleBefore)
+		if err != nil {
+			return res{}, err
+		}
+		list, err := r.listActiveWith(ctx, q, regionID, now, limit, offset)
+		if err != nil {
+			return res{}, err
+		}
+		return res{snap: snap, list: list}, nil
+	})
+	if err != nil {
+		return liveactivities.Snapshot{}, nil, err
+	}
+	return got.snap, got.list, nil
 }

@@ -203,12 +203,12 @@ func TestLiveActivityReRegisterExpiredKeepsExpiredRow(t *testing.T) {
 		t.Fatalf("expired re-registration URL = %q, want same URL %q (hard 8h expiry, spec §2.1/6.1)", secondURL, firstURL)
 	}
 
-	active, err := store.LiveActivities().ListActive(context.Background(), 1, now, 10, 0)
+	snap, active, err := store.LiveActivities().SnapshotWithActive(context.Background(), 1, now, now.Add(-time.Minute), 10, 0)
 	if err != nil {
-		t.Fatalf("ListActive: %v", err)
+		t.Fatalf("SnapshotWithActive: %v", err)
 	}
-	if len(active) != 0 {
-		t.Fatalf("active = %+v, want expired row to remain inactive", active)
+	if snap.Active != 0 || len(active) != 0 {
+		t.Fatalf("snap=%+v active=%+v, want expired row to remain inactive", snap, active)
 	}
 
 	all, err := store.LiveActivities().List(context.Background())

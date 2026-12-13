@@ -67,8 +67,8 @@ func (f *fakeGhostBusRepo) ListForExport(context.Context, int64, int64) ([]ghost
 func (f *fakeGhostBusRepo) ListForExportPage(context.Context, int64, int64, int64, int) ([]ghostbus.Report, error) {
 	return nil, nil
 }
-func (f *fakeGhostBusRepo) TripReportCounts(context.Context, int64, int64) (map[ghostbus.TripKey]int, error) {
-	return nil, nil
+func (f *fakeGhostBusRepo) ExportSnapshot(context.Context, int64, int64, func(map[ghostbus.TripKey]int, func(int64, int) ([]ghostbus.Report, error)) error) error {
+	panic("not used by handler tests")
 }
 func (f *fakeGhostBusRepo) GetByPublicID(context.Context, int64, string) (ghostbus.Report, error) {
 	panic("not used by handler tests")

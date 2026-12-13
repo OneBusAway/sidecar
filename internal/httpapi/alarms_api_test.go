@@ -688,14 +688,11 @@ func (erroringAlarmsRepo) ResetFailures(context.Context, int64) error {
 func (erroringAlarmsRepo) ListByRegion(context.Context, int64) ([]alarms.Alarm, error) {
 	panic("erroringAlarmsRepo.ListByRegion: unused by these tests")
 }
-func (erroringAlarmsRepo) ListByRegionPage(context.Context, int64, int64, int) ([]alarms.Alarm, error) {
-	panic("erroringAlarmsRepo.ListByRegionPage: unused by these tests")
+func (erroringAlarmsRepo) ListByRegionPageWithCount(context.Context, int64, int64, int) ([]alarms.Alarm, int64, error) {
+	panic("erroringAlarmsRepo.ListByRegionPageWithCount: unused by these tests")
 }
-func (erroringAlarmsRepo) CountByRegion(context.Context, int64) (int64, error) {
-	panic("erroringAlarmsRepo.CountByRegion: unused by these tests")
-}
-func (erroringAlarmsRepo) ListByRegionOffset(context.Context, int64, int, int, bool) ([]alarms.Alarm, error) {
-	panic("erroringAlarmsRepo.ListByRegionOffset: unused by these tests")
+func (erroringAlarmsRepo) ListByRegionOffsetWithCount(context.Context, int64, int, int, bool) ([]alarms.Alarm, int64, error) {
+	panic("erroringAlarmsRepo.ListByRegionOffsetWithCount: unused by these tests")
 }
 func (erroringAlarmsRepo) GetInRegion(context.Context, int64, int64) (alarms.Alarm, error) {
 	panic("erroringAlarmsRepo.GetInRegion: unused by these tests")

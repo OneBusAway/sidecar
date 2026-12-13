@@ -73,8 +73,12 @@ func (f *fakePushRepo) CountAudience(ctx context.Context, regionID int64, testOn
 	return f.real.CountAudience(ctx, regionID, testOnly)
 }
 
-func (f *fakePushRepo) ListTestDevices(ctx context.Context, regionID int64, limit, offset int) ([]pushreg.Registration, error) {
-	return f.real.ListTestDevices(ctx, regionID, limit, offset)
+func (f *fakePushRepo) CountAudiences(ctx context.Context, regionID int64) (pushreg.AudienceCounts, error) {
+	return f.real.CountAudiences(ctx, regionID)
+}
+
+func (f *fakePushRepo) ListTestDevicesWithCount(ctx context.Context, regionID int64, limit, offset int) ([]pushreg.Registration, int64, error) {
+	return f.real.ListTestDevicesWithCount(ctx, regionID, limit, offset)
 }
 
 // feedbackRequest issues a POST to /webhooks/gorush with a JSON body.
@@ -820,7 +824,7 @@ func TestFeedbackFlipsDeliveryRows(t *testing.T) {
 	feedbackOK(t, h, "alert bounce", fmt.Sprintf(`{"type":"failed-push","platform":"ios","token":"alert-token-1","error":"BadDeviceToken","notif_id":%q}`, alertpush.NotifID(p.ID)))
 
 	rec.Flush()
-	rows, err := store.Deliveries().List(ctx, deliveries.Filter{RegionID: 1}, 10, 0)
+	rows, _, err := store.Deliveries().ListWithCount(ctx, deliveries.Filter{RegionID: 1}, 10, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

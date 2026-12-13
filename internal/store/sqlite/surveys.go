@@ -454,18 +454,7 @@ func (r *surveyRepo) GetSurvey(ctx context.Context, id int64) (surveys.Survey, e
 // listSurveys runs the row query inside one read transaction and loads
 // each survey's questions and study, so a list is a consistent snapshot
 // (design spec 3.3).
-func (r *surveyRepo) listSurveys(ctx context.Context, op string, regionID int64, rows func(*gen.Queries) ([]gen.Survey, error)) ([]surveys.Survey, error) {
-	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, fmt.Errorf("sqlite: %s in region %d: begin tx: %w", op, regionID, err)
-	}
-	//nolint:errcheck // rollback after a successful commit is a documented no-op; the error is expected and safe to ignore
-	defer func() { _ = tx.Rollback() }()
-	q := r.q.WithTx(tx)
-	srows, err := rows(q)
-	if err != nil {
-		return nil, fmt.Errorf("sqlite: %s in region %d: %w", op, regionID, err)
-	}
+func loadSurveysInTx(ctx context.Context, q *gen.Queries, op string, regionID int64, srows []gen.Survey) ([]surveys.Survey, error) {
 	studies := newStudyLoader(q)
 	out := make([]surveys.Survey, 0, len(srows))
 	for _, row := range srows {
@@ -475,15 +464,44 @@ func (r *surveyRepo) listSurveys(ctx context.Context, op string, regionID int64,
 		}
 		out = append(out, s)
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("sqlite: %s in region %d: commit: %w", op, regionID, err)
-	}
 	return out, nil
+}
+
+func (r *surveyRepo) listSurveys(ctx context.Context, op string, regionID int64, rows func(*gen.Queries) ([]gen.Survey, error)) ([]surveys.Survey, error) {
+	return readTx(ctx, r.db, r.q, fmt.Sprintf("%s in region %d", op, regionID), func(q *gen.Queries) ([]surveys.Survey, error) {
+		srows, err := rows(q)
+		if err != nil {
+			return nil, fmt.Errorf("sqlite: %s in region %d: %w", op, regionID, err)
+		}
+		return loadSurveysInTx(ctx, q, op, regionID, srows)
+	})
 }
 
 func (r *surveyRepo) ListSurveys(ctx context.Context, regionID int64) ([]surveys.Survey, error) {
 	return r.listSurveys(ctx, "list surveys", regionID, func(q *gen.Queries) ([]gen.Survey, error) {
 		return q.ListSurveysByRegion(ctx, regionID)
+	})
+}
+
+func (r *surveyRepo) ListSurveysWithCounts(ctx context.Context, regionID int64) ([]surveys.SurveyWithCount, error) {
+	return readTx(ctx, r.db, r.q, fmt.Sprintf("list surveys with counts in region %d", regionID), func(q *gen.Queries) ([]surveys.SurveyWithCount, error) {
+		srows, err := q.ListSurveysByRegion(ctx, regionID)
+		if err != nil {
+			return nil, fmt.Errorf("sqlite: list surveys in region %d: %w", regionID, err)
+		}
+		list, err := loadSurveysInTx(ctx, q, "list surveys", regionID, srows)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]surveys.SurveyWithCount, 0, len(list))
+		for _, s := range list {
+			n, countErr := countResponsesWith(ctx, q, s.ID)
+			if countErr != nil {
+				return nil, countErr
+			}
+			out = append(out, surveys.SurveyWithCount{Survey: s, ResponseCount: n})
+		}
+		return out, nil
 	})
 }
 
@@ -587,12 +605,16 @@ func (r *surveyRepo) DeleteSurvey(ctx context.Context, id int64) error {
 	return nil
 }
 
-func (r *surveyRepo) CountResponses(ctx context.Context, surveyID int64) (int64, error) {
-	n, err := r.q.CountResponsesForSurvey(ctx, surveyID)
+func countResponsesWith(ctx context.Context, q *gen.Queries, surveyID int64) (int64, error) {
+	n, err := q.CountResponsesForSurvey(ctx, surveyID)
 	if err != nil {
 		return 0, fmt.Errorf("sqlite: count responses for survey %d: %w", surveyID, err)
 	}
 	return n, nil
+}
+
+func (r *surveyRepo) CountResponses(ctx context.Context, surveyID int64) (int64, error) {
+	return countResponsesWith(ctx, r.q, surveyID)
 }
 
 func (r *surveyRepo) CountResponsesByUser(ctx context.Context, surveyID int64, userIdentifier string) (int64, error) {
@@ -805,27 +827,39 @@ func (r *surveyRepo) AmendResponse(ctx context.Context, publicID string, incomin
 	return out, nil
 }
 
-func (r *surveyRepo) ListResponsesPage(ctx context.Context, surveyID int64, after surveys.ResponseCursor, limit int) ([]surveys.Response, error) {
+func decodeSurveyResponses(op string, surveyID int64, rows []gen.SurveyResponse) ([]surveys.Response, error) {
+	out := make([]surveys.Response, 0, len(rows))
+	for _, row := range rows {
+		resp, err := responseFromRow(row)
+		if err != nil {
+			return nil, fmt.Errorf("sqlite: %s for survey %d: %w", op, surveyID, err)
+		}
+		out = append(out, resp)
+	}
+	return out, nil
+}
+
+func listResponsesPageWith(ctx context.Context, q *gen.Queries, surveyID int64, after surveys.ResponseCursor, limit int) ([]surveys.Response, error) {
 	afterCreated := after.CreatedAtUnix
 	if !after.Started() {
 		// created_at is epoch seconds, never negative: -1 admits every row.
 		afterCreated = -1
 	}
-	rows, err := r.q.ListResponsesBySurveyPage(ctx, gen.ListResponsesBySurveyPageParams{
+	rows, err := q.ListResponsesBySurveyPage(ctx, gen.ListResponsesBySurveyPageParams{
 		SurveyID: surveyID, AfterCreatedAt: afterCreated, AfterID: after.ID, MaxRows: int64(limit),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: list responses page for survey %d: %w", surveyID, err)
 	}
-	out := make([]surveys.Response, 0, len(rows))
-	for _, row := range rows {
-		resp, err := responseFromRow(row)
-		if err != nil {
-			return nil, fmt.Errorf("sqlite: list responses page for survey %d: %w", surveyID, err)
-		}
-		out = append(out, resp)
-	}
-	return out, nil
+	return decodeSurveyResponses("list responses page", surveyID, rows)
+}
+
+// ListResponsesPageWithCount returns one bounded page of ListResponses
+// paired with the survey's total response count from one read transaction.
+func (r *surveyRepo) ListResponsesPageWithCount(ctx context.Context, surveyID int64, after surveys.ResponseCursor, limit int) ([]surveys.Response, int64, error) {
+	return r.listResponsesWithCount(ctx, surveyID, func(q *gen.Queries) ([]surveys.Response, error) {
+		return listResponsesPageWith(ctx, q, surveyID, after, limit)
+	})
 }
 
 func (r *surveyRepo) ListResponses(ctx context.Context, surveyID int64) ([]surveys.Response, error) {
@@ -833,32 +867,53 @@ func (r *surveyRepo) ListResponses(ctx context.Context, surveyID int64) ([]surve
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: list responses for survey %d: %w", surveyID, err)
 	}
-	out := make([]surveys.Response, 0, len(rows))
-	for _, row := range rows {
-		resp, err := responseFromRow(row)
-		if err != nil {
-			return nil, fmt.Errorf("sqlite: list responses for survey %d: %w", surveyID, err)
-		}
-		out = append(out, resp)
-	}
-	return out, nil
+	return decodeSurveyResponses("list responses", surveyID, rows)
 }
 
-// ListResponsesOffset is one offset page in ListResponses' order.
-func (r *surveyRepo) ListResponsesOffset(ctx context.Context, surveyID int64, limit, offset int) ([]surveys.Response, error) {
-	rows, err := r.q.ListResponsesBySurveyOffset(ctx, gen.ListResponsesBySurveyOffsetParams{
+func listResponsesOffsetWith(ctx context.Context, q *gen.Queries, surveyID int64, limit, offset int) ([]surveys.Response, error) {
+	rows, err := q.ListResponsesBySurveyOffset(ctx, gen.ListResponsesBySurveyOffsetParams{
 		SurveyID: surveyID, MaxRows: int64(limit), SkipRows: int64(offset),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: list responses offset page for survey %d: %w", surveyID, err)
 	}
-	out := make([]surveys.Response, 0, len(rows))
-	for _, row := range rows {
-		resp, err := responseFromRow(row)
-		if err != nil {
-			return nil, fmt.Errorf("sqlite: list responses offset page for survey %d: %w", surveyID, err)
-		}
-		out = append(out, resp)
+	return decodeSurveyResponses("list responses offset page", surveyID, rows)
+}
+
+// ListResponsesOffsetWithCount returns one offset page in ListResponses' order
+// paired with the survey's total response count from one read transaction.
+func (r *surveyRepo) ListResponsesOffsetWithCount(ctx context.Context, surveyID int64, limit, offset int) ([]surveys.Response, int64, error) {
+	return r.listResponsesWithCount(ctx, surveyID, func(q *gen.Queries) ([]surveys.Response, error) {
+		return listResponsesOffsetWith(ctx, q, surveyID, limit, offset)
+	})
+}
+
+func (r *surveyRepo) listResponsesWithCount(ctx context.Context, surveyID int64, fetch func(*gen.Queries) ([]surveys.Response, error)) ([]surveys.Response, int64, error) {
+	type res struct {
+		list  []surveys.Response
+		total int64
 	}
-	return out, nil
+	got, err := readTx(ctx, r.db, r.q, fmt.Sprintf("list responses with count for survey %d", surveyID), func(q *gen.Queries) (res, error) {
+		total, err := countResponsesWith(ctx, q, surveyID)
+		if err != nil {
+			return res{}, err
+		}
+		list, err := fetch(q)
+		if err != nil {
+			return res{}, err
+		}
+		return res{list: list, total: total}, nil
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return got.list, got.total, nil
+}
+
+func (r *surveyRepo) ExportResponsesSnapshot(ctx context.Context, surveyID int64, fn func(nextPage func(after surveys.ResponseCursor, limit int) ([]surveys.Response, error)) error) error {
+	return readTxErr(ctx, r.db, r.q, fmt.Sprintf("export responses for survey %d", surveyID), func(q *gen.Queries) error {
+		return fn(func(after surveys.ResponseCursor, limit int) ([]surveys.Response, error) {
+			return listResponsesPageWith(ctx, q, surveyID, after, limit)
+		})
+	})
 }
