@@ -1,6 +1,7 @@
 package deliveries
 
 import (
+	"math"
 	"sort"
 	"time"
 )
@@ -65,7 +66,12 @@ func BuildSummary(counts []BucketCount, reasons, liveReasons []ReasonCount, sinc
 		stepSec = 1
 	}
 	first, last := since.Unix()/stepSec, until.Unix()/stepSec
-	n := int(last-first) + 1
+	var n int
+	if last >= first {
+		if diff := uint64(last) - uint64(first); diff < math.MaxInt {
+			n = int(diff) + 1
+		}
+	}
 	newSeries := func() []Point {
 		pts := make([]Point, n)
 		for i := range pts {
@@ -74,8 +80,14 @@ func BuildSummary(counts []BucketCount, reasons, liveReasons []ReasonCount, sinc
 		return pts
 	}
 	index := func(bucket int64) (int, bool) {
-		i := int(bucket - first)
-		return i, i >= 0 && i < n
+		if n == 0 || bucket < first || bucket > last {
+			return 0, false
+		}
+		d := uint64(bucket) - uint64(first)
+		if d >= uint64(n) {
+			return 0, false
+		}
+		return int(d), true
 	}
 
 	s := Summary{
