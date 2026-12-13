@@ -338,7 +338,7 @@ func (d *Document) validateAlerts() error {
 func (d *Document) validateStudies() error {
 	studies, surveys, questions := keySet{}, keySet{}, keySet{}
 	for _, s := range d.Studies {
-		if s.ID <= 0 || s.Name == "" {
+		if s.ID <= 0 || strings.TrimSpace(s.Name) == "" {
 			return fmt.Errorf("export: study %d needs a positive id and a name", s.ID)
 		}
 		if err := d.checkFloor("study", s.ID); err != nil {
@@ -357,7 +357,7 @@ func (d *Document) validateStudies() error {
 }
 
 func (d *Document) validateSurvey(studyID int64, sv Survey, surveys, questions keySet) error {
-	if sv.ID <= 0 || sv.Name == "" {
+	if sv.ID <= 0 || strings.TrimSpace(sv.Name) == "" {
 		return fmt.Errorf("export: survey %d (study %d) needs a positive id and a name", sv.ID, studyID)
 	}
 	if (sv.StartTime == nil) != (sv.EndTime == nil) {
@@ -386,7 +386,7 @@ func (d *Document) validateSurvey(studyID int64, sv Survey, surveys, questions k
 func (d *Document) validateResponses() error {
 	ids := keySet{}
 	for _, r := range d.SurveyResponses {
-		if r.SurveyID <= 0 || r.PublicID == "" || r.UserIdentifier == "" {
+		if r.SurveyID <= 0 || strings.TrimSpace(r.PublicID) == "" || strings.TrimSpace(r.UserIdentifier) == "" {
 			return fmt.Errorf("export: survey response %q needs survey_id, public_id, and user_identifier", r.PublicID)
 		}
 		if !publicIDPattern.MatchString(r.PublicID) {
@@ -428,7 +428,7 @@ func (d *Document) validateRegistrations() error {
 func (d *Document) validateReports() error {
 	ids := keySet{}
 	for _, g := range d.GhostBusReports {
-		if g.PublicID == "" || g.UserIdentifier == "" || g.TripIdentifier == "" {
+		if strings.TrimSpace(g.PublicID) == "" || strings.TrimSpace(g.UserIdentifier) == "" || strings.TrimSpace(g.TripIdentifier) == "" {
 			return fmt.Errorf("export: ghost bus report %q needs public_id, user_identifier, and trip_identifier", g.PublicID)
 		}
 		if !publicIDPattern.MatchString(g.PublicID) {

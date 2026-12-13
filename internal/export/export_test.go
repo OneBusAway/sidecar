@@ -247,3 +247,33 @@ func TestValidate_RedactsPushTokens(t *testing.T) {
 		}
 	})
 }
+
+func TestValidate_RejectsWhitespaceRequiredFields(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		mutate func(*export.Document)
+	}{
+		{"whitespace study name", func(d *export.Document) { d.Studies[0].Name = "   \t" }},
+		{"whitespace survey name", func(d *export.Document) { d.Studies[0].Surveys[0].Name = " \n " }},
+		{"whitespace response user_identifier", func(d *export.Document) { d.SurveyResponses[0].UserIdentifier = "\t " }},
+		{"whitespace report user_identifier", func(d *export.Document) {
+			d.GhostBusReports = []export.GhostBusReport{{PublicID: "gb-1", UserIdentifier: " \t ", TripIdentifier: "t-1", SnapshotStatus: "pending"}}
+		}},
+		{"whitespace report trip_identifier", func(d *export.Document) {
+			d.GhostBusReports = []export.GhostBusReport{{PublicID: "gb-1", UserIdentifier: "u-1", TripIdentifier: "   ", SnapshotStatus: "pending"}}
+		}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d := validDoc()
+			tc.mutate(d)
+			if err := d.Validate(); err == nil {
+				t.Fatalf("Validate() accepted %s", tc.name)
+			}
+		})
+	}
+}

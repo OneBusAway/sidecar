@@ -836,3 +836,54 @@ func TestImport_PushRegistrationValidateRedactsRawTokens(t *testing.T) {
 		})
 	}
 }
+
+func TestImport_RejectsWhitespaceAndBlankTestDescription(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		mutate func(*export.Document)
+	}{
+		{"whitespace study name", func(d *export.Document) { d.Studies[0].Name = "   " }},
+		{"whitespace survey name", func(d *export.Document) { d.Studies[0].Surveys[0].Name = "\t " }},
+		{"whitespace response user_identifier", func(d *export.Document) { d.SurveyResponses[0].UserIdentifier = "   " }},
+		{"whitespace report user_identifier", func(d *export.Document) { d.GhostBusReports[0].UserIdentifier = "   " }},
+		{"whitespace report trip_identifier", func(d *export.Document) { d.GhostBusReports[0].TripIdentifier = "\t\n" }},
+		{"test device empty description", func(d *export.Document) {
+			d.PushRegistrations = []export.PushRegistration{{
+				Token:           "tok-test-empty-desc",
+				OperatingSystem: "ios",
+				TestDevice:      true,
+				Description:     "",
+				LastSeenAt:      importBase,
+			}}
+		}},
+		{"test device whitespace description", func(d *export.Document) {
+			d.PushRegistrations = []export.PushRegistration{{
+				Token:           "tok-test-blank-desc",
+				OperatingSystem: "ios",
+				TestDevice:      true,
+				Description:     "   \t",
+				LastSeenAt:      importBase,
+			}}
+		}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			store := sqlitetest.Open(t)
+			seedImportRegion(t, store)
+
+			doc := importDoc()
+			tc.mutate(doc)
+
+			if err := store.ValidateImport(context.Background(), doc, importBase); err == nil {
+				t.Fatalf("ValidateImport accepted %s", tc.name)
+			}
+			if _, err := store.Import(context.Background(), doc, importBase); err == nil {
+				t.Fatalf("Import accepted %s", tc.name)
+			}
+		})
+	}
+}

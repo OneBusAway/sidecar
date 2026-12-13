@@ -49,6 +49,9 @@ func validateRiderRows(doc *export.Document) error {
 			return err
 		}
 		if p.TestDevice {
+			if strings.TrimSpace(p.Description) == "" {
+				return fmt.Errorf("export: %s: description is required for a test device", row)
+			}
 			if err := maxBytes(row, "description", p.Description, pushreg.MaxDescriptionLen); err != nil {
 				return err
 			}
