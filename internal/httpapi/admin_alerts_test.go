@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -2448,4 +2449,106 @@ func assertGroupedProvenance(t *testing.T, tc groupedProvenanceCase) {
 	if gotStatus != tc.wantStatus || gotAt != tc.wantAt {
 		t.Errorf("provenance = (%q, %q), want (%q, %q)", gotStatus, gotAt, tc.wantStatus, tc.wantAt)
 	}
+}
+
+type interceptUpdateAlerts struct {
+	alerts.Repository
+	once       sync.Once
+	beforeSave func(id int64)
+}
+
+func (r *interceptUpdateAlerts) Update(ctx context.Context, id int64, p alerts.Patch, now time.Time) (alerts.Alert, error) {
+	if r.beforeSave != nil {
+		r.once.Do(func() { r.beforeSave(id) })
+	}
+	return r.Repository.Update(ctx, id, p, now)
+}
+
+func TestAdminAlerts_ConcurrentDisjointWindowPatch(t *testing.T) {
+	t.Parallel()
+
+	t.Run("interleaved window conflict returns 400 without sqlite framing", func(t *testing.T) {
+		t.Parallel()
+
+		var wrapped *interceptUpdateAlerts
+		f := newAdminFixtureWithDeps(t, func(d *Deps) {
+			wrapped = &interceptUpdateAlerts{Repository: d.Alerts}
+			d.Alerts = wrapped
+		})
+
+		id := f.createAlertIn(t, regionPuget,
+			`{"header":"windowed","start_time":"2026-08-15T14:00:00Z","end_time":"2026-08-20T14:00:00Z"}`)
+
+		earlierEnd := time.Date(2026, 8, 18, 14, 0, 0, 0, time.UTC)
+		var peerErr error
+		wrapped.beforeSave = func(alertID int64) {
+			_, peerErr = wrapped.Repository.Update(context.Background(), alertID, alerts.Patch{
+				EndTime: &earlierEnd,
+			}, testNow)
+		}
+
+		rec := f.do(http.MethodPatch, alertPath(regionPuget, id, ""),
+			`{"start_time":"2026-08-19T14:00:00Z"}`)
+		if peerErr != nil {
+			t.Fatalf("peer Update failed: %v", peerErr)
+		}
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400; body = %s", rec.Code, rec.Body.String())
+		}
+		msg := errorText(t, rec, http.StatusBadRequest)
+		if !strings.Contains(msg, "must be after start") {
+			t.Errorf("error = %q, want substring %q", msg, "must be after start")
+		}
+		if strings.Contains(msg, "sqlite:") {
+			t.Errorf("error = %q leaked store prefix", msg)
+		}
+	})
+
+	t.Run("concurrent disjoint HTTP PATCHes never return 500", func(t *testing.T) {
+		t.Parallel()
+
+		f := newAdminFixture(t)
+		const rounds = 20
+		for i := range rounds {
+			id := f.createAlertIn(t, regionPuget,
+				`{"header":"windowed","start_time":"2026-08-15T14:00:00Z","end_time":"2026-08-20T14:00:00Z"}`)
+			path := alertPath(regionPuget, id, "")
+
+			start := make(chan struct{})
+			type result struct {
+				code int
+				body string
+			}
+			resCh := make(chan result, 2)
+			var wg sync.WaitGroup
+			for _, body := range []string{
+				`{"start_time":"2026-08-19T14:00:00Z"}`,
+				`{"end_time":"2026-08-18T14:00:00Z"}`,
+			} {
+				wg.Add(1)
+				go func(payload string) {
+					defer wg.Done()
+					<-start
+					rec := f.do(http.MethodPatch, path, payload)
+					resCh <- result{code: rec.Code, body: rec.Body.String()}
+				}(body)
+			}
+			close(start)
+			wg.Wait()
+			close(resCh)
+
+			for res := range resCh {
+				if res.code != http.StatusOK && res.code != http.StatusBadRequest {
+					t.Fatalf("round %d: status = %d, want 200 or 400; body = %s", i, res.code, res.body)
+				}
+				if strings.Contains(res.body, "sqlite:") {
+					t.Errorf("round %d: response leaked store prefix: %s", i, res.body)
+				}
+			}
+			stored := f.storedAlert(t, id)
+			if stored.EndTime == nil || !stored.EndTime.After(stored.StartTime) {
+				t.Fatalf("round %d: stored window invariant violated: start=%v end=%v", i, stored.StartTime, stored.EndTime)
+			}
+		}
+	})
 }

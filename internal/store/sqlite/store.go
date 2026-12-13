@@ -581,13 +581,13 @@ func translationFromRow(t gen.AlertTranslation) alerts.Translation {
 // already, protects every caller of this Repository.
 func validateAlertText(agencyID, header, description string) error {
 	if strings.TrimSpace(agencyID) == "" {
-		return errors.New("agency id must not be empty")
+		return alerts.Invalid(errors.New("agency id must not be empty"))
 	}
 	if strings.TrimSpace(header) == "" {
-		return errors.New("header text must not be empty")
+		return alerts.Invalid(errors.New("header text must not be empty"))
 	}
 	if description != "" && strings.TrimSpace(description) == "" {
-		return errors.New("description must not be whitespace only")
+		return alerts.Invalid(errors.New("description must not be whitespace only"))
 	}
 	return nil
 }
