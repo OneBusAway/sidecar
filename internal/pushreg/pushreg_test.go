@@ -59,6 +59,9 @@ func TestUpsertValidate(t *testing.T) {
 			if tc.up.Token != "" && strings.Contains(err.Error(), tc.up.Token) {
 				t.Errorf("Validate error echoed secret token: %v", err)
 			}
+			if tc.name == "whitespace-only token" && !strings.Contains(err.Error(), "whitespace-only") {
+				t.Errorf("Validate(%q) error = %q, want mention of whitespace-only", tc.name, err.Error())
+			}
 		})
 	}
 }

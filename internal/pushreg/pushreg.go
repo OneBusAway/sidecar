@@ -101,7 +101,7 @@ type Upsert struct {
 // strings never embed Token, because tokens are device-addressable secrets.
 func (u Upsert) Validate() error {
 	if strings.TrimSpace(u.Token) == "" {
-		return errors.New("pushreg: token must not be empty")
+		return errors.New("pushreg: token must not be empty or whitespace-only")
 	}
 	if len(u.Token) > MaxTokenLen {
 		return fmt.Errorf("pushreg: token exceeds %d bytes", MaxTokenLen)
