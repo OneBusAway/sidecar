@@ -761,3 +761,19 @@ func TestGhostBusCreate_StoreFailureIs500AndNeverLogsIdentifier(t *testing.T) {
 		t.Errorf("log output contains the user identifier: %s", logOutput)
 	}
 }
+
+func TestGhostBusCreate_RejectsImpreciseFloatServiceDate(t *testing.T) {
+	t.Parallel()
+	repo := &fakeGhostBusRepo{}
+	h, regs := newGhostBusTestServer(t, repo, nil, nil, nil)
+	putRegion(t, regs, 1)
+
+	body := strings.Replace(jsonEncode(t, stringsToAny(validGhostBusFields())), `"1754809200000"`, `9007199254740993.0`, 1)
+	rec := ghostBusPost(t, h, "application/json", body)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422; body = %s; created = %+v", rec.Code, rec.Body.String(), repo.created)
+	}
+	if len(repo.created) != 0 {
+		t.Fatalf("created = %v, want 0 rows stored", repo.created)
+	}
+}
