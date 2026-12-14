@@ -79,6 +79,64 @@ func (r *alertPushRepo) Create(ctx context.Context, in alertpush.NewPush, now ti
 	return alertPushFromRow(row)
 }
 
+func (r *alertPushRepo) CreateWithRegionalLimit(ctx context.Context, in alertpush.NewPush, limit int64, now time.Time) (alertpush.Push, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return alertpush.Push{}, fmt.Errorf("sqlite: create alert push: begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	q := r.q.WithTx(tx)
+	count, err := q.CountReachingAllPushesSince(ctx, gen.CountReachingAllPushesSinceParams{
+		RegionID: in.RegionID,
+		Since:    now.Add(-time.Hour).Unix(),
+	})
+	if err != nil {
+		return alertpush.Push{}, fmt.Errorf("sqlite: count region %d pushes: %w", in.RegionID, err)
+	}
+	if count >= limit {
+		return alertpush.Push{}, fmt.Errorf(
+			"sqlite: region %d hourly push limit reached: %w",
+			in.RegionID,
+			alertpush.ErrCooldown,
+		)
+	}
+	msgs, err := json.Marshal(in.Messages)
+	if err != nil {
+		return alertpush.Push{}, fmt.Errorf("sqlite: encode alert push messages: %w", err)
+	}
+	row, err := q.CreateAlertPush(ctx, gen.CreateAlertPushParams{
+		AlertID:   in.AlertID,
+		RegionID:  in.RegionID,
+		Audience:  string(in.Audience),
+		Messages:  string(msgs),
+		CreatedAt: now.Unix(),
+		UpdatedAt: now.Unix(),
+	})
+	if err != nil {
+		if isUniqueViolation(err, "alert_pushes.alert_id") {
+			return alertpush.Push{}, fmt.Errorf(
+				"sqlite: create alert push for alert %d: %w",
+				in.AlertID,
+				alertpush.ErrInFlight,
+			)
+		}
+		return alertpush.Push{}, fmt.Errorf(
+			"sqlite: create alert push for alert %d: %w",
+			in.AlertID,
+			err,
+		)
+	}
+	push, err := alertPushFromRow(row)
+	if err != nil {
+		return alertpush.Push{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return alertpush.Push{}, fmt.Errorf("sqlite: commit alert push transaction: %w", err)
+	}
+	return push, nil
+}
+
 func (r *alertPushRepo) Get(ctx context.Context, id int64) (alertpush.Push, error) {
 	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {

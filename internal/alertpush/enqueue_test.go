@@ -23,6 +23,129 @@ type fixture struct {
 	enq   *alertpush.Enqueuer
 }
 
+type synchronizedCountRepo struct {
+	alertpush.Repository
+	arrived chan struct{}
+	release chan struct{}
+}
+
+func (r *synchronizedCountRepo) CountReachingAllSince(ctx context.Context, regionID int64, since time.Time) (int64, error) {
+	n, err := r.Repository.CountReachingAllSince(ctx, regionID, since)
+	if err != nil {
+		return 0, err
+	}
+	r.arrived <- struct{}{}
+	<-r.release
+	return n, nil
+}
+
+func (r *synchronizedCountRepo) CreateWithRegionalLimit(ctx context.Context, in alertpush.NewPush, limit int64, now time.Time) (alertpush.Push, error) {
+	r.arrived <- struct{}{}
+	<-r.release
+
+	repo, ok := r.Repository.(interface {
+		CreateWithRegionalLimit(context.Context, alertpush.NewPush, int64, time.Time) (alertpush.Push, error)
+	})
+	if !ok {
+		return alertpush.Push{}, errors.New("repository does not support regional limit")
+	}
+
+	return repo.CreateWithRegionalLimit(ctx, in, limit, now)
+}
+
+func TestEnqueueRegionalLimitConcurrent(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.register(t, "tok", false)
+	// Seed 19 qualifying pushes directly into SQLite.
+	for i := 0; i < 19; i++ {
+		a := f.alert(t, true, false)
+		_, err := f.store.AlertPushes().Create(
+			ctx,
+			alertpush.NewPush{
+				AlertID:  a.ID,
+				RegionID: 1,
+				Audience: alertpush.AudienceAll,
+				Messages: alertpush.BuildMessages(a),
+			},
+			base,
+		)
+		if err != nil {
+			t.Fatalf("seed push %d: %v", i, err)
+		}
+	}
+	a1 := f.alert(t, true, false)
+	a2 := f.alert(t, true, false)
+	repo := &synchronizedCountRepo{
+		Repository: f.store.AlertPushes(),
+		arrived:    make(chan struct{}, 2),
+		release:    make(chan struct{}),
+	}
+	enq := &alertpush.Enqueuer{
+		Repo:              repo,
+		Alerts:            f.store.Alerts(),
+		PushRegs:          f.store.PushRegs(),
+		RegionHourlyLimit: 20,
+	}
+	type result struct {
+		err error
+	}
+
+	results := make(chan result, 2)
+	// Start two concurrent enqueue requests.
+	for _, alertID := range []int64{a1.ID, a2.ID} {
+		go func(id int64) {
+			_, err := enq.Enqueue(
+				ctx,
+				id,
+				alertpush.AudienceAll,
+				nil,
+				base,
+			)
+			results <- result{err: err}
+		}(alertID)
+	}
+	// Wait until both requests reach the quota-check synchronization point.
+	for i := 0; i < 2; i++ {
+		select {
+		case <-repo.arrived:
+		case <-time.After(5 * time.Second):
+			close(repo.release)
+			t.Fatal("timed out waiting for concurrent count queries")
+		}
+	}
+	close(repo.release)
+	successes := 0
+	cooldowns := 0
+	for i := 0; i < 2; i++ {
+		r := <-results
+
+		switch {
+		case r.err == nil:
+			successes++
+		case errors.Is(r.err, alertpush.ErrCooldown):
+			cooldowns++
+		default:
+			t.Fatalf("unexpected enqueue error: %v", r.err)
+		}
+	}
+	if successes != 1 || cooldowns != 1 {
+		t.Fatalf(
+			"expected 1 success and 1 cooldown; got %d successes and %d cooldowns",
+			successes,
+			cooldowns,
+		)
+	}
+	// Verify the regional count is exactly 20.
+	count, err := f.store.AlertPushes().CountReachingAllSince(ctx, 1, base.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 20 {
+		t.Fatalf("expected 20 qualifying pushes, got %d", count)
+	}
+}
+
 func newFixture(t *testing.T) fixture {
 	t.Helper()
 	store := sqlitetest.Open(t)
