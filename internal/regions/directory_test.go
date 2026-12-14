@@ -1,10 +1,12 @@
 package regions_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -470,4 +472,66 @@ func TestFetch_SkipsTypeMismatchedEntriesKeepsValid(t *testing.T) {
 			t.Fatal("Fetch succeeded on non-array data.list, want error")
 		}
 	})
+}
+
+func TestFetch_LogsSkippedEntries(t *testing.T) {
+	t.Parallel()
+
+	body := `{"data":{"list":[
+		{"id":"wrong-type","regionName":"Malformed","obaBaseUrl":"https://example.org/","active":true},
+		{"id":-5,"regionName":"Negative","obaBaseUrl":"https://example.org/","active":true},
+		{"id":20,"regionName":"Good Twenty","obaBaseUrl":"https://example.org/twenty/","active":true}
+	]}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+
+	var logBuf bytes.Buffer
+	opts := testOptions()
+	opts.Logger = slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	got, err := regions.NewClient(srv.URL, opts).Fetch(context.Background())
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if len(got) != 1 || got[0].ID != 20 {
+		t.Fatalf("got = %+v, want region 20", got)
+	}
+
+	logs := logBuf.String()
+	for _, want := range []string{
+		"skipped malformed directory entry",
+		"index=0",
+		"skipped invalid directory entry",
+		"index=1",
+		"id=-5",
+		"level=WARN",
+		"regions: directory fetch completed with skipped entries",
+		"kept=1",
+		"skipped=2",
+	} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("logs missing %q:\n%s", want, logs)
+		}
+	}
+
+	// Verify the summary is still emitted at the default Info level.
+	var infoBuf bytes.Buffer
+	infoOpts := testOptions()
+	infoOpts.Logger = slog.New(slog.NewTextHandler(&infoBuf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	if _, err := regions.NewClient(srv.URL, infoOpts).Fetch(context.Background()); err != nil {
+		t.Fatalf("Fetch (info level): %v", err)
+	}
+	infoLogs := infoBuf.String()
+	for _, want := range []string{
+		"level=WARN",
+		"regions: directory fetch completed with skipped entries",
+		"kept=1",
+		"skipped=2",
+	} {
+		if !strings.Contains(infoLogs, want) {
+			t.Errorf("info-level logs missing %q:\n%s", want, infoLogs)
+		}
+	}
 }

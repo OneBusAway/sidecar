@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/url"
@@ -46,6 +47,10 @@ type ClientOptions struct {
 	// Timeout. Tests supply this to point at an httptest server; production
 	// callers normally leave it nil.
 	HTTPClient *http.Client
+
+	// Logger receives debug entries when a malformed or invalid directory row
+	// is skipped during Fetch. Nil defaults to slog.Default().
+	Logger *slog.Logger
 }
 
 // DefaultClientOptions are sized for the real directory (~100 KB, ~50
@@ -66,9 +71,10 @@ func DefaultClientOptions() ClientOptions {
 
 // Client fetches and validates the regions directory document.
 type Client struct {
-	url  string
-	opts ClientOptions
-	http *http.Client
+	url    string
+	opts   ClientOptions
+	http   *http.Client
+	logger *slog.Logger
 }
 
 // NewClient builds a Client for the directory document at url. If
@@ -78,7 +84,11 @@ func NewClient(url string, opts ClientOptions) *Client {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: opts.Timeout}
 	}
-	return &Client{url: url, opts: opts, http: httpClient}
+	logger := opts.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Client{url: url, opts: opts, http: httpClient, logger: logger}
 }
 
 // directoryResponse is the top-level shape of regions-v3.json:
@@ -161,16 +171,33 @@ func (c *Client) Fetch(ctx context.Context) ([]Region, error) {
 
 	seen := make(map[int64]bool, len(doc.Data.List))
 	out := make([]Region, 0, len(doc.Data.List))
-	for _, raw := range doc.Data.List {
+	skipped := 0
+	for i, raw := range doc.Data.List {
 		var e directoryEntry
 		if entryErr := json.Unmarshal(raw, &e); entryErr != nil {
+			skipped++
+			c.logger.DebugContext(ctx, "regions: skipped malformed directory entry",
+				slog.Int("index", i),
+				slog.String("error", entryErr.Error()),
+			)
 			continue
 		}
 		reg, ok := c.validate(e, seen)
 		if !ok {
+			skipped++
+			c.logger.DebugContext(ctx, "regions: skipped invalid directory entry",
+				slog.Int("index", i),
+				slog.Int64("id", e.ID),
+			)
 			continue
 		}
 		out = append(out, reg)
+	}
+	if skipped > 0 {
+		c.logger.WarnContext(ctx, "regions: directory fetch completed with skipped entries",
+			slog.Int("kept", len(out)),
+			slog.Int("skipped", skipped),
+		)
 	}
 	return out, nil
 }

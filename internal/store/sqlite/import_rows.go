@@ -39,12 +39,9 @@ func validateRiderRows(doc *export.Document) error {
 	}
 	for _, p := range doc.PushRegistrations {
 		// The token is a secret; name the row by its suffix only so short tokens
-		// are never echoed in full (deliveries.TokenSuffix caps <=8-byte tokens at
-		// half length).
+		// are never echoed in full (deliveries.TokenSuffix caps <=8-character
+		// tokens at half length).
 		row := fmt.Sprintf("push registration …%s", deliveries.TokenSuffix(p.Token))
-		if strings.TrimSpace(p.Token) == "" {
-			return fmt.Errorf("export: %s: token must not be empty", row)
-		}
 		if err := maxBytes(row, "token", p.Token, pushreg.MaxTokenLen); err != nil {
 			return err
 		}

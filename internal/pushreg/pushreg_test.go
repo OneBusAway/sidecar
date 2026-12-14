@@ -38,16 +38,17 @@ func TestUpsertValidate(t *testing.T) {
 
 	oversized := strings.Repeat("x", pushreg.MaxTokenLen+1)
 	invalid := []struct {
-		name string
-		up   pushreg.Upsert
+		name            string
+		up              pushreg.Upsert
+		wantErrContains string
 	}{
-		{"empty token", pushreg.Upsert{RegionID: 1, Token: "", OperatingSystem: pushreg.OSIOS}},
-		{"whitespace-only token", pushreg.Upsert{RegionID: 1, Token: "   ", OperatingSystem: pushreg.OSIOS}},
-		{"tab and newline token", pushreg.Upsert{RegionID: 1, Token: "\t\n", OperatingSystem: pushreg.OSAndroid}},
-		{"oversized token", pushreg.Upsert{RegionID: 1, Token: oversized, OperatingSystem: pushreg.OSIOS}},
-		{"empty os", pushreg.Upsert{RegionID: 1, Token: "secret-tok", OperatingSystem: ""}},
-		{"unknown os", pushreg.Upsert{RegionID: 1, Token: "secret-tok", OperatingSystem: "windows"}},
-		{"uppercase os", pushreg.Upsert{RegionID: 1, Token: "secret-tok", OperatingSystem: "IOS"}},
+		{"empty token", pushreg.Upsert{RegionID: 1, Token: "", OperatingSystem: pushreg.OSIOS}, ""},
+		{"whitespace-only token", pushreg.Upsert{RegionID: 1, Token: "   ", OperatingSystem: pushreg.OSIOS}, "whitespace-only"},
+		{"tab and newline token", pushreg.Upsert{RegionID: 1, Token: "\t\n", OperatingSystem: pushreg.OSAndroid}, "whitespace-only"},
+		{"oversized token", pushreg.Upsert{RegionID: 1, Token: oversized, OperatingSystem: pushreg.OSIOS}, ""},
+		{"empty os", pushreg.Upsert{RegionID: 1, Token: "secret-tok", OperatingSystem: ""}, ""},
+		{"unknown os", pushreg.Upsert{RegionID: 1, Token: "secret-tok", OperatingSystem: "windows"}, ""},
+		{"uppercase os", pushreg.Upsert{RegionID: 1, Token: "secret-tok", OperatingSystem: "IOS"}, ""},
 	}
 	for _, tc := range invalid {
 		t.Run(tc.name, func(t *testing.T) {
@@ -58,6 +59,9 @@ func TestUpsertValidate(t *testing.T) {
 			}
 			if tc.up.Token != "" && strings.Contains(err.Error(), tc.up.Token) {
 				t.Errorf("Validate error echoed secret token: %v", err)
+			}
+			if tc.wantErrContains != "" && !strings.Contains(err.Error(), tc.wantErrContains) {
+				t.Errorf("Validate(%q) error = %q, want %q", tc.name, err.Error(), tc.wantErrContains)
 			}
 		})
 	}

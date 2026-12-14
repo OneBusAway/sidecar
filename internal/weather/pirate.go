@@ -128,9 +128,6 @@ func (w *pirateWeather) Fetch(ctx context.Context, at regions.LatLon) (Snapshot,
 		}
 		return Snapshot{}, errors.New("weather: reading provider response failed")
 	}
-	if int64(len(body)) > maxBody {
-		return Snapshot{}, fmt.Errorf("weather: provider response exceeds %d bytes: %w", maxBody, httpx.ErrResponseTooLarge)
-	}
 
 	var out pirateResponse
 	if err := json.Unmarshal(body, &out); err != nil {

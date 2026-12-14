@@ -194,7 +194,8 @@ type SummaryInputs struct {
 }
 
 // TokenSuffix is the last tokenSuffixLen characters (Unicode scalar values)
-// of a push token, guaranteed valid UTF-8. A token no longer than that (no
+// of a push token, guaranteed valid UTF-8 (a run of invalid bytes collapses
+// to a single U+FFFD replacement character). A token no longer than that (no
 // real APNs or FCM token is) yields half of itself rounded down, so the
 // suffix can never be the whole token.
 func TokenSuffix(token string) string {
