@@ -84,6 +84,7 @@ func (r *alertPushRepo) CreateWithRegionalLimit(ctx context.Context, in alertpus
 	if err != nil {
 		return alertpush.Push{}, fmt.Errorf("sqlite: create alert push: begin transaction: %w", err)
 	}
+	//nolint:errcheck // rollback after a successful commit is a documented no-op; the error is expected and safe to ignore
 	defer func() { _ = tx.Rollback() }()
 
 	q := r.q.WithTx(tx)
