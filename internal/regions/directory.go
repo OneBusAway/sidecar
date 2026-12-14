@@ -194,7 +194,7 @@ func (c *Client) Fetch(ctx context.Context) ([]Region, error) {
 		out = append(out, reg)
 	}
 	if skipped > 0 {
-		c.logger.DebugContext(ctx, "regions: directory fetch completed with skipped entries",
+		c.logger.WarnContext(ctx, "regions: directory fetch completed with skipped entries",
 			slog.Int("kept", len(out)),
 			slog.Int("skipped", skipped),
 		)

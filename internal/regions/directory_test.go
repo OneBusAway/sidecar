@@ -506,11 +506,32 @@ func TestFetch_LogsSkippedEntries(t *testing.T) {
 		"skipped invalid directory entry",
 		"index=1",
 		"id=-5",
+		"level=WARN",
+		"regions: directory fetch completed with skipped entries",
 		"kept=1",
 		"skipped=2",
 	} {
 		if !strings.Contains(logs, want) {
 			t.Errorf("logs missing %q:\n%s", want, logs)
+		}
+	}
+
+	// Verify the summary is still emitted at the default Info level.
+	var infoBuf bytes.Buffer
+	infoOpts := testOptions()
+	infoOpts.Logger = slog.New(slog.NewTextHandler(&infoBuf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	if _, err := regions.NewClient(srv.URL, infoOpts).Fetch(context.Background()); err != nil {
+		t.Fatalf("Fetch (info level): %v", err)
+	}
+	infoLogs := infoBuf.String()
+	for _, want := range []string{
+		"level=WARN",
+		"regions: directory fetch completed with skipped entries",
+		"kept=1",
+		"skipped=2",
+	} {
+		if !strings.Contains(infoLogs, want) {
+			t.Errorf("info-level logs missing %q:\n%s", want, infoLogs)
 		}
 	}
 }
