@@ -58,25 +58,71 @@ func loadAlertPushFailureReasons(ctx context.Context, q *gen.Queries, id int64) 
 	return out, nil
 }
 
-func (r *alertPushRepo) Create(ctx context.Context, in alertpush.NewPush, now time.Time) (alertpush.Push, error) {
+func createAlertPush(ctx context.Context, q *gen.Queries, in alertpush.NewPush, now time.Time) (alertpush.Push, error) {
 	msgs, err := json.Marshal(in.Messages)
 	if err != nil {
 		return alertpush.Push{}, fmt.Errorf("sqlite: encode alert push messages: %w", err)
 	}
-	row, err := r.q.CreateAlertPush(ctx, gen.CreateAlertPushParams{
-		AlertID: in.AlertID, RegionID: in.RegionID, Audience: string(in.Audience),
-		Messages: string(msgs), CreatedAt: now.Unix(), UpdatedAt: now.Unix(),
+
+	row, err := q.CreateAlertPush(ctx, gen.CreateAlertPushParams{
+		AlertID:   in.AlertID,
+		RegionID:  in.RegionID,
+		Audience:  string(in.Audience),
+		Messages:  string(msgs),
+		CreatedAt: now.Unix(),
+		UpdatedAt: now.Unix(),
 	})
+	// The partial unique index alert_pushes_inflight_idx is what makes
+	// "one in-flight push per alert" a database invariant rather than a
+	// check-then-insert race (design spec section 2.2).
 	if err != nil {
-		// The partial unique index alert_pushes_inflight_idx is what makes
-		// "one in-flight push per alert" a database invariant rather than a
-		// check-then-insert race (design spec section 2.2).
 		if isUniqueViolation(err, "alert_pushes.alert_id") {
 			return alertpush.Push{}, fmt.Errorf("sqlite: create alert push for alert %d: %w", in.AlertID, alertpush.ErrInFlight)
 		}
 		return alertpush.Push{}, fmt.Errorf("sqlite: create alert push for alert %d: %w", in.AlertID, err)
 	}
+
 	return alertPushFromRow(row)
+}
+
+func (r *alertPushRepo) Create(ctx context.Context, in alertpush.NewPush, now time.Time) (alertpush.Push, error) {
+	return createAlertPush(ctx, r.q, in, now)
+}
+
+func (r *alertPushRepo) CreateWithRegionalLimit(ctx context.Context, in alertpush.NewPush, limit int64, now time.Time) (alertpush.Push, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return alertpush.Push{}, fmt.Errorf("sqlite: create alert push: begin transaction: %w", err)
+	}
+	//nolint:errcheck // rollback after a successful commit is a documented no-op; the error is expected and safe to ignore
+	defer func() { _ = tx.Rollback() }()
+
+	q := r.q.WithTx(tx)
+	inFlight, err := q.CountInFlightAlertPushes(ctx, in.AlertID)
+	if err != nil {
+		return alertpush.Push{}, fmt.Errorf("sqlite: count in-flight alert pushes for alert %d: %w", in.AlertID, err)
+	}
+	if inFlight > 0 {
+		return alertpush.Push{}, fmt.Errorf("sqlite: create alert push for alert %d: %w", in.AlertID, alertpush.ErrInFlight)
+	}
+	count, err := q.CountReachingAllPushesSince(ctx, gen.CountReachingAllPushesSinceParams{
+		RegionID: in.RegionID,
+		Since:    now.Add(-time.Hour).Unix(),
+	})
+	if err != nil {
+		return alertpush.Push{}, fmt.Errorf("sqlite: count region %d pushes: %w", in.RegionID, err)
+	}
+	if count >= limit {
+		return alertpush.Push{}, alertpush.ErrCooldown
+	}
+	push, err := createAlertPush(ctx, q, in, now)
+	if err != nil {
+		return alertpush.Push{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return alertpush.Push{}, fmt.Errorf("sqlite: commit alert push transaction: %w", err)
+	}
+	return push, nil
 }
 
 func (r *alertPushRepo) Get(ctx context.Context, id int64) (alertpush.Push, error) {
@@ -87,7 +133,6 @@ func (r *alertPushRepo) Get(ctx context.Context, id int64) (alertpush.Push, erro
 	//nolint:errcheck // rollback after a successful commit is a documented no-op; the error is expected and safe to ignore
 	defer func() { _ = tx.Rollback() }()
 	q := r.q.WithTx(tx)
-
 	row, err := q.GetAlertPush(ctx, id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

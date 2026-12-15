@@ -2,6 +2,7 @@ package alertpush
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -33,11 +34,11 @@ type AudienceReport struct {
 
 // Enqueue validates and inserts a queued push for alertID. Errors:
 // alerts.ErrNotFound, ErrNotPublished, ErrInFlight, ErrEmptyAudience,
-// ErrInvalidAudience, ErrInvalidMessages. A test alert is always sent to
-// the test audience regardless of audience. A nil messages derives the copy
-// snapshot from the alert (BuildMessages); a non-nil one is the caller's
-// own copy, validated by ValidateMessages and stored verbatim --
-// OBACloud's copywriter output (migration design spec section 2.3).
+// ErrInvalidAudience, ErrInvalidMessages, ErrCooldown. A test alert is
+// always sent to the test audience regardless of audience. A nil messages
+// derives the copy snapshot from the alert (BuildMessages); a non-nil one
+// is the caller's own copy, validated by ValidateMessages and stored
+// verbatim -- OBACloud's copywriter output (migration design spec section 2.3).
 func (e *Enqueuer) Enqueue(ctx context.Context, alertID int64, audience Audience, messages Messages, now time.Time) (Push, error) {
 	if messages != nil {
 		if err := ValidateMessages(messages); err != nil {
@@ -87,9 +88,27 @@ func (e *Enqueuer) Enqueue(ctx context.Context, alertID int64, audience Audience
 	if messages == nil {
 		messages = BuildMessages(a)
 	}
-	return e.Repo.Create(ctx, NewPush{
+	newPush := NewPush{
 		AlertID: a.ID, RegionID: a.RegionID, Audience: audience, Messages: messages,
-	}, now)
+	}
+	var push Push
+	if audience == AudienceAll && e.RegionHourlyLimit > 0 {
+		push, err = e.Repo.CreateWithRegionalLimit(ctx, newPush, int64(e.RegionHourlyLimit), now)
+	} else {
+		push, err = e.Repo.Create(ctx, newPush, now)
+	}
+	if errors.Is(err, ErrCooldown) {
+		n, countErr := e.Repo.CountReachingAllSince(ctx, a.RegionID, now.Add(-time.Hour))
+		if countErr != nil {
+			return Push{}, fmt.Errorf("alertpush: count pushes for cooldown: %w", countErr)
+		}
+
+		return Push{}, fmt.Errorf("%w: this region has already sent %d pushes to all devices in the last hour; wait before sending another", ErrCooldown, n)
+	}
+	if err != nil {
+		return Push{}, err
+	}
+	return push, nil
 }
 
 // AudienceFor reports both audiences' sizes for alertID's region.
@@ -105,11 +124,11 @@ func (e *Enqueuer) AudienceFor(ctx context.Context, alertID int64) (AudienceRepo
 	return AudienceReport{All: counts.All, Test: counts.Test, ForcedTest: a.IsTest}, nil
 }
 
-// checkCooldown applies SC-27 to an "all" push of a: no second one for the
-// same alert within AlertSpacing of the last, and no more than
-// RegionHourlyLimit in the region per trailing hour. Only pushes that may
-// have reached a device count. The test audience never gets here: it is how
-// operators check copy, and it reaches only their own devices.
+// checkCooldown checks the per-alert AlertSpacing limit for an "all" push
+// of a. Only pushes that may have reached a device count. The test audience
+// never gets here: it is how operators check copy, and it reaches only
+// their own devices. The SC-27 regional hourly limit is enforced atomically
+// during insertion by the repository.
 func (e *Enqueuer) checkCooldown(ctx context.Context, a alerts.Alert, now time.Time) error {
 	if e.AlertSpacing > 0 {
 		prior, err := e.Repo.ListByAlert(ctx, a.ID)
@@ -121,16 +140,6 @@ func (e *Enqueuer) checkCooldown(ctx context.Context, a alerts.Alert, now time.T
 				return fmt.Errorf("%w: this alert was pushed to all devices less than %s ago; wait before sending it again",
 					ErrCooldown, e.AlertSpacing)
 			}
-		}
-	}
-	if e.RegionHourlyLimit > 0 {
-		n, err := e.Repo.CountReachingAllSince(ctx, a.RegionID, now.Add(-time.Hour))
-		if err != nil {
-			return fmt.Errorf("alertpush: count pushes for cooldown: %w", err)
-		}
-		if n >= int64(e.RegionHourlyLimit) {
-			return fmt.Errorf("%w: this region has already sent %d pushes to all devices in the last hour; wait before sending another",
-				ErrCooldown, n)
 		}
 	}
 	return nil

@@ -34,6 +34,7 @@ func RunAlertPushRepository(t *testing.T, newStore newAlertPushStoreFunc) {
 	t.Run("RecordFailureDedupsAndCounts", func(t *testing.T) { testAlertPushRecordFailure(t, newStore) })
 	t.Run("RecordFailureIsBounded", func(t *testing.T) { testAlertPushRecordFailureBounded(t, newStore) })
 	t.Run("CountReachingAllSince", func(t *testing.T) { testAlertPushCountReachingAllSince(t, newStore) })
+	t.Run("CreateWithRegionalLimit", func(t *testing.T) { testAlertPushCreateWithRegionalLimit(t, newStore) })
 	t.Run("RecordAttemptAndMarkCompleted", func(t *testing.T) { testAlertPushAttemptsAndCompletion(t, newStore) })
 	t.Run("CancelTransitions", func(t *testing.T) { testAlertPushCancel(t, newStore) })
 	t.Run("CascadesWithAlert", func(t *testing.T) { testAlertPushCascade(t, newStore) })
@@ -622,5 +623,24 @@ func testAlertPushCountReachingAllSince(t *testing.T, newStore newAlertPushStore
 	}
 	if n, err = repo.CountReachingAllSince(ctx, a.RegionID, base.Add(-3*time.Hour)); err != nil || n != 2 {
 		t.Errorf("CountReachingAllSince over 3h = %d, %v; want 2", n, err)
+	}
+}
+
+// testAlertPushCreateWithRegionalLimit verifies that alert pushes are created below
+// the regional limit, rejected when the limit is reached, and rejected as in-flight
+// duplicates regardless of the regional limit.
+func testAlertPushCreateWithRegionalLimit(t *testing.T, newStore newAlertPushStoreFunc) {
+	repo, alertsRepo, regionsRepo := newStore(t)
+	ctx := context.Background()
+	a := seedPushAlert(t, alertsRepo, regionsRepo, 1)
+	b := seedPushAlert(t, alertsRepo, regionsRepo, 1)
+	if _, err := repo.CreateWithRegionalLimit(ctx, newPushFor(a), 1, base); err != nil {
+		t.Fatalf("CreateWithRegionalLimit below limit: %v", err)
+	}
+	if _, err := repo.CreateWithRegionalLimit(ctx, newPushFor(b), 1, base.Add(time.Minute)); !errors.Is(err, alertpush.ErrCooldown) {
+		t.Errorf("CreateWithRegionalLimit at limit = %v, want ErrCooldown", err)
+	}
+	if _, err := repo.CreateWithRegionalLimit(ctx, newPushFor(a), 1, base.Add(2*time.Minute)); !errors.Is(err, alertpush.ErrInFlight) {
+		t.Errorf("CreateWithRegionalLimit duplicate = %v, want ErrInFlight", err)
 	}
 }
