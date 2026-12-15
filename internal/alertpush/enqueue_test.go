@@ -3,6 +3,7 @@ package alertpush_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -111,7 +112,7 @@ func TestEnqueueRegionalLimitConcurrent(t *testing.T) {
 		case <-repo.arrived:
 		case <-time.After(5 * time.Second):
 			close(repo.release)
-			t.Fatal("timed out waiting for concurrent count queries")
+			t.Fatal("timed out waiting for concurrent CreateWithRegionalLimit calls")
 		}
 	}
 	close(repo.release)
@@ -374,8 +375,14 @@ func TestEnqueueCooldown(t *testing.T) {
 	}
 	f.finish(t, base.Add(5*time.Minute), true)
 	c := f.alert(t, true, false)
+
+	// The cooldown error is returned in the 409 response, so keep its
+	// operator-readable message stable.
 	if _, err := f.enq.Enqueue(ctx, c.ID, alertpush.AudienceAll, nil, base.Add(6*time.Minute)); !errors.Is(err, alertpush.ErrCooldown) {
 		t.Fatalf("fourth push in the hour: err = %v, want ErrCooldown", err)
+	} else if !strings.HasPrefix(err.Error(), "push cooldown:") ||
+		!strings.Contains(err.Error(), "this region has already sent 3 pushes to all devices in the last hour; wait before sending another") {
+		t.Errorf("fourth push error = %q, want operator-readable cooldown message", err)
 	}
 	// A test alert is forced to the test audience, so it is unthrottled too.
 	ta := f.alert(t, true, true)

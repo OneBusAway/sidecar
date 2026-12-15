@@ -2,6 +2,7 @@ package alertpush
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -95,6 +96,14 @@ func (e *Enqueuer) Enqueue(ctx context.Context, alertID int64, audience Audience
 		push, err = e.Repo.CreateWithRegionalLimit(ctx, newPush, int64(e.RegionHourlyLimit), now)
 	} else {
 		push, err = e.Repo.Create(ctx, newPush, now)
+	}
+	if errors.Is(err, ErrCooldown) {
+		n, countErr := e.Repo.CountReachingAllSince(ctx, a.RegionID, now.Add(-time.Hour))
+		if countErr != nil {
+			return Push{}, fmt.Errorf("alertpush: count pushes for cooldown: %w", countErr)
+		}
+
+		return Push{}, fmt.Errorf("%w: this region has already sent %d pushes to all devices in the last hour; wait before sending another", ErrCooldown, n)
 	}
 	if err != nil {
 		return Push{}, err
