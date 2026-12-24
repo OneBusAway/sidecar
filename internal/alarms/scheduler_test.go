@@ -48,6 +48,10 @@ func (r *fakeAlarmRepo) Create(context.Context, alarms.NewAlarm, time.Time) (ala
 	return alarms.Alarm{}, errors.New("not implemented")
 }
 
+func (r *fakeAlarmRepo) CreateWithDeviceLimit(context.Context, alarms.NewAlarm, int64, time.Time) (alarms.Alarm, error) {
+	return alarms.Alarm{}, errors.New("not implemented")
+}
+
 func (r *fakeAlarmRepo) FindV1(context.Context, alarms.V1Key) (alarms.Alarm, error) {
 	return alarms.Alarm{}, alarms.ErrNotFound
 }

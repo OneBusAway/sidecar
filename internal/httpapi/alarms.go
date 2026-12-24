@@ -95,13 +95,6 @@ func (h *alarmsHandler) create(version int) http.HandlerFunc {
 				return
 			}
 		}
-		if full, capErr := h.deviceAtCap(r.Context(), userPushID); capErr != nil {
-			writeServerError(r.Context(), w, h.deps.Logger, region.ID, "count device alarms", sanitizeToken(capErr, userPushID))
-			return
-		} else if full {
-			w.WriteHeader(http.StatusTooManyRequests)
-			return
-		}
 
 		message := h.composeMessage(r.Context(), region, stopID, tripID, serviceDate, vehicleID, stopSeq, secondsBefore)
 
@@ -110,14 +103,19 @@ func (h *alarmsHandler) create(version int) http.HandlerFunc {
 			writeServerError(r.Context(), w, h.deps.Logger, region.ID, "mint alarm token", err)
 			return
 		}
-		created, err := h.deps.Alarms.Create(r.Context(), alarms.NewAlarm{
+		created, err := h.deps.Alarms.CreateWithDeviceLimit(r.Context(), alarms.NewAlarm{
 			RegionID: region.ID, Token: token, APIVersion: version,
 			UserPushID: userPushID, OperatingSystem: os, APNSSandbox: sandbox,
 			StopID: stopID, TripID: tripID, ServiceDate: serviceDate,
 			VehicleID: vehicleID, StopSequence: stopSeq,
 			SecondsBefore: secondsBefore, Message: message,
-		}, h.deps.Now())
+		}, MaxAlarmsPerDevice, h.deps.Now())
+
 		if err != nil {
+			if errors.Is(err, alarms.ErrDeviceLimit) {
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			}
 			if version == 1 && errors.Is(err, alarms.ErrDuplicate) {
 				// Lost the race to a concurrent identical registration; the
 				// winner is the alarm this client asked for.
@@ -188,17 +186,6 @@ func alarmBoundsMessages(userPushID, stopID string, trip tripIdentity, now time.
 		msgs = append(msgs, "Service date is out of range")
 	}
 	return msgs
-}
-
-// deviceAtCap reports whether userPushID already holds MaxAlarmsPerDevice
-// live alarms. Checked after the V1 idempotency lookup, so re-POSTing an
-// alarm the device already has still answers 201.
-func (h *alarmsHandler) deviceAtCap(ctx context.Context, userPushID string) (bool, error) {
-	n, err := h.deps.Alarms.CountByUserPushID(ctx, userPushID)
-	if err != nil {
-		return false, err
-	}
-	return n >= MaxAlarmsPerDevice, nil
 }
 
 // respondExistingV1 answers a V1 registration from the idempotency key

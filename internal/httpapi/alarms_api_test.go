@@ -658,6 +658,12 @@ func (r erroringAlarmsRepo) Create(_ context.Context, in alarms.NewAlarm, _ time
 	}
 	return alarms.Alarm{}, fmt.Errorf("constraint failed: token=%s user_push_id=%s", in.Token, in.UserPushID)
 }
+func (r erroringAlarmsRepo) CreateWithDeviceLimit(_ context.Context, in alarms.NewAlarm, _ int64, _ time.Time) (alarms.Alarm, error) {
+	if r.lastCreateToken != nil {
+		*r.lastCreateToken = in.Token
+	}
+	return alarms.Alarm{}, fmt.Errorf("constraint failed: token=%s user_push_id=%s", in.Token, in.UserPushID)
+}
 func (erroringAlarmsRepo) FindV1(context.Context, alarms.V1Key) (alarms.Alarm, error) {
 	return alarms.Alarm{}, alarms.ErrNotFound
 }
