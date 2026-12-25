@@ -357,6 +357,16 @@ func TestServiceNoProviderReturnsErrNoProviderWithoutCaching(t *testing.T) {
 	}
 }
 
+func newStaticPirateWeather(t *testing.T, body string) *pirateWeather {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	return newPirateWeatherWithBase(srv.URL, sentinelKey, srv.Client(), fixedNow)
+}
+
 func TestPirateWeatherRejectsMissingCurrentObservation(t *testing.T) {
 	t.Parallel()
 
@@ -372,14 +382,7 @@ func TestPirateWeatherRejectsMissingCurrentObservation(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(tc.body))
-			}))
-			defer srv.Close()
-
-			p := newPirateWeatherWithBase(srv.URL, sentinelKey, srv.Client(), fixedNow)
-			_, err := p.Fetch(context.Background(), regions.LatLon{Lat: 1, Lon: 2})
+			_, err := newStaticPirateWeather(t, tc.body).Fetch(context.Background(), regions.LatLon{Lat: 1, Lon: 2})
 			if err == nil {
 				t.Fatalf("Fetch(%s) returned nil error, want error", tc.body)
 			}
@@ -393,13 +396,7 @@ func TestPirateWeatherRejectsMissingCurrentObservation(t *testing.T) {
 func TestPirateWeatherPreservesZeroTemperatureAndEmptyForecasts(t *testing.T) {
 	t.Parallel()
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"currently":{"time":1767980400,"temperature":0,"apparentTemperature":0,"windSpeed":0},"hourly":{"data":[]},"daily":{"data":[]}}`))
-	}))
-	defer srv.Close()
-
-	p := newPirateWeatherWithBase(srv.URL, sentinelKey, srv.Client(), fixedNow)
+	p := newStaticPirateWeather(t, `{"currently":{"time":1767980400,"temperature":0,"apparentTemperature":0,"windSpeed":0},"hourly":{"data":[]},"daily":{"data":[]}}`)
 	got, err := p.Fetch(context.Background(), regions.LatLon{Lat: 1, Lon: 2})
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
