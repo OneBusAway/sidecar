@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/OneBusAway/sidecar/internal/jsonnum"
 )
 
 // requestBodyLimit caps every rider-facing POST/DELETE body this package
@@ -86,29 +88,24 @@ func parseRequestParams(w http.ResponseWriter, r *http.Request, maxBytes int64) 
 	return params{m: m}, nil
 }
 
-// parseJSONNumberInt64 parses a JSON number token into an exact int64. Plain
-// integer tokens parse directly via strconv.ParseInt (accurate across the full
-// int64 range). Decimal or exponent tokens only fall back to float64 within
-// float64's exact integer range (|f| < 2^53) so numbers >= 2^53 or <= -2^53
-// cannot silently round onto an adjacent int64.
+const maxSafeJSONInt int64 = (1 << 53) - 1
+
+// parseJSONNumberInt64 parses a JSON number token into an exact int64 without
+// passing through float64 conversion, so fractional numbers near integers or
+// subnormal exponents (such as 1.0000000000000001 or 1e-400) never round to an
+// integer. Plain integer tokens work across the full int64 range; decimal or
+// exponent tokens are also bounded below 2^53 so float-serializing senders
+// cannot silently alias distinct integers.
 func parseJSONNumberInt64(t json.Number) (int64, bool) {
 	s := t.String()
-	// Prefer exact integer parsing to avoid float64 rounding above 2^53.
-	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
-		return n, true
-	}
-	// Plain integer token that doesn't fit int64 is out of range; don't
-	// fall back to float64 or it will round and accept wrong values.
-	if !strings.ContainsAny(s, ".eE") {
+	n, ok := jsonnum.ParseInt64(s)
+	if !ok {
 		return 0, false
 	}
-	// Whole-number floats like 5.0 or 1e3 are safe only below 2^53; at or
-	// beyond +-2^53, distinct numbers collapse onto one float64.
-	f, err := t.Float64()
-	if err != nil || f != math.Trunc(f) || math.Abs(f) >= 1<<53 {
+	if strings.ContainsAny(s, ".eE") && (n > maxSafeJSONInt || n < -maxSafeJSONInt) {
 		return 0, false
 	}
-	return int64(f), true
+	return n, true
 }
 
 func (p params) str(key string) (string, bool) {
