@@ -1,6 +1,9 @@
 package regions
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func TestComputeCentroid(t *testing.T) {
 	tests := []struct {
@@ -93,6 +96,36 @@ func TestComputeCentroid(t *testing.T) {
 			},
 			want: &LatLon{Lat: 10, Lon: 20},
 		},
+		{
+			// Two equally weighted coverage boxes spanning the antimeridian must
+			// average across ±180°, not across Greenwich at 0°.
+			name: "antimeridian equal weights average near 180",
+			bounds: []directoryBound{
+				{Lat: 3, Lon: 179.9, LatSpan: 0.1, LonSpan: 0.1},
+				{Lat: 3, Lon: -179.9, LatSpan: 0.1, LonSpan: 0.1},
+			},
+			want: &LatLon{Lat: 3, Lon: 180},
+		},
+		{
+			// Zero-span unweighted fallback across the antimeridian must also
+			// average across ±180°.
+			name: "antimeridian zero spans average near 180",
+			bounds: []directoryBound{
+				{Lat: 3, Lon: 179.9},
+				{Lat: 3, Lon: -179.9},
+			},
+			want: &LatLon{Lat: 3, Lon: 180},
+		},
+		{
+			// Asymmetric date-line pair: arc 179.8 -> -179.0 (+181.0) is 1.2°,
+			// midpoint at +180.4 ≡ -179.6°.
+			name: "antimeridian asymmetric pair wraps into west hemisphere",
+			bounds: []directoryBound{
+				{Lat: -17, Lon: 179.8, LatSpan: 1, LonSpan: 1},
+				{Lat: -17, Lon: -179.0, LatSpan: 1, LonSpan: 1},
+			},
+			want: &LatLon{Lat: -17, Lon: -179.6},
+		},
 	}
 
 	// 1e-9 is loose relative to float64 precision at these magnitudes (~1e-16
@@ -113,11 +146,15 @@ func TestComputeCentroid(t *testing.T) {
 			if got == nil {
 				t.Fatalf("computeCentroid = nil, want %+v", tt.want)
 			}
+			if got.Lon < -180 || got.Lon > 180 {
+				t.Errorf("Lon = %v out of [-180, 180]", got.Lon)
+			}
 			if diff := got.Lat - tt.want.Lat; diff > epsilon || diff < -epsilon {
 				t.Errorf("Lat = %v, want %v", got.Lat, tt.want.Lat)
 			}
-			if diff := got.Lon - tt.want.Lon; diff > epsilon || diff < -epsilon {
-				t.Errorf("Lon = %v, want %v", got.Lon, tt.want.Lon)
+			lonDiff := math.Remainder(got.Lon-tt.want.Lon, 360)
+			if lonDiff > epsilon || lonDiff < -epsilon {
+				t.Errorf("Lon = %v, want %v (mod 360)", got.Lon, tt.want.Lon)
 			}
 		})
 	}
