@@ -3,10 +3,18 @@ package surveys
 import (
 	"bytes"
 	"encoding/json"
-	"math"
+	"errors"
+	"io"
 	"strconv"
 	"strings"
+
+	"github.com/OneBusAway/sidecar/internal/jsonnum"
 )
+
+// maxSafeJSONInt is the largest integer magnitude (2^53 - 1) below 2^53, where
+// every JSON number remains unambiguously distinct under IEEE-754 float64
+// decoders on downstream clients.
+const maxSafeJSONInt int64 = (1 << 53) - 1
 
 // MaxAnswers caps the distinct question_ids one response may hold. The 64 KB
 // body limit bounds a single request; amends accumulate, so without this an
@@ -78,32 +86,43 @@ func ParseAnswers(raw string) ([]Answer, error) {
 	return out, nil
 }
 
-// questionID accepts a JSON number with no fractional part, or a string that
-// strconv.ParseInt accepts after trimming; anything else (absent, null, 1.5,
-// "abc") is malformed.
+// questionID accepts an integral JSON number within (-2^53, 2^53), or a string
+// that strconv.ParseInt accepts after trimming; anything else (absent, null,
+// 1.5, 1.0000000000000001, 1e-400, "abc") is malformed.
 func questionID(raw json.RawMessage) (int64, bool) {
 	if len(raw) == 0 {
 		return 0, false
 	}
-	var f float64
-	if err := json.Unmarshal(raw, &f); err == nil {
-		// From 2^53 up a float64 cannot represent every integer exactly, so
-		// the id the client meant is unknowable; reject to prevent silent
-		// corruption. 2^53 itself is excluded too: 2^53+1 decodes to it.
-		if f != math.Trunc(f) || math.Abs(f) >= 1<<53 {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return 0, false
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return 0, false
+	}
+	switch t := v.(type) {
+	case json.Number:
+		// Validate integrality directly on the raw JSON number token before any
+		// float64 conversion so values like 1.0000000000000001 or 1e-400 cannot
+		// round or underflow onto an adjacent integer. Keep the (-2^53, 2^53)
+		// bound because 2^53 and 2^53+1 collapse in float64 decoders elsewhere.
+		n, ok := jsonnum.ParseInt64(t.String())
+		if !ok || n > maxSafeJSONInt || n < -maxSafeJSONInt {
 			return 0, false
 		}
-		return int64(f), true
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err != nil {
+		return n, true
+	case string:
+		n, err := strconv.ParseInt(strings.TrimSpace(t), 10, 64)
+		if err != nil {
+			return 0, false
+		}
+		return n, true
+	default:
 		return 0, false
 	}
-	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
-	if err != nil {
-		return 0, false
-	}
-	return n, true
 }
 
 // stringish coerces a JSON value to its string form: strings as-is,
