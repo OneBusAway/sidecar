@@ -83,11 +83,7 @@ func BuildSummary(counts []BucketCount, reasons, liveReasons []ReasonCount, sinc
 		if n == 0 || bucket < first || bucket > last {
 			return 0, false
 		}
-		d := uint64(bucket) - uint64(first)
-		if d >= uint64(n) {
-			return 0, false
-		}
-		return int(d), true
+		return int(uint64(bucket) - uint64(first)), true
 	}
 
 	s := Summary{

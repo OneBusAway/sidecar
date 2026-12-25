@@ -841,15 +841,16 @@ func TestImport_RejectsWhitespaceAndBlankTestDescription(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
-		name   string
-		mutate func(*export.Document)
+		name       string
+		wantSubstr string
+		mutate     func(*export.Document)
 	}{
-		{"whitespace study name", func(d *export.Document) { d.Studies[0].Name = "   " }},
-		{"whitespace survey name", func(d *export.Document) { d.Studies[0].Surveys[0].Name = "\t " }},
-		{"whitespace response user_identifier", func(d *export.Document) { d.SurveyResponses[0].UserIdentifier = "   " }},
-		{"whitespace report user_identifier", func(d *export.Document) { d.GhostBusReports[0].UserIdentifier = "   " }},
-		{"whitespace report trip_identifier", func(d *export.Document) { d.GhostBusReports[0].TripIdentifier = "\t\n" }},
-		{"test device empty description", func(d *export.Document) {
+		{"whitespace study name", "needs a positive id and a name", func(d *export.Document) { d.Studies[0].Name = "   " }},
+		{"whitespace survey name", "needs a positive id and a name", func(d *export.Document) { d.Studies[0].Surveys[0].Name = "\t " }},
+		{"whitespace response user_identifier", "needs survey_id and user_identifier", func(d *export.Document) { d.SurveyResponses[0].UserIdentifier = "   " }},
+		{"whitespace report user_identifier", "needs user_identifier and trip_identifier", func(d *export.Document) { d.GhostBusReports[0].UserIdentifier = "   " }},
+		{"whitespace report trip_identifier", "needs user_identifier and trip_identifier", func(d *export.Document) { d.GhostBusReports[0].TripIdentifier = "\t\n" }},
+		{"test device empty description", "description is required for a test device", func(d *export.Document) {
 			d.PushRegistrations = []export.PushRegistration{{
 				Token:           "tok-test-empty-desc",
 				OperatingSystem: "ios",
@@ -858,7 +859,7 @@ func TestImport_RejectsWhitespaceAndBlankTestDescription(t *testing.T) {
 				LastSeenAt:      importBase,
 			}}
 		}},
-		{"test device whitespace description", func(d *export.Document) {
+		{"test device whitespace description", "description is required for a test device", func(d *export.Document) {
 			d.PushRegistrations = []export.PushRegistration{{
 				Token:           "tok-test-blank-desc",
 				OperatingSystem: "ios",
@@ -878,11 +879,11 @@ func TestImport_RejectsWhitespaceAndBlankTestDescription(t *testing.T) {
 			doc := importDoc()
 			tc.mutate(doc)
 
-			if err := store.ValidateImport(context.Background(), doc, importBase); err == nil {
-				t.Fatalf("ValidateImport accepted %s", tc.name)
+			if err := store.ValidateImport(context.Background(), doc, importBase); err == nil || !strings.Contains(err.Error(), tc.wantSubstr) {
+				t.Fatalf("ValidateImport(%s) = %v, want substring %q", tc.name, err, tc.wantSubstr)
 			}
-			if _, err := store.Import(context.Background(), doc, importBase); err == nil {
-				t.Fatalf("Import accepted %s", tc.name)
+			if _, err := store.Import(context.Background(), doc, importBase); err == nil || !strings.Contains(err.Error(), tc.wantSubstr) {
+				t.Fatalf("Import(%s) = %v, want substring %q", tc.name, err, tc.wantSubstr)
 			}
 		})
 	}

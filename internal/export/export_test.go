@@ -252,16 +252,25 @@ func TestValidate_RejectsWhitespaceRequiredFields(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
-		name   string
-		mutate func(*export.Document)
+		name       string
+		wantSubstr string
+		mutate     func(*export.Document)
 	}{
-		{"whitespace study name", func(d *export.Document) { d.Studies[0].Name = "   \t" }},
-		{"whitespace survey name", func(d *export.Document) { d.Studies[0].Surveys[0].Name = " \n " }},
-		{"whitespace response user_identifier", func(d *export.Document) { d.SurveyResponses[0].UserIdentifier = "\t " }},
-		{"whitespace report user_identifier", func(d *export.Document) {
+		{"whitespace study name", "needs a positive id and a name", func(d *export.Document) { d.Studies[0].Name = "   \t" }},
+		{"whitespace survey name", "needs a positive id and a name", func(d *export.Document) { d.Studies[0].Surveys[0].Name = " \n " }},
+		{"empty response public_id", "public_id must be 1-64 URL-safe characters", func(d *export.Document) { d.SurveyResponses[0].PublicID = "" }},
+		{"whitespace response public_id", "public_id must be 1-64 URL-safe characters", func(d *export.Document) { d.SurveyResponses[0].PublicID = "   " }},
+		{"whitespace response user_identifier", "needs survey_id and user_identifier", func(d *export.Document) { d.SurveyResponses[0].UserIdentifier = "\t " }},
+		{"empty report public_id", "public_id must be 1-64 URL-safe characters", func(d *export.Document) {
+			d.GhostBusReports = []export.GhostBusReport{{PublicID: "", UserIdentifier: "u-1", TripIdentifier: "t-1", SnapshotStatus: "pending"}}
+		}},
+		{"whitespace report public_id", "public_id must be 1-64 URL-safe characters", func(d *export.Document) {
+			d.GhostBusReports = []export.GhostBusReport{{PublicID: "\t ", UserIdentifier: "u-1", TripIdentifier: "t-1", SnapshotStatus: "pending"}}
+		}},
+		{"whitespace report user_identifier", "needs user_identifier and trip_identifier", func(d *export.Document) {
 			d.GhostBusReports = []export.GhostBusReport{{PublicID: "gb-1", UserIdentifier: " \t ", TripIdentifier: "t-1", SnapshotStatus: "pending"}}
 		}},
-		{"whitespace report trip_identifier", func(d *export.Document) {
+		{"whitespace report trip_identifier", "needs user_identifier and trip_identifier", func(d *export.Document) {
 			d.GhostBusReports = []export.GhostBusReport{{PublicID: "gb-1", UserIdentifier: "u-1", TripIdentifier: "   ", SnapshotStatus: "pending"}}
 		}},
 	}
@@ -271,8 +280,9 @@ func TestValidate_RejectsWhitespaceRequiredFields(t *testing.T) {
 			t.Parallel()
 			d := validDoc()
 			tc.mutate(d)
-			if err := d.Validate(); err == nil {
-				t.Fatalf("Validate() accepted %s", tc.name)
+			err := d.Validate()
+			if err == nil || !strings.Contains(err.Error(), tc.wantSubstr) {
+				t.Fatalf("Validate(%s) = %v, want substring %q", tc.name, err, tc.wantSubstr)
 			}
 		})
 	}
