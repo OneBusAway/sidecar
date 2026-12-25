@@ -386,11 +386,11 @@ func (d *Document) validateSurvey(studyID int64, sv Survey, surveys, questions k
 func (d *Document) validateResponses() error {
 	ids := keySet{}
 	for _, r := range d.SurveyResponses {
-		if r.SurveyID <= 0 || strings.TrimSpace(r.PublicID) == "" || strings.TrimSpace(r.UserIdentifier) == "" {
-			return fmt.Errorf("export: survey response %q needs survey_id, public_id, and user_identifier", r.PublicID)
-		}
 		if !publicIDPattern.MatchString(r.PublicID) {
 			return fmt.Errorf("export: survey response %.80q: public_id must be 1-64 URL-safe characters", r.PublicID)
+		}
+		if r.SurveyID <= 0 || strings.TrimSpace(r.UserIdentifier) == "" {
+			return fmt.Errorf("export: survey response %q needs survey_id and user_identifier", r.PublicID)
 		}
 		// A response can name a survey an earlier run migrated, so its
 		// survey_id is held to the floor on its own.
@@ -404,7 +404,9 @@ func (d *Document) validateResponses() error {
 	return nil
 }
 
-func pushRegistrationLabel(token string) string {
+// PushRegistrationLabel returns a log/error-safe identifier for a push
+// registration without exposing raw token prefixes or full short tokens.
+func PushRegistrationLabel(token string) string {
 	if strings.TrimSpace(token) == "" {
 		return "push registration"
 	}
@@ -415,10 +417,10 @@ func (d *Document) validateRegistrations() error {
 	tokens := make(map[string]struct{}, len(d.PushRegistrations))
 	for _, p := range d.PushRegistrations {
 		if strings.TrimSpace(p.Token) == "" || (p.OperatingSystem != "ios" && p.OperatingSystem != "android") {
-			return fmt.Errorf("export: %s needs a token and operating_system ios|android", pushRegistrationLabel(p.Token))
+			return fmt.Errorf("export: %s needs a token and operating_system ios|android", PushRegistrationLabel(p.Token))
 		}
 		if _, dup := tokens[p.Token]; dup {
-			return fmt.Errorf("export: %s appears more than once", pushRegistrationLabel(p.Token))
+			return fmt.Errorf("export: %s appears more than once", PushRegistrationLabel(p.Token))
 		}
 		tokens[p.Token] = struct{}{}
 	}
@@ -428,11 +430,11 @@ func (d *Document) validateRegistrations() error {
 func (d *Document) validateReports() error {
 	ids := keySet{}
 	for _, g := range d.GhostBusReports {
-		if strings.TrimSpace(g.PublicID) == "" || strings.TrimSpace(g.UserIdentifier) == "" || strings.TrimSpace(g.TripIdentifier) == "" {
-			return fmt.Errorf("export: ghost bus report %q needs public_id, user_identifier, and trip_identifier", g.PublicID)
-		}
 		if !publicIDPattern.MatchString(g.PublicID) {
 			return fmt.Errorf("export: ghost bus report %.80q: public_id must be 1-64 URL-safe characters", g.PublicID)
+		}
+		if strings.TrimSpace(g.UserIdentifier) == "" || strings.TrimSpace(g.TripIdentifier) == "" {
+			return fmt.Errorf("export: ghost bus report %q needs user_identifier and trip_identifier", g.PublicID)
 		}
 		if err := ids.add("ghost bus report", g.PublicID); err != nil {
 			return err

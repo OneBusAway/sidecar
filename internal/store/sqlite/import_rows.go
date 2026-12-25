@@ -7,7 +7,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/OneBusAway/sidecar/internal/deliveries"
 	"github.com/OneBusAway/sidecar/internal/export"
 	"github.com/OneBusAway/sidecar/internal/ghostbus"
 	"github.com/OneBusAway/sidecar/internal/pushreg"
@@ -38,10 +37,9 @@ func validateRiderRows(doc *export.Document) error {
 		}
 	}
 	for _, p := range doc.PushRegistrations {
-		// The token is a secret; name the row by its suffix only so short tokens
-		// are never echoed in full (deliveries.TokenSuffix caps <=8-character
-		// tokens at half length).
-		row := fmt.Sprintf("push registration …%s", deliveries.TokenSuffix(p.Token))
+		// Name the row by its redacted suffix so short or blank tokens are
+		// never echoed in full.
+		row := export.PushRegistrationLabel(p.Token)
 		if err := maxBytes(row, "token", p.Token, pushreg.MaxTokenLen); err != nil {
 			return err
 		}

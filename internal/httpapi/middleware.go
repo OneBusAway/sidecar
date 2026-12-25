@@ -34,9 +34,10 @@ const (
 // (design spec §4.4).
 //
 // The rule: if Sec-Fetch-Site is present it must be same-origin or none;
-// otherwise, if Origin is present its host must equal the request Host.
-// Requests with neither header -- curl, the CLI, any non-browser client --
-// pass, because they carry no ambient credentials an attacker could ride.
+// otherwise, if Origin is present it must carry a non-empty host that matches
+// the request Host case-insensitively (RFC 9110). Requests with neither header
+// -- curl, the CLI, any non-browser client -- pass, because they carry no
+// ambient credentials an attacker could ride.
 //
 // The Origin-vs-Host fallback requires the deployment's reverse proxy to
 // preserve the public Host header (nginx: proxy_set_header Host $host; its
