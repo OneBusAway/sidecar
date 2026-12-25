@@ -301,28 +301,73 @@ func computeCentroid(bounds []directoryBound) *LatLon {
 		return nil
 	}
 
-	var sumLat, sumLon, sumWeight float64
+	var sumWeight float64
 	for _, b := range bounds {
 		// A negative span is nonsense from upstream; clamp to zero weight
 		// rather than letting it subtract area from its neighbours.
-		w := math.Max(b.LatSpan, 0) * math.Max(b.LonSpan, 0)
-		sumLat += b.Lat * w
-		sumLon += b.Lon * w
+		w := boundArea(b)
+		if math.IsNaN(w) || math.IsInf(w, 0) {
+			return nil
+		}
 		sumWeight += w
 	}
+	if math.IsInf(sumWeight, 0) {
+		return nil
+	}
 
-	var lat, lon float64
-	if sumWeight > 0 {
-		lat, lon = sumLat/sumWeight, sumLon/sumWeight
-	} else {
-		// Every rectangle has zero area -- a region described as points.
-		// The unweighted mean is the only meaningful answer available.
-		for _, b := range bounds {
-			lat += b.Lat
-			lon += b.Lon
+	useUnweighted := sumWeight <= 0
+	var totalWeight, vecX, vecY float64
+	for _, b := range bounds {
+		w := effectiveWeight(b, useUnweighted)
+		if w == 0 {
+			continue
 		}
-		lat /= float64(len(bounds))
-		lon /= float64(len(bounds))
+		if math.IsNaN(b.Lat) || math.IsNaN(b.Lon) ||
+			b.Lat < -90 || b.Lat > 90 || b.Lon < -180 || b.Lon > 180 {
+			return nil
+		}
+		rad := b.Lon * (math.Pi / 180)
+		vecX += w * math.Cos(rad)
+		vecY += w * math.Sin(rad)
+		totalWeight += w
+	}
+	if totalWeight <= 0 || math.IsInf(totalWeight, 0) {
+		return nil
+	}
+
+	// Pick a reference meridian from the circular mean so bounds spanning the
+	// antimeridian unwrap onto one continuous interval before weighted linear
+	// averaging, preserving exact arithmetic away from the date line.
+	refLon := 0.0
+	if math.Hypot(vecX, vecY) > 1e-12*totalWeight {
+		refLon = math.Atan2(vecY, vecX) * (180 / math.Pi)
+	}
+
+	var sumLat, sumLon float64
+	for _, b := range bounds {
+		w := effectiveWeight(b, useUnweighted)
+		if w == 0 {
+			continue
+		}
+		lon := b.Lon
+		if diff := refLon - lon; diff > 180 {
+			lon += 360
+		} else if diff < -180 {
+			lon -= 360
+		}
+		sumLat += b.Lat * w
+		sumLon += lon * w
+	}
+
+	lat := sumLat / totalWeight
+	lon := sumLon / totalWeight
+	if lon > 180 {
+		lon -= 360
+	} else if lon < -180 {
+		lon += 360
+	}
+	if lon == 0 {
+		lon = 0 // avoid returning -0
 	}
 
 	if math.IsNaN(lat) || math.IsNaN(lon) ||
@@ -330,4 +375,15 @@ func computeCentroid(bounds []directoryBound) *LatLon {
 		return nil
 	}
 	return &LatLon{Lat: lat, Lon: lon}
+}
+
+func boundArea(b directoryBound) float64 {
+	return math.Max(b.LatSpan, 0) * math.Max(b.LonSpan, 0)
+}
+
+func effectiveWeight(b directoryBound, useUnweighted bool) float64 {
+	if useUnweighted {
+		return 1
+	}
+	return boundArea(b)
 }
