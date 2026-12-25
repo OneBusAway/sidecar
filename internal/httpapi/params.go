@@ -88,8 +88,6 @@ func parseRequestParams(w http.ResponseWriter, r *http.Request, maxBytes int64) 
 	return params{m: m}, nil
 }
 
-const maxSafeJSONInt int64 = (1 << 53) - 1
-
 // parseJSONNumberInt64 parses a JSON number token into an exact int64 without
 // passing through float64 conversion, so fractional numbers near integers or
 // subnormal exponents (such as 1.0000000000000001 or 1e-400) never round to an
@@ -102,7 +100,7 @@ func parseJSONNumberInt64(t json.Number) (int64, bool) {
 	if !ok {
 		return 0, false
 	}
-	if strings.ContainsAny(s, ".eE") && (n > maxSafeJSONInt || n < -maxSafeJSONInt) {
+	if strings.ContainsAny(s, ".eE") && (n > jsonnum.MaxSafeInt || n < -jsonnum.MaxSafeInt) {
 		return 0, false
 	}
 	return n, true

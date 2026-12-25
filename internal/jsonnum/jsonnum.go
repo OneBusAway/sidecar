@@ -7,67 +7,99 @@ import (
 	"strings"
 )
 
+// MaxSafeInt is the largest integer magnitude (2^53 - 1) below 2^53, where
+// every JSON number remains unambiguously distinct under IEEE-754 float64
+// decoders.
+const MaxSafeInt int64 = (1 << 53) - 1
+
+type numberParts struct {
+	neg           bool
+	intPart       string
+	fracPart      string
+	exp           int64
+	expOutOfRange bool
+}
+
 // ParseInt64 parses an RFC 8259 JSON number token into an exact int64 without
 // float64 conversion. Fractional numbers (including values within 1 ulp of an
 // integer or subnormal exponents such as "1e-400") and values outside the signed
 // 64-bit integer range return (0, false), while integral forms (such as "21.0",
 // "1e3", or "0e-400") succeed when exact.
 func ParseInt64(token string) (int64, bool) {
-	if token == "" {
+	parts, ok := splitJSONNumber(token)
+	if !ok {
 		return 0, false
 	}
-	neg := false
+	firstNZ, lastNZ := nonZeroSpan(parts.intPart, parts.fracPart)
+	if firstNZ < 0 {
+		return 0, true
+	}
+	if parts.expOutOfRange {
+		return 0, false
+	}
+	scale, ok := intScale(parts, firstNZ, lastNZ)
+	if !ok {
+		return 0, false
+	}
+	return buildScaledInt64(parts, firstNZ, lastNZ, scale)
+}
+
+func splitJSONNumber(token string) (numberParts, bool) {
+	var p numberParts
+	if token == "" {
+		return p, false
+	}
 	if token[0] == '-' {
-		neg = true
+		p.neg = true
 		token = token[1:]
 		if token == "" {
-			return 0, false
+			return p, false
 		}
 	}
 
 	mantissa := token
-	expStr := ""
-	hasExp := false
 	if i := strings.IndexAny(token, "eE"); i >= 0 {
 		mantissa = token[:i]
-		expStr = token[i+1:]
-		hasExp = true
+		var expOK bool
+		p.exp, p.expOutOfRange, expOK = parseExponent(token[i+1:])
+		if !expOK {
+			return p, false
+		}
 	}
 
-	intPart := mantissa
-	fracPart := ""
+	p.intPart, p.fracPart = mantissa, ""
 	if dot := strings.IndexByte(mantissa, '.'); dot >= 0 {
-		intPart = mantissa[:dot]
-		fracPart = mantissa[dot+1:]
-		if fracPart == "" {
-			return 0, false
+		p.intPart = mantissa[:dot]
+		p.fracPart = mantissa[dot+1:]
+		if p.fracPart == "" {
+			return p, false
 		}
 	}
-	if intPart == "" || (len(intPart) > 1 && intPart[0] == '0') || !allDigits(intPart) || !allDigits(fracPart) {
-		return 0, false
+	if !validMantissa(p.intPart, p.fracPart) {
+		return p, false
 	}
+	return p, true
+}
 
-	var exp int64
-	expOutOfRange := false
-	if hasExp {
-		if !isSignedDigits(expStr) {
-			return 0, false
-		}
-		var err error
-		exp, err = strconv.ParseInt(expStr, 10, 64)
-		if err != nil {
-			expOutOfRange = true
-		}
+func parseExponent(expStr string) (exp int64, outOfRange, ok bool) {
+	if !isSignedDigits(expStr) {
+		return 0, false, false
 	}
+	val, err := strconv.ParseInt(expStr, 10, 64)
+	if err != nil {
+		return 0, true, true
+	}
+	return val, false, true
+}
 
-	firstNZ, lastNZ := nonZeroSpan(intPart, fracPart)
-	if firstNZ < 0 {
-		return 0, true
+func validMantissa(intPart, fracPart string) bool {
+	if intPart == "" || (len(intPart) > 1 && intPart[0] == '0') {
+		return false
 	}
-	if expOutOfRange {
-		return 0, false
-	}
+	return allDigits(intPart) && allDigits(fracPart)
+}
 
+func intScale(p numberParts, firstNZ, lastNZ int) (int64, bool) {
 	sigLen := lastNZ - firstNZ + 1
 	if sigLen > 19 {
 		return 0, false
@@ -75,26 +107,29 @@ func ParseInt64(token string) (int64, bool) {
 	// Any non-zero value with exp < -len(intPart) has magnitude strictly < 1
 	// and cannot be an integer; exp > 20 + len(fracPart) is >= 10^21 and
 	// overflows int64.
-	if exp < -int64(len(intPart)) || exp > int64(20)+int64(len(fracPart)) {
+	if p.exp < -int64(len(p.intPart)) || p.exp > int64(20)+int64(len(p.fracPart)) {
 		return 0, false
 	}
-	scale := exp + int64(len(intPart)) - int64(lastNZ+1)
+	scale := p.exp + int64(len(p.intPart)) - int64(lastNZ+1)
 	if scale < 0 || scale > 19 || int64(sigLen)+scale > 19 {
 		return 0, false
 	}
+	return scale, true
+}
 
+func buildScaledInt64(p numberParts, firstNZ, lastNZ int, scale int64) (int64, bool) {
 	var buf [21]byte
 	pos := 0
-	if neg {
+	if p.neg {
 		buf[pos] = '-'
 		pos++
 	}
-	totalIntLen := len(intPart)
+	totalIntLen := len(p.intPart)
 	for i := firstNZ; i <= lastNZ; i++ {
 		if i < totalIntLen {
-			buf[pos] = intPart[i]
+			buf[pos] = p.intPart[i]
 		} else {
-			buf[pos] = fracPart[i-totalIntLen]
+			buf[pos] = p.fracPart[i-totalIntLen]
 		}
 		pos++
 	}

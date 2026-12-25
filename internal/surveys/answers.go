@@ -11,11 +11,6 @@ import (
 	"github.com/OneBusAway/sidecar/internal/jsonnum"
 )
 
-// maxSafeJSONInt is the largest integer magnitude (2^53 - 1) below 2^53, where
-// every JSON number remains unambiguously distinct under IEEE-754 float64
-// decoders on downstream clients.
-const maxSafeJSONInt int64 = (1 << 53) - 1
-
 // MaxAnswers caps the distinct question_ids one response may hold. The 64 KB
 // body limit bounds a single request; amends accumulate, so without this an
 // unauthenticated caller could grow one row without limit (design spec §2.6).
@@ -110,7 +105,7 @@ func questionID(raw json.RawMessage) (int64, bool) {
 		// round or underflow onto an adjacent integer. Keep the (-2^53, 2^53)
 		// bound because 2^53 and 2^53+1 collapse in float64 decoders elsewhere.
 		n, ok := jsonnum.ParseInt64(t.String())
-		if !ok || n > maxSafeJSONInt || n < -maxSafeJSONInt {
+		if !ok || n > jsonnum.MaxSafeInt || n < -jsonnum.MaxSafeInt {
 			return 0, false
 		}
 		return n, true
