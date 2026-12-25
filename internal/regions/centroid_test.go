@@ -126,6 +126,72 @@ func TestComputeCentroid(t *testing.T) {
 			},
 			want: &LatLon{Lat: -17, Lon: -179.6},
 		},
+		{
+			name: "NaN bound weight returns nil",
+			bounds: []directoryBound{
+				{Lat: 10, Lon: 20, LatSpan: math.NaN(), LonSpan: 1},
+				{Lat: 10, Lon: 21, LatSpan: 1, LonSpan: 1},
+			},
+			want: nil,
+		},
+		{
+			name: "Inf bound weight returns nil",
+			bounds: []directoryBound{
+				{Lat: 10, Lon: 20, LatSpan: math.Inf(1), LonSpan: 1},
+				{Lat: 10, Lon: 21, LatSpan: 1, LonSpan: 1},
+			},
+			want: nil,
+		},
+		{
+			name: "overflowing total weight returns nil",
+			bounds: []directoryBound{
+				{Lat: 10, Lon: 20, LatSpan: 1e308, LonSpan: 1},
+				{Lat: 10, Lon: 21, LatSpan: 1e308, LonSpan: 1},
+			},
+			want: nil,
+		},
+		{
+			name: "single out-of-range longitude among valid bounds drops centroid",
+			bounds: []directoryBound{
+				{Lat: 10, Lon: 20, LatSpan: 1, LonSpan: 1},
+				{Lat: 10, Lon: 181, LatSpan: 1, LonSpan: 1},
+			},
+			want: nil,
+		},
+		{
+			name: "single out-of-range latitude among valid bounds drops centroid",
+			bounds: []directoryBound{
+				{Lat: 10, Lon: 20, LatSpan: 1, LonSpan: 1},
+				{Lat: 91, Lon: 20, LatSpan: 1, LonSpan: 1},
+			},
+			want: nil,
+		},
+		{
+			name: "single NaN coordinate among valid bounds drops centroid",
+			bounds: []directoryBound{
+				{Lat: 10, Lon: 20, LatSpan: 1, LonSpan: 1},
+				{Lat: math.NaN(), Lon: 21, LatSpan: 1, LonSpan: 1},
+			},
+			want: nil,
+		},
+		{
+			// Equal opposing longitudes cancel on the unit circle, so the
+			// reference meridian falls back to 0° instead of failing.
+			name: "degenerate circular mean opposing weighted bounds fall back to zero",
+			bounds: []directoryBound{
+				{Lat: 10, Lon: -90, LatSpan: 1, LonSpan: 1},
+				{Lat: 10, Lon: 90, LatSpan: 1, LonSpan: 1},
+			},
+			want: &LatLon{Lat: 10, Lon: 0},
+		},
+		{
+			name: "degenerate circular mean opposing zero-span bounds fall back to zero",
+			bounds: []directoryBound{
+				{Lat: 10, Lon: -90},
+				{Lat: 10, Lon: 90},
+			},
+			want: &LatLon{Lat: 10, Lon: 0},
+		},
 	}
 
 	// 1e-9 is loose relative to float64 precision at these magnitudes (~1e-16
