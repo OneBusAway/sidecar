@@ -493,6 +493,7 @@ func TestParseRequestParams_JSONInt64Precision(t *testing.T) {
 		{"above MaxInt64", `{"n":9223372036854775808}`, 0, false, "9223372036854775808"},
 		{"below MinInt64", `{"n":-9223372036854775809}`, 0, false, "-9223372036854775809"},
 		{"fraction", `{"n":1.5}`, 0, false, "1.5"},
+		{"fractional between 2^52 and 2^53 not rounded", `{"n":4503599627370496.5}`, 0, false, "4503599627370496.5"},
 		{"fractional near 1 not rounded", `{"n":1.0000000000000001}`, 0, false, "1.0000000000000001"},
 		{"subnormal exponent not rounded to 0", `{"n":1e-400}`, 0, false, "1e-400"},
 		{"negative fractional near -1 not rounded", `{"n":-1.0000000000000001}`, 0, false, "-1.0000000000000001"},

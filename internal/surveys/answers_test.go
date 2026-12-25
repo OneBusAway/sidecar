@@ -57,6 +57,7 @@ func TestParseAnswers(t *testing.T) {
 		{"missing question_id", `[{"answer":"x"}]`, nil, surveys.ErrMalformedAnswers},
 		{"null question_id", `[{"question_id":null,"answer":"A"}]`, nil, surveys.ErrMalformedAnswers},
 		{"fractional question_id", `[{"question_id":1.5}]`, nil, surveys.ErrMalformedAnswers},
+		{"fractional id between 2^52 and 2^53", `[{"question_id":4503599627370496.5}]`, nil, surveys.ErrMalformedAnswers},
 		{"fractional id rounding to 1", `[{"question_id":1.0000000000000001,"answer":"x"}]`, nil, surveys.ErrMalformedAnswers},
 		{"subnormal id rounding to 0", `[{"question_id":1e-400,"answer":"x"}]`, nil, surveys.ErrMalformedAnswers},
 		{"negative fractional id near -1", `[{"question_id":-1.0000000000000001,"answer":"x"}]`, nil, surveys.ErrMalformedAnswers},
