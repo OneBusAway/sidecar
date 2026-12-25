@@ -356,3 +356,86 @@ func TestServiceNoProviderReturnsErrNoProviderWithoutCaching(t *testing.T) {
 		t.Errorf("err = %v, want ErrNoProvider", err)
 	}
 }
+
+func newStaticPirateWeather(t *testing.T, body string) *pirateWeather {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	return newPirateWeatherWithBase(srv.URL, sentinelKey, srv.Client(), fixedNow)
+}
+
+func TestPirateWeatherRejectsMissingCurrentObservation(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"literal null", `null`},
+		{"missing currently field", `{}`},
+		{"null currently field", `{"currently":null,"hourly":{"data":[]},"daily":{"data":[]}}`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := newStaticPirateWeather(t, tc.body).Fetch(context.Background(), regions.LatLon{Lat: 1, Lon: 2})
+			if err == nil {
+				t.Fatalf("Fetch(%s) returned nil error, want error", tc.body)
+			}
+			if errChainContains(err, sentinelKey) {
+				t.Errorf("error leaks the key: %v", err)
+			}
+		})
+	}
+}
+
+func TestPirateWeatherPreservesZeroTemperatureAndEmptyForecasts(t *testing.T) {
+	t.Parallel()
+
+	p := newStaticPirateWeather(t, `{"currently":{"time":1767980400,"temperature":0,"apparentTemperature":0,"windSpeed":0},"hourly":{"data":[]},"daily":{"data":[]}}`)
+	got, err := p.Fetch(context.Background(), regions.LatLon{Lat: 1, Lon: 2})
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if got.Current.Temperature != 0 || got.Current.Time != 1767980400 {
+		t.Errorf("Current = %+v, want zero temperature preserved at time 1767980400", got.Current)
+	}
+	if got.Hourly == nil || len(got.Hourly) != 0 {
+		t.Errorf("Hourly = %#v, want non-nil empty slice", got.Hourly)
+	}
+}
+
+func TestServiceDoesNotCacheNullProviderResponse(t *testing.T) {
+	t.Parallel()
+
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		if calls == 1 {
+			_, _ = w.Write([]byte(`null`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"currently":{"time":1767980400,"temperature":42},"hourly":{"data":[]},"daily":{"data":[]}}`))
+	}))
+	defer srv.Close()
+
+	svc := NewService(
+		newPirateWeatherWithBase(srv.URL, sentinelKey, srv.Client(), fixedNow),
+		cache.New[Snapshot](30*time.Minute, 8, 5*time.Second, fixedNow),
+	)
+	if _, err := svc.Snapshot(context.Background(), regions.LatLon{Lat: 1, Lon: 2}); err == nil {
+		t.Fatal("first Snapshot on null body succeeded, want error")
+	}
+	got, err := svc.Snapshot(context.Background(), regions.LatLon{Lat: 1, Lon: 2})
+	if err != nil {
+		t.Fatalf("second Snapshot after null failed: %v", err)
+	}
+	if calls != 2 || got.Current.Temperature != 42 {
+		t.Errorf("got calls=%d temp=%v, want calls=2 temp=42", calls, got.Current.Temperature)
+	}
+}

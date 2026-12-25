@@ -49,7 +49,7 @@ func newPirateWeatherWithBase(base, key string, httpClient *http.Client, now fun
 
 // pirateResponse is the subset of the provider's payload this sidecar uses.
 type pirateResponse struct {
-	Currently piratePoint `json:"currently"`
+	Currently *piratePoint `json:"currently"`
 	Hourly    struct {
 		Data []piratePoint `json:"data"`
 	} `json:"hourly"`
@@ -129,9 +129,12 @@ func (w *pirateWeather) Fetch(ctx context.Context, at regions.LatLon) (Snapshot,
 		return Snapshot{}, errors.New("weather: reading provider response failed")
 	}
 
-	var out pirateResponse
+	var out *pirateResponse
 	if err := json.Unmarshal(body, &out); err != nil {
 		return Snapshot{}, errors.New("weather: decoding provider response failed")
+	}
+	if out == nil || out.Currently == nil {
+		return Snapshot{}, errors.New("weather: provider response missing current conditions")
 	}
 
 	snap := Snapshot{
