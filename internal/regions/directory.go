@@ -285,46 +285,67 @@ func isUnsafeControlRune(r rune) bool {
 }
 
 // computeCentroid reduces a region's bounds rectangles to a single point: the
-// area-weighted mean of the rectangle centers.
+// area-weighted mean of the rectangle centers (falling back to the unweighted
+// mean when every rectangle has zero area).
 //
-// Area weighting is what makes the result invariant to how the bounds were
-// split -- cutting one rectangle into four quadrants leaves the centroid
-// exactly where it was. The two obvious alternatives both fail on real data:
-// the union bounding box's center is dragged into the mountains by one small
-// outlying rectangle, and the unweighted mean moves whenever an agency
-// re-describes the same coverage with more rectangles.
+// Longitudes are first unwrapped by ±360° around a circular-mean reference
+// meridian so regions spanning the antimeridian (±180°) resolve near the date
+// line instead of being pulled across 0° (when opposing weights cancel on the
+// unit circle, the reference meridian falls back to 0°). Away from the date
+// line, no bound is shifted, preserving exact linear arithmetic. Area
+// weighting leaves the result invariant to splitting a rectangle into
+// quadrants while avoiding the extremes of a union bounding box or unweighted
+// mean.
 //
-// It returns nil rather than a zero value when there is nothing usable, since
-// 0,0 is a real coordinate.
+// It returns nil when bounds is empty, any bound has a non-finite weight or
+// total weight overflows, or any contributing bound has non-finite or
+// out-of-range coordinates (since 0,0 is a real coordinate).
 func computeCentroid(bounds []directoryBound) *LatLon {
 	if len(bounds) == 0 {
 		return nil
 	}
 
+	useUnweighted, ok := centroidWeightMode(bounds)
+	if !ok {
+		return nil
+	}
+	refLon, totalWeight, ok := circularReferenceLon(bounds, useUnweighted)
+	if !ok {
+		return nil
+	}
+	lat, lon := linearWeightedCentroid(bounds, useUnweighted, refLon, totalWeight)
+	if !validLatLon(lat, lon) {
+		return nil
+	}
+	return &LatLon{Lat: lat, Lon: lon}
+}
+
+func centroidWeightMode(bounds []directoryBound) (useUnweighted, ok bool) {
 	var sumWeight float64
 	for _, b := range bounds {
 		// A negative span is nonsense from upstream; clamp to zero weight
 		// rather than letting it subtract area from its neighbours.
 		w := boundArea(b)
 		if math.IsNaN(w) || math.IsInf(w, 0) {
-			return nil
+			return false, false
 		}
 		sumWeight += w
 	}
 	if math.IsInf(sumWeight, 0) {
-		return nil
+		return false, false
 	}
+	return sumWeight <= 0, true
+}
 
-	useUnweighted := sumWeight <= 0
-	var totalWeight, vecX, vecY float64
+func circularReferenceLon(bounds []directoryBound, useUnweighted bool) (refLon, totalWeight float64, ok bool) {
+	var vecX, vecY float64
 	for _, b := range bounds {
 		w := effectiveWeight(b, useUnweighted)
 		if w == 0 {
 			continue
 		}
-		if math.IsNaN(b.Lat) || math.IsNaN(b.Lon) ||
-			b.Lat < -90 || b.Lat > 90 || b.Lon < -180 || b.Lon > 180 {
-			return nil
+		if !validLatLon(b.Lat, b.Lon) {
+			return 0, 0, false
 		}
 		rad := b.Lon * (math.Pi / 180)
 		vecX += w * math.Cos(rad)
@@ -332,49 +353,54 @@ func computeCentroid(bounds []directoryBound) *LatLon {
 		totalWeight += w
 	}
 	if totalWeight <= 0 || math.IsInf(totalWeight, 0) {
-		return nil
+		return 0, 0, false
 	}
-
-	// Pick a reference meridian from the circular mean so bounds spanning the
-	// antimeridian unwrap onto one continuous interval before weighted linear
-	// averaging, preserving exact arithmetic away from the date line.
-	refLon := 0.0
 	if math.Hypot(vecX, vecY) > 1e-12*totalWeight {
-		refLon = math.Atan2(vecY, vecX) * (180 / math.Pi)
+		return math.Atan2(vecY, vecX) * (180 / math.Pi), totalWeight, true
 	}
+	return 0, totalWeight, true
+}
 
+func linearWeightedCentroid(bounds []directoryBound, useUnweighted bool, refLon, totalWeight float64) (lat, lon float64) {
 	var sumLat, sumLon float64
 	for _, b := range bounds {
 		w := effectiveWeight(b, useUnweighted)
 		if w == 0 {
 			continue
 		}
-		lon := b.Lon
-		if diff := refLon - lon; diff > 180 {
-			lon += 360
-		} else if diff < -180 {
-			lon -= 360
-		}
 		sumLat += b.Lat * w
-		sumLon += lon * w
+		sumLon += unwrapLonNear(b.Lon, refLon) * w
 	}
+	return sumLat / totalWeight, wrapLon(sumLon / totalWeight)
+}
 
-	lat := sumLat / totalWeight
-	lon := sumLon / totalWeight
+func validLatLon(lat, lon float64) bool {
+	return !math.IsNaN(lat) && !math.IsNaN(lon) &&
+		lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180
+}
+
+func unwrapLonNear(lon, refLon float64) float64 {
+	diff := refLon - lon
+	if diff > 180 {
+		return lon + 360
+	}
+	if diff < -180 {
+		return lon - 360
+	}
+	return lon
+}
+
+func wrapLon(lon float64) float64 {
 	if lon > 180 {
 		lon -= 360
-	} else if lon < -180 {
+	}
+	if lon < -180 {
 		lon += 360
 	}
 	if lon == 0 {
-		lon = 0 // avoid returning -0
+		return 0 // avoid returning -0
 	}
-
-	if math.IsNaN(lat) || math.IsNaN(lon) ||
-		lat < -90 || lat > 90 || lon < -180 || lon > 180 {
-		return nil
-	}
-	return &LatLon{Lat: lat, Lon: lon}
+	return lon
 }
 
 func boundArea(b directoryBound) float64 {
