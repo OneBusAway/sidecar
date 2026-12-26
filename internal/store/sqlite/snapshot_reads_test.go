@@ -102,7 +102,7 @@ func TestGhostBusExportSnapshot_IgnoresConcurrentInserts(t *testing.T) {
 	if snapshotCounts[key1] != 2 {
 		t.Errorf("snapshotCounts[trip-1] = %d, want 2", snapshotCounts[key1])
 	}
-	after, err := gb.ListForExport(ctx, 1, 0)
+	after, err := gb.ListForExport(ctx, 1, ghostbus.ExportWindow{})
 	if err != nil {
 		t.Fatalf("ListForExport after snapshot: %v", err)
 	}

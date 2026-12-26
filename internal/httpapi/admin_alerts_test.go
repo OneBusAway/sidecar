@@ -1977,10 +1977,10 @@ func (failingGhostBus) MarkSnapshotUnavailable(context.Context, int64, time.Time
 func (failingGhostBus) RecordSnapshotFailure(context.Context, int64, time.Time) (int64, error) {
 	return 0, errStoreBroken
 }
-func (failingGhostBus) ListForExport(context.Context, int64, int64) ([]ghostbus.Report, error) {
+func (failingGhostBus) ListForExport(context.Context, int64, ghostbus.ExportWindow) ([]ghostbus.Report, error) {
 	return nil, errStoreBroken
 }
-func (failingGhostBus) ListForExportPage(context.Context, int64, int64, int64, int) ([]ghostbus.Report, error) {
+func (failingGhostBus) ListForExportPage(context.Context, int64, ghostbus.ExportWindow, int64, int) ([]ghostbus.Report, error) {
 	return nil, errStoreBroken
 }
 func (failingGhostBus) ExportSnapshot(context.Context, int64, int64, func(map[ghostbus.TripKey]int, func(int64, int) ([]ghostbus.Report, error)) error) error {
@@ -2605,4 +2605,8 @@ func TestAdminAlerts_ConcurrentDisjointWindowPatch(t *testing.T) {
 			}
 		}
 	})
+}
+
+func (failingGhostBus) ExportWindowSnapshot(context.Context, int64, ghostbus.ExportWindow, func(map[ghostbus.TripKey]int, func(int64, int) ([]ghostbus.Report, error)) error) error {
+	return errStoreBroken
 }
