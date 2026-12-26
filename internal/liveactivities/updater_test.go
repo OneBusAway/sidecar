@@ -66,33 +66,42 @@ func (r *fakeRepo) List(context.Context) ([]liveactivities.LiveActivity, error) 
 	}
 	return out, nil
 }
-func (r *fakeRepo) RecordFailure(_ context.Context, id int64) (int64, error) {
+func (r *fakeRepo) RecordFailure(_ context.Context, id, revision int64) (int64, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	la, ok := r.rows[id]
 	if !ok {
-		return 0, liveactivities.ErrNotFound
+		return 0, false, liveactivities.ErrNotFound
+	}
+	if la.Revision != revision {
+		return 0, false, nil
 	}
 	la.ConsecutiveFailures++
 	r.rows[id] = la
-	return la.ConsecutiveFailures, nil
+	return la.ConsecutiveFailures, true, nil
 }
-func (r *fakeRepo) ResetFailures(_ context.Context, id int64) error {
+func (r *fakeRepo) ResetFailures(_ context.Context, id, revision int64) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	la := r.rows[id]
+	la, ok := r.rows[id]
+	if !ok || la.Revision != revision {
+		return nil
+	}
 	la.ConsecutiveFailures = 0
 	r.rows[id] = la
 	return nil
 }
-func (r *fakeRepo) RecordPush(_ context.Context, id int64, state liveactivities.ContentState, at time.Time) error {
+func (r *fakeRepo) RecordPush(_ context.Context, id, revision int64, state liveactivities.ContentState, at time.Time) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	la := r.rows[id]
+	la, ok := r.rows[id]
+	if !ok || la.Revision != revision {
+		return false, nil
+	}
 	la.LastContentState = state
 	la.LastPushedAt = &at
 	r.rows[id] = la
-	return nil
+	return true, nil
 }
 func (r *fakeRepo) Usage(context.Context, int64, string, string, string, time.Time) (liveactivities.Usage, error) {
 	return liveactivities.Usage{}, nil
@@ -289,7 +298,7 @@ func TestChangedStateInsideKeepaliveWindowPushes(t *testing.T) {
 	s := &fakeSender{}
 	h := newHarness(t, s, activity(1, "1_570"))
 	h.cycle()
-	_ = h.repo.RecordPush(context.Background(), 1, liveactivities.EmptyContentState(), h.clk.now())
+	_, _ = h.repo.RecordPush(context.Background(), 1, 0, liveactivities.EmptyContentState(), h.clk.now())
 	h.u.CheckAll(context.Background())
 	if len(s.pushes()) != 2 {
 		t.Fatalf("changed state must push even inside the keepalive window; got %d", len(s.pushes()))
@@ -304,7 +313,7 @@ func TestTimestampAdvancesWhenClockDoesNot(t *testing.T) {
 	s := &fakeSender{}
 	h := newHarness(t, s, activity(1, "1_570"))
 	h.cycle()
-	_ = h.repo.RecordPush(context.Background(), 1, liveactivities.EmptyContentState(), h.clk.now())
+	_, _ = h.repo.RecordPush(context.Background(), 1, 0, liveactivities.EmptyContentState(), h.clk.now())
 	h.u.CheckAll(context.Background())
 	p := s.pushes()
 	if len(p) != 2 {
@@ -476,7 +485,7 @@ func TestPushTimestampIsWholeSecondsAndAdvances(t *testing.T) {
 	first := s.pushes()[0].Timestamp
 	// Force a content change so the next cycle pushes inside the keepalive
 	// window; the watermark stays at the whole-second first push.
-	_ = h.repo.RecordPush(context.Background(), 1, liveactivities.EmptyContentState(), first)
+	_, _ = h.repo.RecordPush(context.Background(), 1, 0, liveactivities.EmptyContentState(), first)
 	h.clk.advance(700 * time.Millisecond)
 	h.u.CheckAll(context.Background())
 	p := s.pushes()
@@ -757,6 +766,33 @@ func TestCanceledContextSkipsFailureEndAndRecordPush(t *testing.T) {
 		}
 		if _, ok := h.repo.get(1); !ok {
 			t.Error("expired activity deleted on pre-canceled ctx")
+		}
+	})
+}
+
+func TestReregisterMidSweepSkipsStaleOutcomes(t *testing.T) {
+	t.Run("failure does not increment refreshed revision", func(t *testing.T) {
+		h := newHarness(t, &fakeSender{}, activity(1, "1_570"))
+		h.repo.reregisterAfterList = true
+		h.oba.fn = func(obaapi.StopArrivalsQuery) ([]obaapi.StopArrival, error) {
+			return nil, nil
+		}
+		h.cycle()
+		got, _ := h.repo.get(1)
+		if got.Revision != 1 || got.ConsecutiveFailures != 0 {
+			t.Fatalf("refreshed row mutated on stale failure: %+v", got)
+		}
+	})
+
+	t.Run("success does not reset failures or overwrite push on refreshed revision", func(t *testing.T) {
+		la := activity(1, "1_570")
+		la.ConsecutiveFailures = 2
+		h := newHarness(t, &fakeSender{}, la)
+		h.repo.reregisterAfterList = true
+		h.cycle()
+		got, _ := h.repo.get(1)
+		if got.Revision != 1 || got.ConsecutiveFailures != 2 || got.LastPushedAt != nil || len(got.LastContentState.Arrivals) != 0 {
+			t.Fatalf("refreshed row mutated on stale success: %+v", got)
 		}
 	})
 }

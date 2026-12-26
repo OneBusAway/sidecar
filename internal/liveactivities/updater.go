@@ -193,7 +193,7 @@ func (u *Updater) check(ctx context.Context, la LiveActivity, lookup regionLooku
 		return
 	}
 	if la.ConsecutiveFailures > 0 {
-		if resetErr := u.Repo.ResetFailures(ctx, la.ID); resetErr != nil {
+		if resetErr := u.Repo.ResetFailures(ctx, la.ID, la.Revision); resetErr != nil {
 			u.Logger.Warn("liveactivities: reset failures", "region_id", la.RegionID, "err", resetErr)
 		}
 	}
@@ -231,8 +231,14 @@ func (u *Updater) check(ctx context.Context, la LiveActivity, lookup regionLooku
 	if ctx.Err() != nil {
 		return
 	}
-	if err := u.Repo.RecordPush(ctx, la.ID, state, recordedAt); err != nil {
-		u.Logger.Log(ctx, errreport.CancelLevel(ctx, err), "liveactivities: record push", "region_id", la.RegionID, "err", err)
+	pushed, recErr := u.Repo.RecordPush(ctx, la.ID, la.Revision, state, recordedAt)
+	if recErr != nil {
+		u.Logger.Log(ctx, errreport.CancelLevel(ctx, recErr), "liveactivities: record push", "region_id", la.RegionID, "err", recErr)
+		return
+	}
+	if !pushed {
+		u.Logger.Info("liveactivities: pushed row was re-registered mid-sweep; state left unchanged",
+			"region_id", la.RegionID, "stop_id", la.StopID)
 	}
 }
 
@@ -290,7 +296,7 @@ func (u *Updater) countFailure(ctx context.Context, la LiveActivity, reason stri
 	if ctx.Err() != nil {
 		return
 	}
-	streak, err := u.Repo.RecordFailure(ctx, la.ID)
+	streak, recorded, err := u.Repo.RecordFailure(ctx, la.ID, la.Revision)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			// The row was deleted between List and now (rider DELETE or the
@@ -298,6 +304,11 @@ func (u *Updater) countFailure(ctx context.Context, la LiveActivity, reason stri
 			return
 		}
 		u.Logger.Warn("liveactivities: record failure", "region_id", la.RegionID, "err", err)
+		return
+	}
+	if !recorded {
+		u.Logger.Info("liveactivities: failed row was re-registered mid-sweep; kept",
+			"region_id", la.RegionID, "stop_id", la.StopID, "reason", reason)
 		return
 	}
 	if ctx.Err() != nil {

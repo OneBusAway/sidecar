@@ -30,6 +30,7 @@ func RunLiveActivityRepository(t *testing.T, newStore newLiveActivityStoreFunc) 
 	t.Run("ConcurrentFirstRegistrationRace", func(t *testing.T) { testLAConcurrentFirstRegistrationRace(t, newStore) })
 	t.Run("DeleteByIDRemovesExistingRow", func(t *testing.T) { testLADeleteByIDRemovesExistingRow(t, newStore) })
 	t.Run("DeleteByIDSkipsReRegisteredRow", func(t *testing.T) { testLADeleteByIDSkipsReRegisteredRow(t, newStore) })
+	t.Run("StaleRevisionOutcomesLeaveRefreshedRowUntouched", func(t *testing.T) { testLAStaleRevisionOutcomes(t, newStore) })
 	t.Run("UsageCountsForRegistrationCaps", func(t *testing.T) { testLAUsage(t, newStore) })
 	t.Run("UsageIgnoresExpiredRows", func(t *testing.T) { testLAUsageIgnoresExpired(t, newStore) })
 	t.Run("AdminSnapshotAndActiveList", func(t *testing.T) { testLAAdminSnapshot(t, newStore) })
@@ -65,15 +66,15 @@ func testLAAdminSnapshot(t *testing.T, newStore newLiveActivityStoreFunc) {
 	newcomer := add("newcomer", now.Add(-30*time.Second), nil)
 	// pushed a minute ago, production, one failure: fresh but failing.
 	failing := add("failing", base.Add(time.Minute), func(in *liveactivities.NewLiveActivity) { in.APNSSandbox = false })
-	if err := repo.RecordPush(ctx, failing.ID, liveactivities.EmptyContentState(), now.Add(-time.Minute)); err != nil {
+	if _, err := repo.RecordPush(ctx, failing.ID, failing.Revision, liveactivities.EmptyContentState(), now.Add(-time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.RecordFailure(ctx, failing.ID); err != nil {
+	if _, _, err := repo.RecordFailure(ctx, failing.ID, failing.Revision); err != nil {
 		t.Fatal(err)
 	}
 	// pushed long ago: stale.
 	old := add("old", base.Add(2*time.Minute), nil)
-	if err := repo.RecordPush(ctx, old.ID, liveactivities.EmptyContentState(), now.Add(-10*time.Minute)); err != nil {
+	if _, err := repo.RecordPush(ctx, old.ID, old.Revision, liveactivities.EmptyContentState(), now.Add(-10*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	// expired, and another region's: never counted or listed.
@@ -269,11 +270,11 @@ func seedLAWithBookkeeping(t *testing.T, newStore newLiveActivityStoreFunc, toke
 	if err != nil {
 		t.Fatalf("Upsert: %v", err)
 	}
-	if _, failErr := repo.RecordFailure(ctx, first.ID); failErr != nil {
+	if _, _, failErr := repo.RecordFailure(ctx, first.ID, first.Revision); failErr != nil {
 		t.Fatal(failErr)
 	}
 	state := liveactivities.ContentState{Arrivals: []liveactivities.ArrivalInfo{{DepartureTime: 1, ScheduleStatus: "on_time"}}}
-	if pushErr := repo.RecordPush(ctx, first.ID, state, base.Add(time.Minute)); pushErr != nil {
+	if _, pushErr := repo.RecordPush(ctx, first.ID, first.Revision, state, base.Add(time.Minute)); pushErr != nil {
 		t.Fatal(pushErr)
 	}
 	rows, err := repo.List(ctx)
@@ -431,19 +432,19 @@ func testLAFailureCounter(t *testing.T, newStore newLiveActivityStoreFunc) {
 		t.Fatalf("Upsert: %v", err)
 	}
 	for want := int64(1); want <= 3; want++ {
-		got, err := repo.RecordFailure(ctx, la.ID)
-		if err != nil || got != want {
-			t.Fatalf("RecordFailure #%d = %d, %v", want, got, err)
+		got, recorded, recErr := repo.RecordFailure(ctx, la.ID, la.Revision)
+		if recErr != nil || !recorded || got != want {
+			t.Fatalf("RecordFailure #%d = (%d, %v, %v)", want, got, recorded, recErr)
 		}
 	}
-	if err := repo.ResetFailures(ctx, la.ID); err != nil {
-		t.Fatal(err)
+	if resetErr := repo.ResetFailures(ctx, la.ID, la.Revision); resetErr != nil {
+		t.Fatal(resetErr)
 	}
 	if got := findLAByToken(t, repo); got.ConsecutiveFailures != 0 {
 		t.Errorf("after reset: %d", got.ConsecutiveFailures)
 	}
-	if _, err := repo.RecordFailure(ctx, 999999); !errors.Is(err, liveactivities.ErrNotFound) {
-		t.Errorf("missing row: err = %v, want ErrNotFound", err)
+	if _, recorded, missErr := repo.RecordFailure(ctx, 999999, 0); !errors.Is(missErr, liveactivities.ErrNotFound) || recorded {
+		t.Errorf("missing row: recorded=%v err = %v, want false, ErrNotFound", recorded, missErr)
 	}
 }
 
@@ -460,8 +461,8 @@ func testLARecordPush(t *testing.T, newStore newLiveActivityStoreFunc) {
 		{DepartureTime: 1767981000, ScheduleStatus: "delayed", ScheduleDeviation: 240, IsArrival: true},
 	}}
 	at := base.Add(90 * time.Second)
-	if err := repo.RecordPush(ctx, la.ID, state, at); err != nil {
-		t.Fatal(err)
+	if pushed, pushErr := repo.RecordPush(ctx, la.ID, la.Revision, state, at); pushErr != nil || !pushed {
+		t.Fatalf("RecordPush = (%v, %v), want (true, nil)", pushed, pushErr)
 	}
 	got := findLAByToken(t, repo)
 	if got.LastPushedAt == nil || !got.LastPushedAt.Equal(at) {
@@ -627,5 +628,71 @@ func testLADeleteByIDSkipsReRegisteredRow(t *testing.T, newStore newLiveActivity
 	}
 	if deleted, err := repo.DeleteByID(ctx, first.ID, second.Revision); err != nil || !deleted {
 		t.Errorf("DeleteByID(current revision) = %v, %v; want true, nil", deleted, err)
+	}
+}
+
+// testLAStaleRevisionOutcomes pins the SC-01 revision guards: outcome writes
+// (RecordFailure, ResetFailures, RecordPush) carrying an older revision do
+// nothing to a re-registered row, existing bookkeeping preserved on refresh
+// stays intact, and matching-revision writes still succeed.
+func testLAStaleRevisionOutcomes(t *testing.T, newStore newLiveActivityStoreFunc) {
+	repo, regionRepo := newStore(t)
+	ctx := context.Background()
+	putStoretestRegion(t, regionRepo, 1)
+
+	rev0, err := repo.Upsert(ctx, fullLAIn("tok-a", "act-a"), base)
+	if err != nil {
+		t.Fatalf("Upsert initial: %v", err)
+	}
+	if _, _, failErr := repo.RecordFailure(ctx, rev0.ID, rev0.Revision); failErr != nil {
+		t.Fatalf("seed failure: %v", failErr)
+	}
+	seedState := liveactivities.ContentState{Arrivals: []liveactivities.ArrivalInfo{{DepartureTime: 100, ScheduleStatus: "on_time"}}}
+	seedTime := base.Add(time.Minute)
+	if pushed, pushErr := repo.RecordPush(ctx, rev0.ID, rev0.Revision, seedState, seedTime); pushErr != nil || !pushed {
+		t.Fatalf("seed push = (%v, %v), want (true, nil)", pushed, pushErr)
+	}
+
+	// Re-register with a new push token and stop: Revision bumps to 1 while
+	// existing failure streak and push bookkeeping are preserved.
+	refresh := fullLAIn("tok-ignored", "act-a")
+	refresh.PushToken = "push-new-stop"
+	refresh.StopID = "1_999"
+	rev1, err := repo.Upsert(ctx, refresh, base.Add(2*time.Minute))
+	if err != nil {
+		t.Fatalf("Upsert refresh: %v", err)
+	}
+	if rev1.Revision != rev0.Revision+1 || rev1.ConsecutiveFailures != 1 || rev1.LastPushedAt == nil || !rev1.LastPushedAt.Equal(seedTime) {
+		t.Fatalf("refresh did not bump revision or preserve history: %+v", rev1)
+	}
+
+	// Stale RecordFailure / ResetFailures / RecordPush against rev0 must be no-ops.
+	if streak, recorded, failErr := repo.RecordFailure(ctx, rev0.ID, rev0.Revision); failErr != nil || recorded || streak != 0 {
+		t.Errorf("stale RecordFailure = (%d, %v, %v), want (0, false, nil)", streak, recorded, failErr)
+	}
+	if resetErr := repo.ResetFailures(ctx, rev0.ID, rev0.Revision); resetErr != nil {
+		t.Errorf("stale ResetFailures = %v, want nil", resetErr)
+	}
+	staleState := liveactivities.ContentState{Arrivals: []liveactivities.ArrivalInfo{{DepartureTime: 999, ScheduleStatus: "delayed"}}}
+	if pushed, pushErr := repo.RecordPush(ctx, rev0.ID, rev0.Revision, staleState, base.Add(5*time.Minute)); pushErr != nil || pushed {
+		t.Errorf("stale RecordPush = (%v, %v), want (false, nil)", pushed, pushErr)
+	}
+
+	afterStale := findLAByToken(t, repo)
+	if afterStale.ConsecutiveFailures != 1 || !afterStale.LastPushedAt.Equal(seedTime) || liveactivities.Changed(afterStale.LastContentState, seedState) {
+		t.Fatalf("stale outcome mutated rev1: %+v", afterStale)
+	}
+
+	// Matching-revision calls against rev1 must still apply.
+	newState := liveactivities.ContentState{Arrivals: []liveactivities.ArrivalInfo{{DepartureTime: 200, ScheduleStatus: "early"}}}
+	newTime := base.Add(3 * time.Minute)
+	if resetErr := repo.ResetFailures(ctx, rev1.ID, rev1.Revision); resetErr != nil {
+		t.Fatalf("ResetFailures(rev1): %v", resetErr)
+	}
+	if pushed, pushErr := repo.RecordPush(ctx, rev1.ID, rev1.Revision, newState, newTime); pushErr != nil || !pushed {
+		t.Fatalf("RecordPush(rev1) = (%v, %v), want (true, nil)", pushed, pushErr)
+	}
+	if streak, recorded, failErr := repo.RecordFailure(ctx, rev1.ID, rev1.Revision); failErr != nil || !recorded || streak != 1 {
+		t.Fatalf("RecordFailure(rev1) = (%d, %v, %v), want (1, true, nil)", streak, recorded, failErr)
 	}
 }

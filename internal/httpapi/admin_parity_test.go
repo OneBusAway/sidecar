@@ -71,15 +71,15 @@ func TestAdminLiveActivities_SnapshotAndItems(t *testing.T) {
 	fresh := f.seedLiveActivity(t, regionPuget, "fresh", testNow.Add(-2*time.Hour), func(in *liveactivities.NewLiveActivity) {
 		in.APNSSandbox = false
 	})
-	if err := f.store.LiveActivities().RecordPush(ctx, fresh.ID, liveactivities.EmptyContentState(), testNow.Add(-30*time.Second)); err != nil {
+	if _, err := f.store.LiveActivities().RecordPush(ctx, fresh.ID, fresh.Revision, liveactivities.EmptyContentState(), testNow.Add(-30*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.LiveActivities().RecordFailure(ctx, fresh.ID); err != nil {
+	if _, _, err := f.store.LiveActivities().RecordFailure(ctx, fresh.ID, fresh.Revision); err != nil {
 		t.Fatal(err)
 	}
 	// Pushed 3 minutes ago: past the 2-minute stale threshold.
 	late := f.seedLiveActivity(t, regionPuget, "late", testNow.Add(-time.Hour), nil)
-	if err := f.store.LiveActivities().RecordPush(ctx, late.ID, liveactivities.EmptyContentState(), testNow.Add(-3*time.Minute)); err != nil {
+	if _, err := f.store.LiveActivities().RecordPush(ctx, late.ID, late.Revision, liveactivities.EmptyContentState(), testNow.Add(-3*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	// Expired, and another region's: in neither the summary nor the items.

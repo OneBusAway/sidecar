@@ -121,15 +121,19 @@ type Repository interface {
 	DeleteByPushToken(ctx context.Context, pushToken string) (int64, error)
 	// List returns every live activity, for the updater sweep.
 	List(ctx context.Context) ([]LiveActivity, error)
-	// RecordFailure increments the activity's consecutive-failure streak and
-	// returns the new streak value.
-	RecordFailure(ctx context.Context, id int64) (int64, error)
-	// ResetFailures zeroes the activity's consecutive-failure streak.
-	ResetFailures(ctx context.Context, id int64) error
+	// RecordFailure increments the activity's consecutive-failure streak only if
+	// its stored revision still equals revision, returning the new streak and
+	// whether a row was updated. A revision mismatch returns (0, false, nil);
+	// a missing row returns ErrNotFound.
+	RecordFailure(ctx context.Context, id, revision int64) (int64, bool, error)
+	// ResetFailures zeroes the activity's consecutive-failure streak only if
+	// its stored revision still equals revision.
+	ResetFailures(ctx context.Context, id, revision int64) error
 	// RecordPush stores the content state just pushed and the time it was
-	// pushed. It does not touch the failure streak; callers that need it
-	// reset call ResetFailures separately.
-	RecordPush(ctx context.Context, id int64, state ContentState, pushedAt time.Time) error
+	// pushed only if its stored revision still equals revision, reporting
+	// whether a row was updated. It does not touch the failure streak; callers
+	// that need it reset call ResetFailures separately.
+	RecordPush(ctx context.Context, id, revision int64, state ContentState, pushedAt time.Time) (bool, error)
 	// Usage reports the counts the registration caps check (see Caps) for
 	// a registration of activityID with pushToken on stopID in regionID.
 	Usage(ctx context.Context, regionID int64, activityID, pushToken, stopID string, now time.Time) (Usage, error)
