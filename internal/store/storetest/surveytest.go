@@ -30,6 +30,7 @@ func RunSurveyRepository(t *testing.T, newStore newSurveyStoreFunc) {
 	t.Helper()
 	t.Run("StudyCreateGetList", func(t *testing.T) { testStudyCreateGetList(t, newStore) })
 	t.Run("SurveyRoundTrip", func(t *testing.T) { testSurveyRoundTrip(t, newStore) })
+	t.Run("SurveyInvalidWindowRejected", func(t *testing.T) { testSurveyInvalidWindow(t, newStore) })
 	t.Run("RequireStopIDRoundTrips", func(t *testing.T) { testRequireStopIDRoundTrips(t, newStore) })
 	t.Run("SurveyNilListsAndWindow", func(t *testing.T) { testSurveyNilListsAndWindow(t, newStore) })
 	t.Run("CreateSurveyUnknownStudy", func(t *testing.T) { testCreateSurveyUnknownStudy(t, newStore) })
@@ -1437,5 +1438,73 @@ func testPatchStudy(t *testing.T, newStore newSurveyStoreFunc) {
 			t.Fatalf("round %d: lost update: got=(name=%q desc=%q), want=(%q %q)",
 				round, stored.Name, stored.Description, wantName, wantDesc)
 		}
+	}
+}
+
+// testSurveyInvalidWindow pins SC-05: repository create/update paths validate
+// windows at persisted second precision, rejecting sub-second windows within
+// one whole second and keeping whole-second-crossing windows valid on reload.
+func testSurveyInvalidWindow(t *testing.T, newStore newSurveyStoreFunc) {
+	t.Parallel()
+	repo, regs := newStore(t)
+	ctx := context.Background()
+	st := seedStudy(t, repo, regs, 1)
+
+	subStart := base.Add(100 * time.Millisecond)
+	subEnd := base.Add(900 * time.Millisecond)
+	collapsedDef := surveyDef("subsecond-collapsed")
+	collapsedDef.StartTime, collapsedDef.EndTime = &subStart, &subEnd
+
+	if _, err := repo.CreateSurvey(ctx, st.ID, collapsedDef, base); !errors.Is(err, surveys.ErrInvalid) {
+		t.Errorf("CreateSurvey(same-second subsecond) err = %v, want surveys.ErrInvalid", err)
+	}
+	if _, err := repo.CreateSurveyInRegion(ctx, 1, st.ID, collapsedDef, base); !errors.Is(err, surveys.ErrInvalid) {
+		t.Errorf("CreateSurveyInRegion(same-second subsecond) err = %v, want surveys.ErrInvalid", err)
+	}
+
+	// Half-set or inverted windows via repository callers must also fail.
+	halfSet := surveyDef("half-set")
+	halfSet.StartTime = &subStart
+	if _, err := repo.CreateSurvey(ctx, st.ID, halfSet, base); !errors.Is(err, surveys.ErrInvalid) {
+		t.Errorf("CreateSurvey(half-set window) err = %v, want surveys.ErrInvalid", err)
+	}
+
+	// Whole-second boundary crossing succeeds and validates cleanly after save.
+	crossStart := base.Add(900 * time.Millisecond)
+	crossEnd := base.Add(1100 * time.Millisecond)
+	crossDef := surveyDef("boundary-crossing")
+	crossDef.StartTime, crossDef.EndTime = &crossStart, &crossEnd
+	created, err := repo.CreateSurveyInRegion(ctx, 1, st.ID, crossDef, base)
+	if err != nil {
+		t.Fatalf("CreateSurveyInRegion(crossing whole second): %v", err)
+	}
+	if winErr := surveys.ValidateWindow(created.StartTime, created.EndTime); winErr != nil {
+		t.Fatalf("created survey fails post-save ValidateWindow: %v", winErr)
+	}
+
+	// UpdateSurvey rejects sub-second collapse and leaves stored window intact,
+	// while accepting a valid crossing window.
+	if _, upErr := repo.UpdateSurvey(ctx, created.ID, collapsedDef, base.Add(time.Minute)); !errors.Is(upErr, surveys.ErrInvalid) {
+		t.Errorf("UpdateSurvey(same-second subsecond) err = %v, want surveys.ErrInvalid", upErr)
+	}
+	got, err := repo.GetSurvey(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.StartTime == nil || !got.StartTime.Equal(base) || got.EndTime == nil || !got.EndTime.Equal(base.Add(time.Second)) {
+		t.Errorf("stored window = (%v, %v) after rejected update, want (%v, %v)",
+			got.StartTime, got.EndTime, base, base.Add(time.Second))
+	}
+
+	shiftStart := base.Add(time.Minute).Add(900 * time.Millisecond)
+	shiftEnd := base.Add(time.Minute).Add(1100 * time.Millisecond)
+	crossUpdate := surveyDef("boundary-crossing-updated")
+	crossUpdate.StartTime, crossUpdate.EndTime = &shiftStart, &shiftEnd
+	updated, err := repo.UpdateSurvey(ctx, created.ID, crossUpdate, base.Add(2*time.Minute))
+	if err != nil {
+		t.Fatalf("UpdateSurvey(crossing whole second): %v", err)
+	}
+	if winErr := surveys.ValidateWindow(updated.StartTime, updated.EndTime); winErr != nil {
+		t.Fatalf("updated survey fails post-save ValidateWindow: %v", winErr)
 	}
 }

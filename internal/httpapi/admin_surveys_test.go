@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -539,5 +540,76 @@ func TestAdminStudies_PatchConcurrentDisjointPreservesAllFields(t *testing.T) {
 			t.Fatalf("round %d: lost update: got=(name=%q desc=%q), want=(%q %q)",
 				round, got.Name, got.Description, wantName, wantDesc)
 		}
+	}
+}
+
+func TestAdminSurveys_WindowSubsecondPrecision(t *testing.T) {
+	t.Parallel()
+
+	f := newFullAdminFixture(t)
+	studyID := jsonID(t, object(t, f.do(http.MethodPost, "/api/admin/v1/regions/1/studies", `{"name":"s"}`), http.StatusCreated))
+
+	subsecondBody := fmt.Sprintf(
+		`{"study_id":%d,"name":"subsecond","start_date":"2026-08-15T08:00:00.100Z","end_date":"2026-08-15T08:00:00.900Z",%s}`,
+		studyID, minimalQuestionsJSON,
+	)
+	if rec := f.do(http.MethodPost, "/api/admin/v1/regions/1/surveys", subsecondBody); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("POST same-second subsecond window: status = %d, want 422; body = %s", rec.Code, rec.Body.String())
+	}
+
+	crossingBody := fmt.Sprintf(
+		`{"study_id":%d,"name":"crossing","start_date":"2026-08-15T08:00:00.900Z","end_date":"2026-08-15T08:00:01.100Z",%s}`,
+		studyID, minimalQuestionsJSON,
+	)
+	created := object(t, f.do(http.MethodPost, "/api/admin/v1/regions/1/surveys", crossingBody), http.StatusCreated)
+	id := jsonID(t, created)
+	path := fmt.Sprintf("/api/admin/v1/regions/1/surveys/%d", id)
+
+	subsecondPutBody := fmt.Sprintf(
+		`{"name":"subsecond","start_date":"2026-08-15T08:00:00.100Z","end_date":"2026-08-15T08:00:00.900Z",%s}`,
+		minimalQuestionsJSON,
+	)
+	crossingPutBody := fmt.Sprintf(
+		`{"name":"crossing","start_date":"2026-08-15T08:00:00.900Z","end_date":"2026-08-15T08:00:01.100Z",%s}`,
+		minimalQuestionsJSON,
+	)
+	if rec := f.do(http.MethodPut, path, subsecondPutBody); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "end_date must be after start_date") {
+		t.Fatalf("PUT same-second subsecond window: status = %d, want 422 with end_date message; body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := f.do(http.MethodPut, path, crossingPutBody); rec.Code != http.StatusOK {
+		t.Fatalf("PUT crossing whole-second boundary: status = %d, want 200; body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAdminSurveys_StoreErrInvalidMaps422(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		err      error
+		wantBody string
+	}{
+		{
+			name:     "wrapped ValidationError preserves reason",
+			err:      fmt.Errorf("sqlite: create survey: %w", surveys.Invalid(errors.New("end_date must be after start_date"))),
+			wantBody: `{"error":"end_date must be after start_date"}`,
+		},
+		{
+			name:     "bare ErrInvalid falls back to sentinel text",
+			err:      fmt.Errorf("sqlite: create survey: %w", surveys.ErrInvalid),
+			wantBody: `{"error":"invalid survey"}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rec := httptest.NewRecorder()
+			writeSurveyStoreError(context.Background(), rec, slog.New(slog.DiscardHandler), "create survey", tc.err)
+			if rec.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status = %d, want 422; body = %s", rec.Code, rec.Body.String())
+			}
+			if got := bodyText(rec); got != tc.wantBody {
+				t.Errorf("body = %q, want %q", got, tc.wantBody)
+			}
+		})
 	}
 }

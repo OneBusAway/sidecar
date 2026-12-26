@@ -21,19 +21,27 @@ var minStart = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
 // author typing at the CLI gets, rather than depending on every future
 // caller remembering to re-implement it by convention.
 func ValidateWindow(start time.Time, end *time.Time, now time.Time) error {
+	// Persisted alerts store start/end as whole-second Unix epochs, so check at
+	// that same granularity: otherwise a sub-second range collapses to
+	// end == start on save and fails post-load validation.
 	// TimeRange.start/end are uint64 in the proto, so a negative epoch wraps
 	// to an enormous value instead of failing.
-	if start.Before(minStart) {
+	startSec := truncSec(start)
+	if startSec.Before(minStart) {
 		return Invalid(fmt.Errorf("start %s is before %s; check the year", start, minStart.Format("2006")))
 	}
-	if start.After(now.AddDate(10, 0, 0)) {
+	if startSec.After(now.AddDate(10, 0, 0)) {
 		return Invalid(fmt.Errorf("start %s is more than 10 years out; check the year", start))
 	}
-	if end != nil && !end.After(start) {
+	if end != nil && !truncSec(*end).After(startSec) {
 		// Publishing this would succeed and the alert would appear in the
 		// feed, but apps hide out-of-window alerts, so riders would never
 		// see it and nothing would report an error.
 		return Invalid(fmt.Errorf("end %s must be after start %s", end, start))
 	}
 	return nil
+}
+
+func truncSec(t time.Time) time.Time {
+	return time.Unix(t.Unix(), 0).UTC()
 }

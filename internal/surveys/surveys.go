@@ -37,7 +37,36 @@ var (
 	// ErrAnswerTooLong is the per-field byte cap on one answer element
 	// (design spec §2.5, §2.6).
 	ErrAnswerTooLong = errors.New("responses contains an answer that is too long")
+	// ErrInvalid is returned (wrapped) when domain validation rejects a survey
+	// definition or window. Callers match it with errors.Is; the HTTP admin
+	// layer maps it to 422.
+	ErrInvalid = errors.New("invalid survey")
 )
+
+// ValidationError is a domain validation failure wrapping ErrInvalid while
+// preserving the caller-facing validation message.
+type ValidationError struct {
+	Reason error
+}
+
+// Error returns the caller-facing validation reason.
+func (e *ValidationError) Error() string { return e.Reason.Error() }
+
+// Unwrap exposes ErrInvalid to errors.Is.
+func (e *ValidationError) Unwrap() error { return ErrInvalid }
+
+// Invalid wraps err as a *ValidationError so callers can match ErrInvalid with
+// errors.Is while preserving the bare validation error text.
+func Invalid(err error) error {
+	if err == nil {
+		return nil
+	}
+	var ve *ValidationError
+	if errors.As(err, &ve) {
+		return err
+	}
+	return &ValidationError{Reason: err}
+}
 
 // Study is a questionnaire collection authored by an agency for a region.
 type Study struct {
@@ -192,12 +221,13 @@ type Repository interface {
 
 	// CreateSurvey refuses a definition whose questions carry ids with
 	// ErrUnknownQuestion: question ids are server-owned and there is
-	// nothing to keep on a create.
-	CreateSurvey(ctx context.Context, studyID int64, def Definition, now time.Time) (Survey, error) // ErrNotFound for the study, ErrUnknownQuestion
+	// nothing to keep on a create, and refuses an invalid window with ErrInvalid.
+	CreateSurvey(ctx context.Context, studyID int64, def Definition, now time.Time) (Survey, error) // ErrNotFound for the study, ErrUnknownQuestion, ErrInvalid
 	// CreateSurveyInRegion is CreateSurvey with the study's region as a
 	// JOIN condition: a study_id that arrived in a request body but belongs
 	// to another region is ErrNotFound. Body-borne ids never go through a
-	// load-then-compare. Question ids are refused as in CreateSurvey.
+	// load-then-compare. Question ids are refused as in CreateSurvey and
+	// invalid windows return ErrInvalid.
 	CreateSurveyInRegion(ctx context.Context, regionID, studyID int64, def Definition, now time.Time) (Survey, error)
 	GetSurvey(ctx context.Context, id int64) (Survey, error)           // ErrNotFound; with Questions and Study
 	ListSurveys(ctx context.Context, regionID int64) ([]Survey, error) // every survey, authoring
@@ -212,7 +242,7 @@ type Repository interface {
 	// survey's -- or named twice -- is ErrUnknownQuestion. Responses do not
 	// freeze the questions (Postgres parity): each stored answer snapshots
 	// its question's label and type.
-	UpdateSurvey(ctx context.Context, id int64, def Definition, now time.Time) (Survey, error) // ErrNotFound, ErrUnknownQuestion
+	UpdateSurvey(ctx context.Context, id int64, def Definition, now time.Time) (Survey, error) // ErrNotFound, ErrUnknownQuestion, ErrInvalid
 	// DeleteSurvey removes the survey with its questions and responses.
 	DeleteSurvey(ctx context.Context, id int64) error // ErrNotFound
 	CountResponses(ctx context.Context, surveyID int64) (int64, error)

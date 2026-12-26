@@ -918,6 +918,25 @@ func testCreateRejectsInvalidWindow(t *testing.T, newStore newStoreFunc) {
 	if _, err := repo.Create(ctx, invalidEnd, base); !errors.Is(err, alerts.ErrInvalid) {
 		t.Errorf("Create with end <= start: err = %v, want alerts.ErrInvalid", err)
 	}
+
+	subStart := base.Add(100 * time.Millisecond)
+	subEnd := base.Add(900 * time.Millisecond)
+	subCollapsed := newAlertIn(1, subStart)
+	subCollapsed.EndTime = &subEnd
+	if _, err := repo.Create(ctx, subCollapsed, base); !errors.Is(err, alerts.ErrInvalid) {
+		t.Errorf("Create with same-second subsecond window: err = %v, want alerts.ErrInvalid", err)
+	}
+
+	crossEnd := base.Add(1100 * time.Millisecond)
+	crossing := newAlertIn(1, base.Add(900*time.Millisecond))
+	crossing.EndTime = &crossEnd
+	createdCross, err := repo.Create(ctx, crossing, base)
+	if err != nil {
+		t.Fatalf("Create crossing whole-second boundary: %v", err)
+	}
+	if winErr := alerts.ValidateWindow(createdCross.StartTime, createdCross.EndTime, base); winErr != nil {
+		t.Errorf("returned crossing alert fails ValidateWindow: %v", winErr)
+	}
 }
 
 // assertAlertValidationError asserts that err wraps alerts.ErrInvalid and
@@ -966,7 +985,13 @@ func testUpdateRejectsInvalidWindow(t *testing.T, newStore newStoreFunc) {
 	}{
 		{name: "StartTime past stored EndTime", patch: alerts.Patch{StartTime: timePtr(base.Add(3 * time.Hour))}},
 		{name: "StartTime equal to stored EndTime", patch: alerts.Patch{StartTime: timePtr(end)}},
+		{name: "StartTime within same second as stored EndTime", patch: alerts.Patch{StartTime: timePtr(end.Add(500 * time.Millisecond))}},
 		{name: "EndTime <= stored StartTime", patch: alerts.Patch{EndTime: timePtr(base)}},
+		{name: "EndTime within same second as stored StartTime", patch: alerts.Patch{EndTime: timePtr(base.Add(500 * time.Millisecond))}},
+		{name: "same-second subsecond window", patch: alerts.Patch{
+			StartTime: timePtr(base.Add(100 * time.Millisecond)),
+			EndTime:   timePtr(base.Add(900 * time.Millisecond)),
+		}},
 		{name: "pre-2000 StartTime", patch: alerts.Patch{StartTime: timePtr(time.Date(1969, 12, 31, 23, 0, 0, 0, time.UTC))}},
 	}
 	for _, tc := range cases {
@@ -980,6 +1005,20 @@ func testUpdateRejectsInvalidWindow(t *testing.T, newStore newStoreFunc) {
 	}
 	if !got.StartTime.Equal(base) || got.EndTime == nil || !got.EndTime.Equal(end) {
 		t.Errorf("window = (%v, %v) after rejected updates, want (%v, %v)", got.StartTime, got.EndTime, base, end)
+	}
+
+	// Control: updating across a whole-second boundary succeeds and remains valid.
+	crossStart := base.Add(900 * time.Millisecond)
+	crossEnd := base.Add(1100 * time.Millisecond)
+	updatedCross, err := repo.Update(ctx, created.ID, alerts.Patch{
+		StartTime: &crossStart,
+		EndTime:   &crossEnd,
+	}, now)
+	if err != nil {
+		t.Fatalf("Update crossing whole-second boundary: %v", err)
+	}
+	if winErr := alerts.ValidateWindow(updatedCross.StartTime, updatedCross.EndTime, now); winErr != nil {
+		t.Errorf("returned crossing alert fails ValidateWindow: %v", winErr)
 	}
 }
 

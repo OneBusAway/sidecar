@@ -21,10 +21,13 @@ func FormatTime(t time.Time) string { return t.UTC().Format(wireTimeLayout) }
 // never a thing an author means (design spec §2.4).
 func ValidateWindow(start, end *time.Time) error {
 	if (start == nil) != (end == nil) {
-		return errors.New("both start_date and end_date must be set, or neither")
+		return Invalid(errors.New("both start_date and end_date must be set, or neither"))
 	}
-	if start != nil && !end.After(*start) {
-		return errors.New("end_date must be after start_date")
+	// Persisted surveys store start/end as whole-second Unix epochs, so check at
+	// that same granularity to avoid accepting a sub-second window that
+	// collapses to zero duration on save and fails post-load validation.
+	if start != nil && end.Unix() <= start.Unix() {
+		return Invalid(errors.New("end_date must be after start_date"))
 	}
 	return nil
 }
@@ -69,10 +72,10 @@ func (q *QuestionDefinition) Validate() error {
 // from the map.
 func ValidateRequireStopID(require, showOnStops, showOnMap bool) error {
 	if require && !showOnStops {
-		return errors.New("require_stop_id_in_response is only valid if show_on_stops is true")
+		return Invalid(errors.New("require_stop_id_in_response is only valid if show_on_stops is true"))
 	}
 	if require && showOnMap {
-		return errors.New("require_stop_id_in_response is only valid if show_on_map is false")
+		return Invalid(errors.New("require_stop_id_in_response is only valid if show_on_map is false"))
 	}
 	return nil
 }
@@ -82,7 +85,7 @@ func ValidateRequireStopID(require, showOnStops, showOnMap bool) error {
 // QuestionDefinition.Validate.
 func (d *Definition) Validate() error {
 	if strings.TrimSpace(d.Name) == "" {
-		return errors.New("name cannot be blank")
+		return Invalid(errors.New("name cannot be blank"))
 	}
 	if err := ValidateWindow(d.StartTime, d.EndTime); err != nil {
 		return err
@@ -94,7 +97,7 @@ func (d *Definition) Validate() error {
 	d.VisibleRouteList = NormalizeList(d.VisibleRouteList)
 	for i := range d.Questions {
 		if err := d.Questions[i].Validate(); err != nil {
-			return fmt.Errorf("question %d: %w", i+1, err)
+			return Invalid(fmt.Errorf("question %d: %w", i+1, err))
 		}
 	}
 	return nil

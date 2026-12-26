@@ -196,6 +196,9 @@ type surveyParams struct {
 }
 
 func paramsFromDefinition(def surveys.Definition) (surveyParams, error) {
+	if err := surveys.ValidateWindow(def.StartTime, def.EndTime); err != nil {
+		return surveyParams{}, err
+	}
 	stops, err := listToNull(def.VisibleStopList)
 	if err != nil {
 		return surveyParams{}, err
