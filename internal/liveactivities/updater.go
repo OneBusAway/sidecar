@@ -150,8 +150,7 @@ func (u *Updater) check(ctx context.Context, la LiveActivity, lookup regionLooku
 	if ctx.Err() != nil {
 		return
 	}
-	now := u.Now()
-	if now.After(la.ExpiresAt) {
+	if u.Now().After(la.ExpiresAt) {
 		u.end(ctx, la, "expired")
 		return
 	}
@@ -166,23 +165,24 @@ func (u *Updater) check(ctx context.Context, la LiveActivity, lookup regionLooku
 	}
 
 	entries, err := u.fetch(ctx, *lookup.region, la.StopID)
-	if err != nil {
-		if errreport.IsCancel(ctx, err) {
-			u.Logger.Warn("liveactivities: fetch canceled", "region_id", la.RegionID, "stop_id", la.StopID, "err", err)
-			return
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		// Spec §6.3 step 2: OBA/network errors count, unlike the alarm
-		// scheduler -- a Live Activity that cannot be updated is worthless
-		// and three minutes is the cutoff. Don't "fix" this to match alarms.
-		u.countFailure(ctx, la, "fetch failed")
+	if errreport.IsCancel(ctx, err) {
+		u.Logger.Warn("liveactivities: fetch canceled", "region_id", la.RegionID, "stop_id", la.StopID, "err", err)
 		return
 	}
-	// Cache hits return without checking ctx; stop before resetting state or
-	// pushing if the context was canceled concurrently.
+	// Cache hits can complete concurrently with cancellation. The lookup
+	// can also outlast the activity or one of the returned departures.
 	if ctx.Err() != nil {
+		return
+	}
+	now := u.Now()
+	if now.After(la.ExpiresAt) {
+		u.end(ctx, la, "expired")
+		return
+	}
+	if err != nil {
+		// Spec §6.3 step 2: OBA/network errors count towards ending an
+		// activity that cannot be updated.
+		u.countFailure(ctx, la, "fetch failed")
 		return
 	}
 	state := BuildContentState(entries, la.RouteShortName, la.TripHeadsign, now)
