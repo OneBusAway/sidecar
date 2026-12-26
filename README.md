@@ -235,6 +235,7 @@ from "not enabled on this deployment" by checking that list first:
 GET    /api/admin/v1/regions/{regionId}/studies                     studies: also POST, GET .../{id}, PATCH .../{id}, DELETE .../{id} (cascades surveys and responses)
 GET    /api/admin/v1/regions/{regionId}/surveys                     surveys: also POST, GET/PUT/DELETE .../{id}
 GET    /api/admin/v1/regions/{regionId}/surveys/{id}/responses      survey responses, JSON (also .../responses.csv); one by public id at regions/{regionId}/survey_responses/{publicId}
+GET    /api/admin/v1/regions/{regionId}/surveys/{id}/response_counts  daily totals for a survey
 GET    /api/admin/v1/regions/{regionId}/ghost_bus_reports           ghost bus reports, JSON (also .../ghost_bus_reports.csv, .../{publicId})
 GET    /api/admin/v1/regions/{regionId}/alarms                      alarms, read-only: also GET .../{id}
 GET    /api/admin/v1/regions/{regionId}/push_registrations/count    push registration audience counts, aggregate only
@@ -466,6 +467,13 @@ The write endpoints share one throttle of 60 requests per minute per source
 address. The throttle keys on the connection's remote address: behind a
 reverse proxy that does not preserve client addresses, every rider shares one
 bucket, so configure the proxy (or raise `surveyWritesPerMinute`) accordingly.
+
+Admin clients can query `GET .../surveys/{id}/response_counts` for
+participation trends. Each bucket has a UTC calendar `date` and the
+number of submissions created that day. Days without submissions
+carry zero. Optional `start_date` and `end_date` are inclusive
+`YYYY-MM-DD` dates, with a limit of 366 days. The default window covers
+30 days through today in UTC.
 
 ### Authoring surveys with `sidecar-admin`
 

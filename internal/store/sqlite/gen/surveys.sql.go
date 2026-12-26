@@ -191,6 +191,49 @@ func (q *Queries) CreateSurvey(ctx context.Context, arg CreateSurveyParams) (Sur
 	return i, err
 }
 
+const dailySurveyResponseCounts = `-- name: DailySurveyResponseCounts :many
+SELECT CAST(date(created_at, 'unixepoch') AS TEXT) AS utc_day, COUNT(*) AS responses
+FROM survey_responses
+WHERE survey_id = ?1
+  AND created_at >= ?2
+  AND created_at < ?3
+GROUP BY utc_day
+`
+
+type DailySurveyResponseCountsParams struct {
+	SurveyID int64
+	StartAt  int64
+	EndAt    int64
+}
+
+type DailySurveyResponseCountsRow struct {
+	UtcDay    string
+	Responses int64
+}
+
+func (q *Queries) DailySurveyResponseCounts(ctx context.Context, arg DailySurveyResponseCountsParams) ([]DailySurveyResponseCountsRow, error) {
+	rows, err := q.db.QueryContext(ctx, dailySurveyResponseCounts, arg.SurveyID, arg.StartAt, arg.EndAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DailySurveyResponseCountsRow{}
+	for rows.Next() {
+		var i DailySurveyResponseCountsRow
+		if err := rows.Scan(&i.UtcDay, &i.Responses); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteQuestionsForSurvey = `-- name: DeleteQuestionsForSurvey :exec
 DELETE FROM survey_questions WHERE survey_id = ?1
 `

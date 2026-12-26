@@ -1,8 +1,10 @@
 package httpapi
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/OneBusAway/sidecar/internal/surveys"
 )
@@ -109,6 +111,75 @@ func (h *adminResponsesHandler) listResponses(w http.ResponseWriter, r *http.Req
 		out = append(out, toAdminResponseJSON(resp))
 	}
 	writeJSON(w, h.deps.Logger, http.StatusOK, out)
+}
+
+const (
+	responseCountDefaultDays = 30
+	responseCountMaxDays     = 366
+)
+
+type responseCountBucket struct {
+	Date      string `json:"date"`
+	Responses int64  `json:"responses"`
+}
+
+type responseCountsJSON struct {
+	Timezone string                `json:"timezone"`
+	Buckets  []responseCountBucket `json:"buckets"`
+}
+
+func responseDate(raw, label string, fallback time.Time) (time.Time, error) {
+	if raw == "" {
+		return fallback, nil
+	}
+	day, err := time.Parse(time.DateOnly, raw)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%s must be a UTC date in YYYY-MM-DD format", label)
+	}
+	return day, nil
+}
+
+func responseCountWindow(r *http.Request, now time.Time) (start, end time.Time, err error) {
+	query := r.URL.Query()
+	end, err = responseDate(query.Get("end_date"), "end_date", now.UTC().Truncate(24*time.Hour))
+	if err != nil {
+		return start, end, err
+	}
+	start, err = responseDate(query.Get("start_date"), "start_date", end.AddDate(0, 0, 1-responseCountDefaultDays))
+	if err != nil {
+		return start, end, err
+	}
+	if end.Before(start) {
+		return start, end, errors.New("end_date must be on or after start_date")
+	}
+	if end.After(start.AddDate(0, 0, responseCountMaxDays-1)) {
+		return start, end, fmt.Errorf("response count window may span at most %d days", responseCountMaxDays)
+	}
+	return start, end.AddDate(0, 0, 1), nil
+}
+
+// responseCounts handles GET .../surveys/{id}/response_counts.
+func (h *adminResponsesHandler) responseCounts(w http.ResponseWriter, r *http.Request) {
+	s, ok := loadSurvey(w, r, h.deps)
+	if !ok {
+		return
+	}
+	start, end, err := responseCountWindow(r, h.deps.Now())
+	if err != nil {
+		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
+		return
+	}
+	daily, err := h.deps.Surveys.DailyResponseCounts(r.Context(), s.ID, start.Unix(), end.Unix())
+	if err != nil {
+		writeSurveyStoreError(r.Context(), w, h.deps.Logger, "count daily survey responses", err)
+		return
+	}
+	buckets := make([]responseCountBucket, 0, int(end.Sub(start)/(24*time.Hour)))
+	for day := start; day.Before(end); day = day.AddDate(0, 0, 1) {
+		date := day.Format(time.DateOnly)
+		buckets = append(buckets, responseCountBucket{Date: date, Responses: daily[date]})
+	}
+	writeJSON(w, h.deps.Logger, http.StatusOK, responseCountsJSON{Timezone: "UTC", Buckets: buckets})
 }
 
 // responsesCSV handles

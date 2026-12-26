@@ -648,6 +648,20 @@ func (r *surveyRepo) CountResponses(ctx context.Context, surveyID int64) (int64,
 	return countResponsesWith(ctx, r.q, surveyID)
 }
 
+func (r *surveyRepo) DailyResponseCounts(ctx context.Context, surveyID, start, end int64) (map[string]int64, error) {
+	rows, err := r.q.DailySurveyResponseCounts(ctx, gen.DailySurveyResponseCountsParams{
+		SurveyID: surveyID, StartAt: start, EndAt: end,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: daily responses for survey %d: %w", surveyID, err)
+	}
+	out := make(map[string]int64, len(rows))
+	for _, row := range rows {
+		out[row.UtcDay] = row.Responses
+	}
+	return out, nil
+}
+
 func (r *surveyRepo) CountResponsesByUser(ctx context.Context, surveyID int64, userIdentifier string) (int64, error) {
 	n, err := r.q.CountResponsesForSurveyByUser(ctx, gen.CountResponsesForSurveyByUserParams{
 		SurveyID: surveyID, UserIdentifier: userIdentifier,

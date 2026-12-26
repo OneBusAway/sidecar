@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/OneBusAway/sidecar/internal/surveys"
 )
@@ -45,6 +46,71 @@ func (f *adminFixture) seedSurveyWithResponses(t *testing.T, regionID int64, ans
 		}
 	}
 	return sv.ID
+}
+
+func TestAdminResponses_DailyCounts(t *testing.T) {
+	t.Parallel()
+	f := newFullAdminFixture(t)
+	surveyID := f.seedSurveyWithResponses(t, regionPuget, nil)
+	other := f.seedSurveyWithResponses(t, regionTampa, nil)
+	start := time.Date(2026, 8, 9, 0, 0, 0, 0, time.UTC)
+	samples := []struct {
+		surveyID int64
+		when     time.Time
+	}{
+		{surveyID, start.Add(-time.Second)},
+		{surveyID, start},
+		{surveyID, start.Add(time.Hour)},
+		{surveyID, start.AddDate(0, 0, 2).Add(time.Hour)},
+		{surveyID, start.AddDate(0, 0, 3)},
+		{other, start},
+	}
+	for i, sample := range samples {
+		key := fmt.Sprintf("daily-response-%d", i)
+		if _, err := f.store.Surveys().CreateResponse(t.Context(), surveys.NewResponse{
+			SurveyID: sample.surveyID, PublicID: key, UserIdentifier: key,
+		}, sample.when); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	path := fmt.Sprintf("/api/admin/v1/regions/1/surveys/%d/response_counts", surveyID)
+	body := object(t, f.do(http.MethodGet, path+"?start_date=2026-08-09&end_date=2026-08-11", ""), http.StatusOK)
+	got := objectsOf(t, body["buckets"])
+	want := []float64{2, 0, 1}
+	if body["timezone"] != "UTC" || len(got) != len(want) {
+		t.Fatalf("daily counts response = %v", body)
+	}
+	for i, bucket := range got {
+		if bucket["date"] != start.AddDate(0, 0, i).Format(time.DateOnly) || bucket["responses"] != want[i] {
+			t.Errorf("bucket %d = %v, want date %s and count %v", i, bucket, start.AddDate(0, 0, i).Format(time.DateOnly), want[i])
+		}
+	}
+}
+
+func TestAdminResponses_DailyCountsWindow(t *testing.T) {
+	t.Parallel()
+	f := newFullAdminFixture(t)
+	surveyID := f.seedSurveyWithResponses(t, regionPuget, []string{"one"})
+	path := fmt.Sprintf("/api/admin/v1/regions/1/surveys/%d/response_counts", surveyID)
+	body := object(t, f.do(http.MethodGet, path, ""), http.StatusOK)
+	buckets := objectsOf(t, body["buckets"])
+	if len(buckets) != 30 {
+		t.Fatalf("default window returned %d buckets, want 30", len(buckets))
+	}
+	last := buckets[len(buckets)-1]
+	if last["date"] != testNow.UTC().Format(time.DateOnly) || last["responses"] != float64(1) {
+		t.Errorf("last default bucket = %v, want the response on the current UTC date", last)
+	}
+	for _, query := range []string{
+		"start_date=2026-08-08T00:00:00Z",
+		"start_date=2026-08-12&end_date=2026-08-11",
+		"start_date=2025-08-09&end_date=2026-08-11",
+	} {
+		if rec := f.do(http.MethodGet, path+"?"+query, ""); rec.Code != http.StatusBadRequest {
+			t.Errorf("invalid window %s returned %d, want 400", query, rec.Code)
+		}
+	}
 }
 
 // TestAdminResponses_CSVContract pins every header the export must carry.

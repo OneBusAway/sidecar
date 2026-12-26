@@ -77,6 +77,14 @@ DELETE FROM surveys WHERE id = @id;
 -- name: CountResponsesForSurvey :one
 SELECT COUNT(*) FROM survey_responses WHERE survey_id = @survey_id;
 
+-- name: DailySurveyResponseCounts :many
+SELECT CAST(date(created_at, 'unixepoch') AS TEXT) AS utc_day, COUNT(*) AS responses
+FROM survey_responses
+WHERE survey_id = sqlc.arg(survey_id)
+  AND created_at >= sqlc.arg(start_at)
+  AND created_at < sqlc.arg(end_at)
+GROUP BY utc_day;
+
 -- name: ListQuestionsBySurvey :many
 SELECT * FROM survey_questions WHERE survey_id = @survey_id
 ORDER BY position ASC, id ASC;

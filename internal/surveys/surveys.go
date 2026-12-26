@@ -250,6 +250,10 @@ type Repository interface {
 	// and deletion are atomic with respect to response creation.
 	DeleteSurveyIfEmpty(ctx context.Context, id int64) (responses int64, err error) // ErrNotFound
 	CountResponses(ctx context.Context, surveyID int64) (int64, error)
+	// DailyResponseCounts groups the survey's submissions by UTC date
+	// in the half-open window [start, end) in epoch seconds. Dates without
+	// responses are omitted.
+	DailyResponseCounts(ctx context.Context, surveyID, start, end int64) (map[string]int64, error)
 	// CountResponsesByUser counts one rider's responses to one survey (the
 	// per-rider cap on creates).
 	CountResponsesByUser(ctx context.Context, surveyID int64, userIdentifier string) (int64, error)
