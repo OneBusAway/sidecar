@@ -358,6 +358,23 @@ func TestReportRowEmptyLastKnownLocationFallsBackToPositionDistance(t *testing.T
 	}
 }
 
+func TestReportRowUsesAvailableVehiclePosition(t *testing.T) {
+	const snapshot = `{"status":{"lastKnownLocation":{"lat":91,"lon":-122.34},"position":{"lat":47.61,"lon":-122.34}},"display":{"stop_lat":47.61,"stop_lon":-122.34}}`
+	row := reportRow(Report{SnapshotJSON: snapshot}, time.UTC, nil)
+	for i, column := range ghostBusHeader {
+		switch column {
+		case "vehicle_last_lat":
+			if row[i] != "47.61" {
+				t.Errorf("%s = %q, want fallback latitude 47.61", column, row[i])
+			}
+		case "vehicle_distance_from_stop_m":
+			if row[i] != "0" {
+				t.Errorf("%s = %q, want 0 meters at the stop", column, row[i])
+			}
+		}
+	}
+}
+
 func TestStalenessCell(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
