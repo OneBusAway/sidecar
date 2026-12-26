@@ -70,20 +70,9 @@ export function toInstant(value: string, timezone: string): string {
  * wall clock, not their own. With no configured zone the raw RFC 3339 string
  * goes into the raw text input unchanged, so that pair round-trips exactly.
  *
- * THE ZONED PAIR IS PRECISE TO THE MINUTE, NOT THE SECOND. `datetime-local`
- * without `step` is a minute-granularity control, `instantToLocalInput` emits
- * `YYYY-MM-DDTHH:MM`, and `localInputToRFC3339` appends `:00`. So an alert
- * created by the CLI at 21:00:30Z, opened here and saved untouched, is stored
- * back as 21:00:00Z.
- *
- * That is deliberate rather than overlooked. This form authors service alerts,
- * where the meaningful unit is the minute; carrying seconds through would mean
- * `step="1"` and a seconds spinner in every picker, making the common case
- * worse to serve a precision nothing in the product uses. The rounding is at
- * most 59 seconds, it is visible in the field before the operator saves, and
- * `alerts.test.ts` pins it ("truncates seconds..."), so it is a stated
- * behaviour and not a silent one. Change both helpers together, and add
- * `step="1"` to both inputs, if that ever stops being true.
+ * The zoned picker displays whole minutes. On edit, buildPatchPayload omits
+ * unchanged fields so the server keeps their original seconds and the offset
+ * selected for any repeated local time.
  */
 export function fromInstant(iso: string, timezone: string): string {
 	if (timezone === '') return iso;
@@ -184,7 +173,7 @@ export interface PatchAlertPayload {
 	cause: string;
 	effect: string;
 	severity: string;
-	start_time: string;
+	start_time?: string;
 	end_time?: string;
 	clear_end_time?: boolean;
 	is_test: boolean;
@@ -228,10 +217,9 @@ export function buildCreatePayload(
 /**
  * buildPatchPayload turns the form state into a PATCH /alerts/{id} body.
  *
- * Every editable field is sent rather than only the changed ones. The endpoint
- * is a patch, so that is a legal (if chatty) request, and diffing against the
- * loaded alert would add a second source of truth about what the operator
- * meant for no user-visible gain.
+ * Unchanged times are omitted when the caller supplies the form's initial
+ * values. A repeated local time can represent two instants, and converting
+ * the displayed value again would move a saved alert into the other hour.
  *
  * An emptied end field means "no end time", exactly like ticking the clear
  * checkbox: the alternative is to drop it on the floor and leave the old end
@@ -241,6 +229,7 @@ export function buildCreatePayload(
 export function buildPatchPayload(
 	v: AlertFormValues,
 	timezone: string,
+	initial?: AlertFormValues,
 ): PatchAlertPayload {
 	const payload: PatchAlertPayload = {
 		agency_id: v.agencyId.trim(),
@@ -250,12 +239,16 @@ export function buildPatchPayload(
 		cause: v.cause,
 		effect: v.effect,
 		severity: v.severity,
-		start_time: toInstant(v.start, timezone),
 		is_test: v.isTest,
 	};
-	const end = v.clearEnd ? '' : toInstant(v.end, timezone);
-	if (end === '') payload.clear_end_time = true;
-	else payload.end_time = end;
+	if (v.start !== initial?.start) {
+		payload.start_time = toInstant(v.start, timezone);
+	}
+	if (v.clearEnd || v.end !== initial?.end) {
+		const end = v.clearEnd ? '' : toInstant(v.end, timezone);
+		if (end === '') payload.clear_end_time = true;
+		else payload.end_time = end;
+	}
 	return payload;
 }
 

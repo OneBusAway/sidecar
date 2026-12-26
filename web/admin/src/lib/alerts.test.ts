@@ -253,7 +253,7 @@ describe('form prefill round trip', () => {
 				zone,
 			);
 			expect(
-				new Date(payload.start_time).toISOString(),
+				new Date(payload.start_time ?? '').toISOString(),
 				`start ${iso} in ${zone}`,
 			).toBe(iso.replace('Z', '.000Z'));
 			expect(
