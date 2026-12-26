@@ -52,6 +52,48 @@ func (q *Queries) CountPushAudience(ctx context.Context, arg CountPushAudiencePa
 	return items, nil
 }
 
+const countPushAudienceLocaleGroups = `-- name: CountPushAudienceLocaleGroups :many
+SELECT locale, operating_system, test_device, COUNT(*) AS n
+FROM push_registrations
+WHERE region_id = ?1
+GROUP BY locale, operating_system, test_device
+`
+
+type CountPushAudienceLocaleGroupsRow struct {
+	Locale          string
+	OperatingSystem string
+	TestDevice      bool
+	N               int64
+}
+
+func (q *Queries) CountPushAudienceLocaleGroups(ctx context.Context, regionID int64) ([]CountPushAudienceLocaleGroupsRow, error) {
+	rows, err := q.db.QueryContext(ctx, countPushAudienceLocaleGroups, regionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountPushAudienceLocaleGroupsRow{}
+	for rows.Next() {
+		var i CountPushAudienceLocaleGroupsRow
+		if err := rows.Scan(
+			&i.Locale,
+			&i.OperatingSystem,
+			&i.TestDevice,
+			&i.N,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deletePushRegistration = `-- name: DeletePushRegistration :execrows
 DELETE FROM push_registrations
 WHERE region_id = ?1 AND token = ?2

@@ -77,6 +77,9 @@ func (f *fakePushRepo) CountAudiences(ctx context.Context, regionID int64) (push
 	return f.real.CountAudiences(ctx, regionID)
 }
 
+func (f *fakePushRepo) CountAudienceLocaleGroups(ctx context.Context, regionID int64) ([]pushreg.AudienceLocaleGroup, error) {
+	return f.real.CountAudienceLocaleGroups(ctx, regionID)
+}
 func (f *fakePushRepo) ListTestDevicesWithCount(ctx context.Context, regionID int64, limit, offset int) ([]pushreg.Registration, int64, error) {
 	return f.real.ListTestDevicesWithCount(ctx, regionID, limit, offset)
 }
