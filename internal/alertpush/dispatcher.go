@@ -141,7 +141,7 @@ func (d *Dispatcher) send(ctx context.Context, p Push) {
 		d.complete(ctx, log, p.ID, StatusCanceled, "alert deleted before send")
 		return
 	case err != nil:
-		log.Warn("alertpush: load alert", "err", err) // store blip: reclaimed as stuck later
+		d.recordAttempt(ctx, log, p.ID, fmt.Errorf("load alert: %w", err))
 		return
 	case !a.Published:
 		d.complete(ctx, log, p.ID, StatusCanceled, "alert unpublished before send")
@@ -427,12 +427,13 @@ func BatchOutcomes(tokens []string, res push.BatchResult, sendErr error) []deliv
 	return failureOutcomes(resolveBatchFailures(tokens, res))
 }
 
-// recordAttempt counts one failed attempt -- a transport error, or a store
-// write that lost a sent page's progress -- and gives up at MaxAttempts
-// (design spec §2.7). The push keeps its cursor either way. Counting is
-// best-effort: if the counter write fails too (the same broken store, most
-// likely), the attempt is only logged, at Error, with whatever context the
-// caller put on log -- the page's cursor range for a failed cursor commit.
+// recordAttempt counts one failed attempt -- a transport error, a store read
+// error while loading the alert or audience, or a store write that lost a
+// sent page's progress -- and gives up at MaxAttempts (design spec §2.7).
+// The push keeps its cursor either way. Counting is best-effort: if the
+// counter write fails too (the same broken store, most likely), the attempt
+// is only logged, at Error, with whatever context the caller put on log --
+// the page's cursor range for a failed cursor commit.
 func (d *Dispatcher) recordAttempt(ctx context.Context, log *slog.Logger, id int64, sendErr error) {
 	if ctx.Err() != nil {
 		return
