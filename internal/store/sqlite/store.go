@@ -871,12 +871,32 @@ func (r *alertRepo) Feed(ctx context.Context, regionID int64, includeTest bool, 
 // that never knew to) would insert "ES" alongside an existing "es" -- two
 // live rows for one language that the feed would both emit.
 func (r *alertRepo) UpsertTranslation(ctx context.Context, alertID int64, t alerts.Translation, now time.Time) error {
+	return writeTranslation(ctx, r.q, alertID, t, now)
+}
+
+func (r *alertRepo) UpsertTranslations(ctx context.Context, alertID int64, fields []alerts.Translation, now time.Time) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("sqlite: begin translation edit: %w", err)
+	}
+	//nolint:errcheck // after a successful commit the deferred rollback is a no-op
+	defer func() { _ = tx.Rollback() }()
+	q := r.q.WithTx(tx)
+	for _, field := range fields {
+		if err := writeTranslation(ctx, q, alertID, field, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func writeTranslation(ctx context.Context, q *gen.Queries, alertID int64, t alerts.Translation, now time.Time) error {
 	// A blank translation would go out in the feed as blank text.
 	if strings.TrimSpace(t.Text) == "" {
 		return fmt.Errorf("sqlite: upsert translation for alert %d: %s must not be empty", alertID, t.Field)
 	}
 	ts := now.Unix()
-	if err := r.q.UpsertAlertTranslation(ctx, gen.UpsertAlertTranslationParams{
+	if err := q.UpsertAlertTranslation(ctx, gen.UpsertAlertTranslationParams{
 		AlertID:      alertID,
 		Language:     alerts.NormalizeLanguage(t.Language),
 		Field:        string(t.Field),
