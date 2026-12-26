@@ -617,8 +617,9 @@ var tenancyFixtures = map[string]tenancySpec{
 	// collection-empty shape and the get entry is the default zero value --
 	// GetInRegion's own region_id condition is the fence under test, not a
 	// Go-level load-then-compare.
-	"GET /api/admin/v1/regions/{regionId}/alarms":      {wantEmptyList: true},
-	"GET /api/admin/v1/regions/{regionId}/alarms/{id}": {},
+	"GET /api/admin/v1/regions/{regionId}/alarms":         {wantEmptyList: true},
+	"GET /api/admin/v1/regions/{regionId}/alarms/{id}":    {},
+	"GET /api/admin/v1/regions/{regionId}/alarms/summary": {ownRegion: true},
 
 	// The registration count route has no resource of its own beyond the
 	// region in the path -- like GET/PATCH /regions/{regionId} above -- so it

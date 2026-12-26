@@ -128,6 +128,14 @@ type V1Key struct {
 	ServiceDate int64
 }
 
+// QueueSummary describes the scheduler's current work in one region.
+type QueueSummary struct {
+	Total             int64
+	Due               int64
+	Failing           int64
+	NextDeferredCheck *time.Time
+}
+
 // Repository persists alarms. Implementations must be safe for concurrent
 // use: Create races other Creates on the V1 dedupe key, and the scheduler's
 // sweep runs List/RecordFailure/DeleteByID concurrently with the HTTP
@@ -155,6 +163,8 @@ type Repository interface {
 	// ListByRegion returns one region's alarms, oldest first, for the admin
 	// API. The scheduler sweeps ListDue instead.
 	ListByRegion(ctx context.Context, regionID int64) ([]Alarm, error)
+	// QueueSummary counts due and failing alarms at now in a single read.
+	QueueSummary(ctx context.Context, regionID int64, now time.Time) (QueueSummary, error)
 	// ListByRegionPageWithCount returns one bounded page of ListByRegion
 	// (SC-21) -- at most limit alarms with ID > afterID, in ID order -- paired
 	// with the region's total alarm count from a single consistent read

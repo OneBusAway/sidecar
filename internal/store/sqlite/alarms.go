@@ -273,6 +273,21 @@ func (r *alarmRepo) ResetFailures(ctx context.Context, id int64) error {
 	return nil
 }
 
+func (r *alarmRepo) QueueSummary(ctx context.Context, regionID int64, now time.Time) (alarms.QueueSummary, error) {
+	row, err := r.q.AlarmQueueSummary(ctx, gen.AlarmQueueSummaryParams{
+		RegionID: regionID, ObservedAt: now.Unix(),
+	})
+	if err != nil {
+		return alarms.QueueSummary{}, fmt.Errorf("sqlite: summarize alarm queue (region %d): %w", regionID, err)
+	}
+	summary := alarms.QueueSummary{Total: row.Total, Due: row.Due, Failing: row.Failing}
+	if row.NextDeferredCheck != 0 {
+		next := unixToTime(row.NextDeferredCheck)
+		summary.NextDeferredCheck = &next
+	}
+	return summary, nil
+}
+
 func listAlarmsPageWith(ctx context.Context, q *gen.Queries, regionID, afterID int64, limit int) ([]alarms.Alarm, error) {
 	rows, err := q.ListAlarmsByRegionPage(ctx, gen.ListAlarmsByRegionPageParams{
 		RegionID: regionID, AfterID: afterID, MaxRows: int64(limit),
