@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -76,8 +77,9 @@ func TestProbeRecordsHealthAndStats(t *testing.T) {
 	if !ok || !got.Up || !got.CheckedAt.Equal(t0) {
 		t.Fatalf("probe = %+v, want up at %v", got, t0)
 	}
-	want := gateway.Stats{BusyWorkers: 2, QueueUsage: 7, IOSSuccess: 80, IOSError: 2, AndroidSuccess: 65, AndroidError: 3}
-	if got.Stats == nil || *got.Stats != want {
+	queueUsage := int64(7)
+	want := &gateway.Stats{BusyWorkers: 2, QueueUsage: &queueUsage, IOSSuccess: 80, IOSError: 2, AndroidSuccess: 65, AndroidError: 3}
+	if !reflect.DeepEqual(got.Stats, want) {
 		t.Errorf("stats = %+v, want %+v", got.Stats, want)
 	}
 	if !repo.prunedTo.Equal(t0.Add(-gateway.Retention)) {
