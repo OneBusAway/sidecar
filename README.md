@@ -545,7 +545,7 @@ sidecar-admin survey  create    --study N --file <path|->
                       show      <id>
                       edit      <id> --file <path|->
                       delete    <id>
-                      responses <id>        # long-format CSV, one row per answer
+                      responses <id> [--format csv|jsonl]
 ```
 
 `survey responses` writes rider-sourced cells (identifiers, question type/label,
@@ -554,6 +554,12 @@ spreadsheet formula character (`=`, `+`, `-`, `@`, a tab, or a carriage return, 
 the full-width/small-form `=`, `+`, `-`, `@`) -- looking past any leading
 whitespace, control, or invisible format characters, as spreadsheets do -- so
 opening the export can't execute a formula a rider embedded in their answer.
+
+Both formats stream a consistent snapshot. CSV is the default and has one
+row per answer. Use `survey responses <id> --format jsonl` to preserve
+each submission as one JSON object per line, including the whole answers
+array, exact answer text, and submissions with no answers. The JSON objects
+use the same fields as the admin response API.
 
 ## Ghost bus reports
 

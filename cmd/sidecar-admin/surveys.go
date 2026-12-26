@@ -304,22 +304,33 @@ func surveyDelete(ctx context.Context, store *sqlite.Store, args []string) error
 	return nil
 }
 
-// surveyResponses writes the survey's responses as long-format CSV (one row
-// per answer; see surveys.StreamResponsesCSV for the format itself, so the
-// admin CSV route can share it).
+// surveyResponses streams the survey's responses as long-format CSV or
+// JSON Lines from a single snapshot.
 func surveyResponses(ctx context.Context, stdout io.Writer, store *sqlite.Store, args []string) error {
-	id, err := parseSingleIDArg("survey responses", "survey", args)
+	const op = "survey responses"
+	fs := flag.NewFlagSet(op, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	format := fs.String("format", "csv", "response export format: csv or jsonl")
+	id, err := parseIDAndFlags(op, "survey", fs, args)
 	if err != nil {
 		return err
 	}
-	s, err := store.Surveys().GetSurvey(ctx, id)
-	if err != nil {
-		return wrapSurveyErr("survey responses", id, err)
+	if *format != "csv" && *format != "jsonl" {
+		return errors.New("survey responses: --format must be csv or jsonl")
 	}
-	err = store.Surveys().ExportResponsesSnapshot(ctx, id, func(nextPage func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error {
-		return surveys.StreamResponsesCSV(stdout, s, func(yield func([]surveys.Response) error) error {
+	repo := store.Surveys()
+	s, err := repo.GetSurvey(ctx, id)
+	if err != nil {
+		return wrapSurveyErr(op, id, err)
+	}
+	err = repo.ExportResponsesSnapshot(ctx, id, func(nextPage func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error {
+		pages := func(yield func([]surveys.Response) error) error {
 			return exportPages(nextPage, surveys.CursorAfter, yield)
-		})
+		}
+		if *format == "jsonl" {
+			return surveys.StreamResponsesJSONL(stdout, pages)
+		}
+		return surveys.StreamResponsesCSV(stdout, s, pages)
 	})
 	if err != nil {
 		return fmt.Errorf("survey responses %d: %w", id, err)
