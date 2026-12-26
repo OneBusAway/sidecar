@@ -796,3 +796,42 @@ func TestReregisterMidSweepSkipsStaleOutcomes(t *testing.T) {
 		}
 	})
 }
+
+func TestUpdaterUsesTimeAfterStopLookup(t *testing.T) {
+	t.Run("departure already passed", func(t *testing.T) {
+		sender := &fakeSender{}
+		h := newHarness(t, sender, activity(1, "stop"))
+		h.oba.fn = func(obaapi.StopArrivalsQuery) ([]obaapi.StopArrival, error) {
+			h.clk.advance(3 * time.Second)
+			early, later := upcoming(time.Second), upcoming(time.Minute)
+			later.TripID = "another-trip"
+			return []obaapi.StopArrival{early, later}, nil
+		}
+		h.u.CheckAll(t.Context())
+		p := sender.pushes()
+		if len(p) != 1 || p[0].Event != "update" {
+			t.Fatalf("pushes = %+v, want one update", p)
+		}
+		state := p[0].ContentState.(liveactivities.ContentState)
+		if len(state.Arrivals) != 1 || state.Arrivals[0].DepartureTime != base.Add(time.Minute).Unix() {
+			t.Errorf("arrivals = %+v, want only the later trip", state.Arrivals)
+		}
+	})
+	t.Run("activity expired", func(t *testing.T) {
+		sender := &fakeSender{}
+		la := activity(1, "stop")
+		la.ExpiresAt = base.Add(time.Second)
+		h := newHarness(t, sender, la)
+		h.oba.fn = func(obaapi.StopArrivalsQuery) ([]obaapi.StopArrival, error) {
+			h.clk.advance(3 * time.Second)
+			return []obaapi.StopArrival{upcoming(time.Minute)}, nil
+		}
+		h.u.CheckAll(t.Context())
+		if p := sender.pushes(); len(p) != 1 || p[0].Event != "end" {
+			t.Errorf("pushes = %+v, want one end", p)
+		}
+		if _, ok := h.repo.get(1); ok {
+			t.Error("expired activity still registered")
+		}
+	})
+}
