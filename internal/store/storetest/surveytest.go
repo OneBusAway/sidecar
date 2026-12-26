@@ -45,6 +45,8 @@ func RunSurveyRepository(t *testing.T, newStore newSurveyStoreFunc) {
 	t.Run("UpdateEditsQuestionsAfterResponses", func(t *testing.T) { testUpdateQuestionsAfterResponses(t, newStore) })
 	t.Run("UpdateScalarsOnAnsweredSurvey", func(t *testing.T) { testUpdateScalarsOnFrozen(t, newStore) })
 	t.Run("DeleteCascadesResponses", func(t *testing.T) { testDeleteCascadesResponses(t, newStore) })
+	t.Run("DeleteSurveyIfEmpty", func(t *testing.T) { testDeleteSurveyIfEmpty(t, newStore) })
+	t.Run("DeleteSurveyIfEmptyConcurrentResponse", func(t *testing.T) { testDeleteSurveyIfEmptyConcurrentResponse(t, newStore) })
 	t.Run("DeleteStudyCascades", func(t *testing.T) { testDeleteStudyCascades(t, newStore) })
 	t.Run("DeleteCascadesQuestions", func(t *testing.T) { testDeleteCascadesQuestions(t, newStore) })
 	t.Run("ResponseCreateGet", func(t *testing.T) { testResponseCreateGet(t, newStore) })
@@ -712,6 +714,110 @@ func testDeleteCascadesResponses(t *testing.T, newStore newSurveyStoreFunc) {
 	}
 	if err := repo.DeleteSurvey(context.Background(), 999); !errors.Is(err, surveys.ErrNotFound) {
 		t.Fatalf("DeleteSurvey(999) err = %v", err)
+	}
+}
+
+// testDeleteSurveyIfEmpty: a survey with responses is refused and left
+// whole, one without is deleted, and a missing one is ErrNotFound. Only the
+// survey's own responses count: a sibling's neither block the delete nor go
+// with it.
+func testDeleteSurveyIfEmpty(t *testing.T, newStore newSurveyStoreFunc) {
+	t.Parallel()
+	repo, regs := newStore(t)
+	ctx := context.Background()
+	st := seedStudy(t, repo, regs, 1)
+	empty := mustCreateSurvey(t, repo, st.ID, surveyDef("empty"))
+	answered := mustCreateSurvey(t, repo, st.ID, surveyDef("answered"))
+	mustCreateResponse(t, repo, answered.ID, "a")
+	mustCreateResponse(t, repo, answered.ID, "b")
+
+	assertAnsweredIntact := func(when string) {
+		t.Helper()
+		if got, err := repo.GetSurvey(ctx, answered.ID); err != nil || !reflect.DeepEqual(got, answered) {
+			t.Fatalf("answered survey %s = %+v, %v; want it unchanged", when, got, err)
+		}
+		if n, err := repo.CountResponses(ctx, answered.ID); err != nil || n != 2 {
+			t.Fatalf("answered survey's responses %s = %d, %v; want 2", when, n, err)
+		}
+	}
+
+	if n, err := repo.DeleteSurveyIfEmpty(ctx, answered.ID); err != nil || n != 2 {
+		t.Fatalf("DeleteSurveyIfEmpty(answered) = %d, %v; want 2 responses and no error", n, err)
+	}
+	assertAnsweredIntact("after a refused delete")
+
+	if n, err := repo.DeleteSurveyIfEmpty(ctx, empty.ID); err != nil || n != 0 {
+		t.Fatalf("DeleteSurveyIfEmpty(empty) = %d, %v; want 0 responses and no error", n, err)
+	}
+	if _, err := repo.GetSurvey(ctx, empty.ID); !errors.Is(err, surveys.ErrNotFound) {
+		t.Fatalf("empty survey after delete: "+errWantNotFound, err)
+	}
+	assertAnsweredIntact("after its sibling was deleted")
+
+	for name, id := range map[string]int64{"already deleted": empty.ID, "never existed": 999} {
+		if n, err := repo.DeleteSurveyIfEmpty(ctx, id); !errors.Is(err, surveys.ErrNotFound) || n != 0 {
+			t.Errorf("DeleteSurveyIfEmpty(%s) = %d, %v; want 0 and ErrNotFound", name, n, err)
+		}
+	}
+}
+
+// testDeleteSurveyIfEmptyConcurrentResponse pins that the count and the
+// delete are atomic with respect to response creation: when a rider answers
+// while the survey is being deleted, either the response is stored and the
+// delete refused, or the survey is gone and the response refused. An
+// accepted response is never deleted. One race only rarely interleaves
+// badly, so it is run for many rounds, each on a fresh survey. Mutation to
+// trust this test: count the responses before the write transaction begins
+// instead of inside it, and the sqlite adapter fails in nearly every run.
+func testDeleteSurveyIfEmptyConcurrentResponse(t *testing.T, newStore newSurveyStoreFunc) {
+	t.Parallel()
+	repo, regs := newStore(t)
+	ctx := context.Background()
+	st := seedStudy(t, repo, regs, 1)
+
+	const rounds = 200
+	for round := range rounds {
+		s := mustCreateSurvey(t, repo, st.ID, surveyDef("concurrent"))
+		publicID := fmt.Sprintf("pub-%d", round)
+
+		var (
+			wg                   sync.WaitGroup
+			createErr, deleteErr error
+			refusedFor           int64
+			start                = make(chan struct{})
+		)
+		wg.Go(func() {
+			<-start
+			_, createErr = repo.CreateResponse(ctx, surveys.NewResponse{
+				SurveyID: s.ID, PublicID: publicID, UserIdentifier: deviceID,
+			}, base)
+		})
+		wg.Go(func() {
+			<-start
+			refusedFor, deleteErr = repo.DeleteSurveyIfEmpty(ctx, s.ID)
+		})
+		close(start)
+		wg.Wait()
+
+		if deleteErr != nil {
+			t.Fatalf("round %d: DeleteSurveyIfEmpty: %v", round, deleteErr)
+		}
+		_, surveyErr := repo.GetSurvey(ctx, s.ID)
+		_, responseErr := repo.GetResponse(ctx, publicID)
+		switch {
+		case createErr == nil:
+			if refusedFor != 1 || surveyErr != nil || responseErr != nil {
+				t.Fatalf("round %d: response accepted, but delete counted %d (want 1), survey err = %v, response err = %v",
+					round, refusedFor, surveyErr, responseErr)
+			}
+		case errors.Is(createErr, surveys.ErrNotFound):
+			if refusedFor != 0 || !errors.Is(surveyErr, surveys.ErrNotFound) {
+				t.Fatalf("round %d: response refused, but delete counted %d (want 0), survey err = %v, want ErrNotFound",
+					round, refusedFor, surveyErr)
+			}
+		default:
+			t.Fatalf("round %d: CreateResponse: %v", round, createErr)
+		}
 	}
 }
 
