@@ -157,6 +157,8 @@ func run(stdout, stderr io.Writer, args []string) (err error) {
 			"for local experiments and test harnesses only")
 	gorushURL := fs.String("gorush-url", envOrDefault("SIDECAR_GORUSH_URL", ""),
 		"base URL of the gorush push gateway; without it alarms are stored but never fire")
+	gorushDefaultAPNS := fs.String("gorush-default-apns-environment", envOrDefault("SIDECAR_GORUSH_DEFAULT_APNS_ENVIRONMENT", ""),
+		"gorush's default APNs environment for reporting: production or sandbox; empty means unknown")
 	trustedProxy := fs.String("trusted-proxy", envOrDefault("SIDECAR_TRUSTED_PROXY", ""),
 		"proxy whose client-address header the per-IP throttles trust: off (default: the TCP peer), "+
 			"cloudflare (CF-Connecting-IP), render (True-Client-IP), or header:<Name>; "+
@@ -216,6 +218,13 @@ func run(stdout, stderr io.Writer, args []string) (err error) {
 
 	if err = checkWebhookSecret(*gorushURL, *webhookSecret, *allowOpenWebhook); err != nil {
 		return err
+	}
+
+	defaultAPNS := deliveries.APNSEnvironment(*gorushDefaultAPNS)
+	switch defaultAPNS {
+	case "", deliveries.APNSProduction, deliveries.APNSSandbox:
+	default:
+		return errors.New("--gorush-default-apns-environment/SIDECAR_GORUSH_DEFAULT_APNS_ENVIRONMENT must be production or sandbox")
 	}
 
 	sessionTTL, sessionIdleTTL, err := parseSessionDurations(*sessionLifetime, *sessionIdle)
@@ -299,6 +308,7 @@ func run(stdout, stderr io.Writer, args []string) (err error) {
 	// recording never fails or stalls a send. Rows older than
 	// deliveries.Retention go in batches on the daily maintenance tick.
 	recorder := deliveries.NewRecorder(store.Deliveries(), time.Now, logger)
+	recorder.DefaultAPNSEnvironment = defaultAPNS
 	recorder.Start()
 	// Registered after store.Close's defer, so it runs first: every loop
 	// must have released its lease before the store it releases through

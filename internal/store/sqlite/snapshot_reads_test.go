@@ -296,7 +296,7 @@ func TestSnapshotPairedMethods(t *testing.T) {
 	}}, base); err != nil {
 		t.Fatal(err)
 	}
-	in, err := dl.SummaryInputs(ctx, 1, base.Add(-time.Hour), base.Add(time.Hour), 5*time.Minute, 10)
+	in, err := dl.SummaryInputs(ctx, 1, base.Add(-time.Hour), base.Add(time.Hour), 5*time.Minute, 10, "")
 	if err != nil || len(in.Counts) != 1 || len(in.Reasons) != 1 {
 		t.Fatalf("SummaryInputs = (%+v, %v)", in, err)
 	}

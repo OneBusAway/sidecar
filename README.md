@@ -353,9 +353,23 @@ is the failure log, newest first, with `X-Total-Count`: `id`, `kind`,
 `platform`, `status`, `error_message`, `token_suffix`, `alert_push_id`,
 `created_at`. `status=undelivered` is failed + errored; `q` is a
 case-insensitive substring of the error or the token suffix.
+
 Use `GET .../push_deliveries.csv` with the same status, platform, kind,
 search, and time filters to download all matching rows in newest-first
-order. The CSV uses the same columns and shows only the token suffix.
+order.
+
+The summary, failure log, and CSV export accept
+`apns_environment=production` or `apns_environment=sandbox`. These filters
+count only attempts whose APNs environment was recorded. The JSON log
+includes that environment on known iOS attempts. The unfiltered views
+cover all recorded attempts.
+
+Set `SIDECAR_GORUSH_DEFAULT_APNS_ENVIRONMENT` or
+`--gorush-default-apns-environment` to the gateway's APNs default
+(`production` or `sandbox`). The shipped manifests match their gateway.
+With the setting omitted, Sidecar records the environment for attempts
+that explicitly select the sandbox. This setting affects delivery
+reporting.
 
 **Gateway health.** With a gorush URL configured, the server probes gorush
 once a minute (`/healthz` for `up`, `/api/stat/app` for the rest), keeps 48

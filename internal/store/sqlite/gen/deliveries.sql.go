@@ -16,20 +16,22 @@ WHERE region_id = ?1
   AND (length(CAST(?2 AS TEXT)) = 0 OR status = CAST(?2 AS TEXT)
        OR (CAST(?2 AS TEXT) = 'undelivered' AND (status = 'failed' OR status = 'errored')))
   AND (length(CAST(?3 AS TEXT)) = 0 OR platform = CAST(?3 AS TEXT))
-  AND (length(CAST(?4 AS TEXT)) = 0 OR kind = CAST(?4 AS TEXT))
-  AND (length(CAST(?5 AS TEXT)) = 0 OR instr(lower(error_message), lower(CAST(?5 AS TEXT))) > 0
-       OR instr(lower(token_suffix), lower(CAST(?5 AS TEXT))) > 0)
-  AND created_at >= ?6 AND created_at <= ?7
+  AND (length(CAST(?4 AS TEXT)) = 0 OR apns_environment = CAST(?4 AS TEXT))
+  AND (length(CAST(?5 AS TEXT)) = 0 OR kind = CAST(?5 AS TEXT))
+  AND (length(CAST(?6 AS TEXT)) = 0 OR instr(lower(error_message), lower(CAST(?6 AS TEXT))) > 0
+       OR instr(lower(token_suffix), lower(CAST(?6 AS TEXT))) > 0)
+  AND created_at >= ?7 AND created_at <= ?8
 `
 
 type CountPushDeliveriesParams struct {
-	RegionID     int64
-	StatusFilter string
-	Platform     string
-	Kind         string
-	Q            string
-	Since        int64
-	Until        int64
+	RegionID        int64
+	StatusFilter    string
+	Platform        string
+	ApnsEnvironment string
+	Kind            string
+	Q               string
+	Since           int64
+	Until           int64
 }
 
 func (q *Queries) CountPushDeliveries(ctx context.Context, arg CountPushDeliveriesParams) (int64, error) {
@@ -37,6 +39,7 @@ func (q *Queries) CountPushDeliveries(ctx context.Context, arg CountPushDeliveri
 		arg.RegionID,
 		arg.StatusFilter,
 		arg.Platform,
+		arg.ApnsEnvironment,
 		arg.Kind,
 		arg.Q,
 		arg.Since,
@@ -51,25 +54,26 @@ const insertPushDelivery = `-- name: InsertPushDelivery :exec
 
 INSERT INTO push_deliveries (
   region_id, kind, platform, status, error_message, notif_id, alert_push_id,
-  token_suffix, token_sha256, created_at, updated_at
+  token_suffix, token_sha256, created_at, updated_at, apns_environment
 ) VALUES (
   ?1, CAST(?2 AS TEXT), CAST(?3 AS TEXT), ?4, ?5,
   ?6, ?7, ?8, ?9,
-  ?10, ?10
+  ?10, ?10, ?11
 )
 `
 
 type InsertPushDeliveryParams struct {
-	RegionID     int64
-	Kind         string
-	Platform     string
-	Status       string
-	ErrorMessage string
-	NotifID      sql.NullString
-	AlertPushID  sql.NullInt64
-	TokenSuffix  string
-	TokenSha256  string
-	CreatedAt    int64
+	RegionID        int64
+	Kind            string
+	Platform        string
+	Status          string
+	ErrorMessage    string
+	NotifID         sql.NullString
+	AlertPushID     sql.NullInt64
+	TokenSuffix     string
+	TokenSha256     string
+	CreatedAt       int64
+	ApnsEnvironment string
 }
 
 // Comments in this file must stay ASCII-only (see pushregs.sql). Filters
@@ -86,36 +90,39 @@ func (q *Queries) InsertPushDelivery(ctx context.Context, arg InsertPushDelivery
 		arg.TokenSuffix,
 		arg.TokenSha256,
 		arg.CreatedAt,
+		arg.ApnsEnvironment,
 	)
 	return err
 }
 
 const listPushDeliveries = `-- name: ListPushDeliveries :many
-SELECT id, region_id, kind, platform, status, error_message, notif_id, alert_push_id, token_suffix, token_sha256, created_at, updated_at FROM push_deliveries
+SELECT id, region_id, kind, platform, status, error_message, notif_id, alert_push_id, token_suffix, token_sha256, created_at, updated_at, apns_environment FROM push_deliveries
 WHERE region_id = ?1
   AND (length(CAST(?2 AS TEXT)) = 0 OR status = CAST(?2 AS TEXT)
        OR (CAST(?2 AS TEXT) = 'undelivered' AND (status = 'failed' OR status = 'errored')))
   AND (length(CAST(?3 AS TEXT)) = 0 OR platform = CAST(?3 AS TEXT))
-  AND (length(CAST(?4 AS TEXT)) = 0 OR kind = CAST(?4 AS TEXT))
-  AND (length(CAST(?5 AS TEXT)) = 0 OR instr(lower(error_message), lower(CAST(?5 AS TEXT))) > 0
-       OR instr(lower(token_suffix), lower(CAST(?5 AS TEXT))) > 0)
-  AND created_at >= ?6
-  AND (created_at, id) <= (?7, CAST(?8 AS INTEGER))
+  AND (length(CAST(?4 AS TEXT)) = 0 OR apns_environment = CAST(?4 AS TEXT))
+  AND (length(CAST(?5 AS TEXT)) = 0 OR kind = CAST(?5 AS TEXT))
+  AND (length(CAST(?6 AS TEXT)) = 0 OR instr(lower(error_message), lower(CAST(?6 AS TEXT))) > 0
+       OR instr(lower(token_suffix), lower(CAST(?6 AS TEXT))) > 0)
+  AND created_at >= ?7
+  AND (created_at, id) <= (?8, CAST(?9 AS INTEGER))
 ORDER BY created_at DESC, id DESC
-LIMIT ?10 OFFSET ?9
+LIMIT ?11 OFFSET ?10
 `
 
 type ListPushDeliveriesParams struct {
-	RegionID     int64
-	StatusFilter string
-	Platform     string
-	Kind         string
-	Q            string
-	Since        int64
-	Until        int64
-	UntilID      int64
-	SkipRows     int64
-	MaxRows      int64
+	RegionID        int64
+	StatusFilter    string
+	Platform        string
+	ApnsEnvironment string
+	Kind            string
+	Q               string
+	Since           int64
+	Until           int64
+	UntilID         int64
+	SkipRows        int64
+	MaxRows         int64
 }
 
 // The failure log. status_filter is empty (any), undelivered, or one status; q is
@@ -126,6 +133,7 @@ func (q *Queries) ListPushDeliveries(ctx context.Context, arg ListPushDeliveries
 		arg.RegionID,
 		arg.StatusFilter,
 		arg.Platform,
+		arg.ApnsEnvironment,
 		arg.Kind,
 		arg.Q,
 		arg.Since,
@@ -154,6 +162,7 @@ func (q *Queries) ListPushDeliveries(ctx context.Context, arg ListPushDeliveries
 			&i.TokenSha256,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ApnsEnvironment,
 		); err != nil {
 			return nil, err
 		}
@@ -254,15 +263,17 @@ const pushDeliveryBuckets = `-- name: PushDeliveryBuckets :many
 SELECT CAST(created_at / ?1 AS INTEGER) AS bucket, platform, kind, status, COUNT(*) AS n
 FROM push_deliveries
 WHERE region_id = ?2 AND created_at >= ?3 AND created_at <= ?4
+  AND (length(CAST(?5 AS TEXT)) = 0 OR apns_environment = CAST(?5 AS TEXT))
 GROUP BY bucket, platform, kind, status
 ORDER BY bucket, platform, kind, status
 `
 
 type PushDeliveryBucketsParams struct {
-	Step     int64
-	RegionID int64
-	Since    int64
-	Until    int64
+	Step            int64
+	RegionID        int64
+	Since           int64
+	Until           int64
+	ApnsEnvironment string
 }
 
 type PushDeliveryBucketsRow struct {
@@ -279,6 +290,7 @@ func (q *Queries) PushDeliveryBuckets(ctx context.Context, arg PushDeliveryBucke
 		arg.RegionID,
 		arg.Since,
 		arg.Until,
+		arg.ApnsEnvironment,
 	)
 	if err != nil {
 		return nil, err
@@ -311,19 +323,21 @@ const pushDeliveryTopReasons = `-- name: PushDeliveryTopReasons :many
 SELECT CAST(COALESCE(NULLIF(error_message, ''), status) AS TEXT) AS reason, COUNT(*) AS n
 FROM push_deliveries
 WHERE region_id = ?1 AND created_at >= ?2 AND created_at <= ?3
+  AND (length(CAST(?4 AS TEXT)) = 0 OR apns_environment = CAST(?4 AS TEXT))
   AND (status = 'failed' OR status = 'errored')
-  AND (NOT CAST(?4 AS BOOLEAN) OR kind = 'live_activity_update' OR kind = 'live_activity_end')
+  AND (NOT CAST(?5 AS BOOLEAN) OR kind = 'live_activity_update' OR kind = 'live_activity_end')
 GROUP BY reason
 ORDER BY n DESC, reason
-LIMIT ?5
+LIMIT ?6
 `
 
 type PushDeliveryTopReasonsParams struct {
-	RegionID int64
-	Since    int64
-	Until    int64
-	LiveOnly bool
-	MaxRows  int64
+	RegionID        int64
+	Since           int64
+	Until           int64
+	ApnsEnvironment string
+	LiveOnly        bool
+	MaxRows         int64
 }
 
 type PushDeliveryTopReasonsRow struct {
@@ -336,6 +350,7 @@ func (q *Queries) PushDeliveryTopReasons(ctx context.Context, arg PushDeliveryTo
 		arg.RegionID,
 		arg.Since,
 		arg.Until,
+		arg.ApnsEnvironment,
 		arg.LiveOnly,
 		arg.MaxRows,
 	)

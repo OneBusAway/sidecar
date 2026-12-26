@@ -929,7 +929,9 @@ func TestFireRecordsDelivery(t *testing.T) {
 		t.Parallel()
 		mem := &deliveriestest.Memory{}
 		sender := &fakeSender{}
-		s := newScheduler(newFakeAlarmRepo(testAlarm(1, 600)), fireNow(), sender)
+		alarm := testAlarm(1, 600)
+		alarm.APNSSandbox = true
+		s := newScheduler(newFakeAlarmRepo(alarm), fireNow(), sender)
 		s.Deliveries = mem.Recorder(t)
 		s.CheckAll(context.Background())
 		rows := mem.Rows()
@@ -946,6 +948,9 @@ func TestFireRecordsDelivery(t *testing.T) {
 		}
 		if r.NotifID == "" || sender.last().NotifID != r.NotifID {
 			t.Errorf("row notif_id %q, sent notif_id %q: want the same, non-empty", r.NotifID, sender.last().NotifID)
+		}
+		if r.APNSEnvironment != deliveries.APNSSandbox || !sender.last().Sandbox {
+			t.Errorf("delivery environment = %s, sent sandbox = %t", r.APNSEnvironment, sender.last().Sandbox)
 		}
 	})
 	t.Run("errored keeps the alarm", func(t *testing.T) {

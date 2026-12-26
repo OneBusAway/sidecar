@@ -294,7 +294,7 @@ func (d *Dispatcher) sendPage(ctx context.Context, log *slog.Logger, p Push, pag
 		}
 		tokens := groups[k]
 		msg := p.Messages.For(k.locale)
-		d.recordBatch(p, k.platform, tokens)
+		d.recordBatch(p, k, tokens)
 		res, err := d.Sender.SendBatch(ctx, push.Notification{
 			Tokens: tokens, Platform: k.platform, Sandbox: k.sandbox,
 			Title: msg.Title, Message: msg.Body,
@@ -331,20 +331,22 @@ func (d *Dispatcher) sendPage(ctx context.Context, log *slog.Logger, p Push, pag
 // its row (deliveries.Recorder applies in order). Rows share the batch's
 // notif_id, so they carry none; the token hash is what both the outcome
 // update and the feedback webhook find them by.
-func (d *Dispatcher) recordBatch(p Push, platform push.Platform, tokens []string) {
+func (d *Dispatcher) recordBatch(p Push, group groupKey, tokens []string) {
 	if d.Deliveries == nil {
 		return
 	}
 	plat := deliveries.PlatformIOS
-	if platform == push.PlatformAndroid {
+	if group.platform == push.PlatformAndroid {
 		plat = deliveries.PlatformAndroid
 	}
+	environment := d.Deliveries.APNSEnvironmentFor(plat, group.sandbox)
 	pushID := p.ID
 	rows := make([]deliveries.Delivery, 0, len(tokens))
 	for _, tok := range tokens {
 		rows = append(rows, deliveries.Delivery{
 			RegionID: p.RegionID, Kind: deliveries.KindAlert, Platform: plat, Status: deliveries.StatusSubmitted,
-			AlertPushID: &pushID, TokenSuffix: deliveries.TokenSuffix(tok), TokenHash: deliveries.TokenHash(tok),
+			APNSEnvironment: environment, AlertPushID: &pushID,
+			TokenSuffix: deliveries.TokenSuffix(tok), TokenHash: deliveries.TokenHash(tok),
 		})
 	}
 	d.Deliveries.Record(rows...)

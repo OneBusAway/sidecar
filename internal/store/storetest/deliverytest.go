@@ -290,7 +290,7 @@ func testDeliveryBucketsAndReasons(t *testing.T, newStore newDeliveryStoreFunc) 
 	recordAt(t, repo, base, d(2, deliveries.KindAlarm, deliveries.StatusFailed, "Other region"))
 
 	since, until := base, base.Add(10*time.Minute)
-	in, err := repo.SummaryInputs(ctx, 1, since, until, 5*time.Minute, 8)
+	in, err := repo.SummaryInputs(ctx, 1, since, until, 5*time.Minute, 8, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +316,7 @@ func testDeliveryBucketsAndReasons(t *testing.T, newStore newDeliveryStoreFunc) 
 	if want := []deliveries.ReasonCount{{Reason: "BadDeviceToken", Count: 1}, {Reason: "errored", Count: 1}}; !reflect.DeepEqual(in.LiveReasons, want) {
 		t.Errorf("SummaryInputs.LiveReasons = %+v, want %+v", in.LiveReasons, want)
 	}
-	if one, oneErr := repo.SummaryInputs(ctx, 1, since, until, 5*time.Minute, 1); oneErr != nil || len(one.Reasons) != 1 || len(one.LiveReasons) != 1 {
+	if one, oneErr := repo.SummaryInputs(ctx, 1, since, until, 5*time.Minute, 1, ""); oneErr != nil || len(one.Reasons) != 1 || len(one.LiveReasons) != 1 {
 		t.Errorf("SummaryInputs(reasonLimit 1) = (%+v, %+v), %v", one.Reasons, one.LiveReasons, oneErr)
 	}
 }
