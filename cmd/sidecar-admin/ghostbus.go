@@ -50,9 +50,13 @@ func ghostBusCmd(ctx context.Context, stdout io.Writer, store *sqlite.Store, arg
 		}
 		sinceUnix = parsed.Unix()
 	}
-	reports, err := store.GhostBus().ListForExport(ctx, *regionID, sinceUnix)
+	err = store.GhostBus().ExportSnapshot(ctx, *regionID, sinceUnix, func(counts map[ghostbus.TripKey]int, nextPage func(int64, int) ([]ghostbus.Report, error)) error {
+		return ghostbus.StreamReportsCSV(stdout, region, counts, func(yield func([]ghostbus.Report) error) error {
+			return exportPages(nextPage, func(report ghostbus.Report) int64 { return report.ID }, yield)
+		})
+	})
 	if err != nil {
-		return fmt.Errorf("list reports: %w", err)
+		return fmt.Errorf("ghostbus export: %w", err)
 	}
-	return ghostbus.WriteReportsCSV(stdout, region, reports)
+	return nil
 }

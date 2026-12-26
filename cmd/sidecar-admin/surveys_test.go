@@ -415,3 +415,39 @@ func TestSurveyResponsesCommand_WritesHeaderRowAndExitsZero(t *testing.T) {
 		t.Error("unknown survey accepted")
 	}
 }
+
+func TestSurveyResponsesExportKeepsRowsWithSameCreationTimeAcrossPages(t *testing.T) {
+	t.Parallel()
+	dbPath, store := newDB(t)
+	seedRegion(t, store.Regions(), 1)
+	id := createSurvey(t, dbPath, createStudy(t, dbPath), surveyDoc)
+	ctx := context.Background()
+	s, err := store.Surveys().GetSurvey(ctx, id)
+	if err != nil {
+		t.Fatalf("read survey: %v", err)
+	}
+	const responses = exportPageSize + 1
+	for i := range responses {
+		responseID := fmt.Sprintf("response-%d", i)
+		if _, createErr := store.Surveys().CreateResponse(ctx, surveys.NewResponse{
+			SurveyID: id, PublicID: responseID, UserIdentifier: responseID,
+			Answers: []surveys.Answer{{QuestionID: s.Questions[0].ID, Answer: "Great"}},
+		}, s.CreatedAt); createErr != nil {
+			t.Fatalf("create response %d: %v", i, createErr)
+		}
+	}
+
+	stdout, _, err := cli(t, dbPath, "survey", "responses", itoa(id))
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	rows, err := csv.NewReader(strings.NewReader(stdout)).ReadAll()
+	if err != nil || len(rows) != responses+1 {
+		t.Fatalf("exported %d rows, want %d: %v", len(rows), responses+1, err)
+	}
+	for i, row := range rows[1:] {
+		if row[0] != fmt.Sprintf("response-%d", i) || row[10] != "Great" {
+			t.Fatalf("row %d: id=%q answer=%q, want response-%d with answer Great", i, row[0], row[10], i)
+		}
+	}
+}
