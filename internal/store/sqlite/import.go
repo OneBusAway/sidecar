@@ -481,11 +481,11 @@ func (p *preparedImport) prepareSurveys(doc *export.Document) error {
 			if err := surveys.ValidateRequireStopID(sv.RequireStopIDInResponse, sv.ShowOnStops, sv.ShowOnMap); err != nil {
 				return fmt.Errorf("export: survey %d: %w", sv.ID, err)
 			}
-			stops, err := listToNull(sv.VisibleStopList)
+			stops, err := listToNull(surveys.NormalizeList(sv.VisibleStopList))
 			if err != nil {
 				return fmt.Errorf("export: survey %d: %w", sv.ID, err)
 			}
-			routes, err := listToNull(sv.VisibleRouteList)
+			routes, err := listToNull(surveys.NormalizeList(sv.VisibleRouteList))
 			if err != nil {
 				return fmt.Errorf("export: survey %d: %w", sv.ID, err)
 			}
