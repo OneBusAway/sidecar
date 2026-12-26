@@ -474,11 +474,13 @@ once, so a deploy mid-send resumes in seconds.) The stuck clock is also what pac
 retries: a transport error leaves the push `sending` with its attempt counted and
 its cursor where it was, and after five *consecutive* failures the push is marked
 `failed`. A page that succeeds resets the counter, so a long send is not killed
-by five scattered errors over its lifetime. Store read errors are not counted as
-attempts; they say nothing about the transport. A store *write* failure after a
-page has gone out — the cursor commit that records it — does count, because
-otherwise a store that never accepts that write would re-send the same page on
-every reclaim forever.
+by five scattered errors over its lifetime. Store read failures when loading the
+alert or its audience also count as attempts, even though they are not transport
+failures, so a persistently unreadable alert or audience cannot retry forever
+(context cancellations are not counted, and a deleted alert still cancels the
+push). A store *write* failure — recording the audience count or committing a
+page's cursor — counts too, because otherwise a store that never accepts that
+write would restart or re-send the same page on every reclaim forever.
 
 Canceling a `queued` push stops it before it starts. Canceling one mid-send stops
 it at the next page boundary — batches already handed to gorush are on their way
