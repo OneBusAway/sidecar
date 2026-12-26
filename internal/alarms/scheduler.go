@@ -227,6 +227,11 @@ func (s *Scheduler) check(ctx context.Context, alarm Alarm, lookup regionLookup)
 		return
 	}
 
+	if dep.BoardingDisabled {
+		// A drop-off-only or skipped departure cannot carry this rider.
+		s.countFailure(ctx, alarm)
+		return
+	}
 	departureMs := dep.ScheduledDepartureTime
 	if dep.Predicted && dep.PredictedDepartureTime > 0 {
 		departureMs = dep.PredictedDepartureTime
