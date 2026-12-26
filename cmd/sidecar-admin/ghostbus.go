@@ -48,7 +48,7 @@ func ghostBusCmd(ctx context.Context, stdout io.Writer, store *sqlite.Store, arg
 		if parseErr != nil {
 			return fmt.Errorf("--since must be RFC 3339 with an explicit UTC offset: %w", parseErr)
 		}
-		sinceUnix = parsed.Unix()
+		sinceUnix = ghostbus.ExportSinceSecond(parsed)
 	}
 	reports, err := store.GhostBus().ListForExport(ctx, *regionID, sinceUnix)
 	if err != nil {

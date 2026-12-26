@@ -100,7 +100,7 @@ func parseSinceQuery(r *http.Request) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("since must be RFC 3339 with an explicit UTC offset: %w", err)
 	}
-	return t.Unix(), nil
+	return ghostbus.ExportSinceSecond(t), nil
 }
 
 // adminGhostBusHandler serves the read-only ghost bus report endpoints
