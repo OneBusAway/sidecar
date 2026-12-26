@@ -187,6 +187,8 @@ type Repository interface {
 	// Paging on the monotonic id (not last_seen_at) is what makes the alert
 	// push cursor stable across a long send (design spec §2.3).
 	ListAudience(ctx context.Context, regionID int64, testOnly bool, afterID int64, limit int) ([]Registration, error)
+	// Activity reports age bands and audience totals as of the supplied time.
+	Activity(ctx context.Context, regionID int64, now time.Time) (Activity, error)
 	// CountAudience is the size of the same set, split by platform.
 	CountAudience(ctx context.Context, regionID int64, testOnly bool) (AudienceCount, error)
 	// CountAudiences returns both full and test-device counts from a single

@@ -964,3 +964,7 @@ func TestFeedbackLiveActivityPruneSurvivesRequestCancellation(t *testing.T) {
 		t.Errorf("live activity survived a terminal bounce whose request was cancelled: %+v", list)
 	}
 }
+
+func (f *fakePushRepo) Activity(ctx context.Context, regionID int64, now time.Time) (pushreg.Activity, error) {
+	return f.real.Activity(ctx, regionID, now)
+}

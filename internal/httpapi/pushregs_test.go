@@ -647,3 +647,7 @@ func TestRegister_ConcurrentTestDeviceAndDescriptionPreservesInvariant(t *testin
 		}
 	}
 }
+
+func (erroringPushRepo) Activity(context.Context, int64, time.Time) (pushreg.Activity, error) {
+	return pushreg.Activity{}, nil
+}

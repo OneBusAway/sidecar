@@ -311,6 +311,12 @@ the same rows, newest created first: `id`, `route_short_name`,
 `consecutive_failures`, `apns_sandbox`, `expires_at`, `created_at`. Neither
 the ActivityKit push token nor the activity id is ever included.
 
+**Registration activity.** `GET .../push_registrations/count?include=activity`
+adds counts of devices last seen up to 7 days, over 7 through 30 days,
+over 30 through 90 days, and over 90 days ago. Each group includes its
+test-device subset. The aggregate includes registrations still held in
+Sidecar and uses one read for the activity groups and audience totals.
+
 **Test devices.** `GET .../push_registrations?test_device=true` lists `id`,
 `platform`, `description`, `locale`, `apns_sandbox`, `last_seen_at`,
 `created_at` and `token_suffix` -- the token's last eight characters, never the

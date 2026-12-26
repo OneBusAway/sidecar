@@ -802,3 +802,7 @@ func TestAdminCreatePush_Cooldown(t *testing.T) {
 	}
 	f.assertStatus(t, http.MethodPost, pushesPath(regionPuget, id), `{"audience":"test"}`, http.StatusAccepted, "test push right after")
 }
+
+func (failingPushRegs) Activity(context.Context, int64, time.Time) (pushreg.Activity, error) {
+	return pushreg.Activity{}, errStoreBroken
+}
