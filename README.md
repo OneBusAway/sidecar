@@ -853,6 +853,14 @@ compatibility shim for the old shape -- a bookmark to `/admin/alerts/42`
 from before this change shows the SPA's ordinary not-found page rather than
 redirecting.
 
+On an alert, **Copy as draft** reuses its content and current translations
+for another service change. The new draft retains the region, agency, and
+test flag, starts at the current time, and leaves the end time open for
+editing. It starts unpublished and has its own push history. Admin API
+clients can use `POST /api/admin/v1/regions/{regionId}/alerts/{id}/copy`
+without a body. The response is `201 Created` with the new alert and its
+`Location` header.
+
 ### Admin API hardening
 
 - **Sign-in throttling.** `POST /api/admin/v1/session` charges every

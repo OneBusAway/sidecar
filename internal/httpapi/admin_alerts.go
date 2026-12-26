@@ -295,6 +295,25 @@ func (h *adminAlertsHandler) create(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, h.deps.Logger, http.StatusCreated, toAlertJSON(created))
 }
 
+func (h *adminAlertsHandler) copyAsDraft(w http.ResponseWriter, r *http.Request) {
+	region, ok := mustRegion(w, r, h.deps)
+	if !ok {
+		return
+	}
+	id, err := pathInt64(r, "id")
+	if err != nil {
+		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
+		return
+	}
+	draft, err := h.deps.Alerts.CopyAsDraft(r.Context(), region.ID, id, h.deps.Now())
+	if err != nil {
+		h.storeError(r.Context(), w, "copy alert as draft", err)
+		return
+	}
+	w.Header().Set("Location", fmt.Sprintf("/api/admin/v1/regions/%d/alerts/%d", region.ID, draft.ID))
+	writeJSON(w, h.deps.Logger, http.StatusCreated, toAlertJSON(draft))
+}
+
 // patch handles PATCH /api/admin/v1/regions/{regionId}/alerts/{id}, mapping
 // the request 1:1 onto alerts.Patch.
 //

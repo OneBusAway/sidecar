@@ -623,6 +623,44 @@ func (r *alertRepo) Create(ctx context.Context, in alerts.NewAlert, now time.Tim
 	return alertFromRow(row), nil
 }
 
+func (r *alertRepo) CopyAsDraft(ctx context.Context, regionID, alertID int64, now time.Time) (alerts.Alert, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return alerts.Alert{}, fmt.Errorf("sqlite: copy alert %d: begin tx: %w", alertID, err)
+	}
+	//nolint:errcheck // rollback after a successful commit is a documented no-op; the error is expected and safe to ignore
+	defer func() { _ = tx.Rollback() }()
+	drafts := alertRepo{q: r.q.WithTx(tx)}
+	source, err := drafts.Get(ctx, alertID)
+	if err != nil {
+		return alerts.Alert{}, err
+	}
+	if source.RegionID != regionID {
+		return alerts.Alert{}, alerts.ErrNotFound
+	}
+	draft, err := drafts.Create(ctx, alerts.NewAlert{
+		RegionID: source.RegionID, AgencyID: source.AgencyID, HeaderText: source.HeaderText,
+		DescriptionText: source.DescriptionText, URL: source.URL, Cause: source.Cause,
+		Effect: source.Effect, Severity: source.Severity, StartTime: now, IsTest: source.IsTest,
+	}, now)
+	if err != nil {
+		return alerts.Alert{}, err
+	}
+	for _, translation := range source.Translations {
+		if source.TranslationStale(translation) {
+			continue
+		}
+		if err := drafts.UpsertTranslation(ctx, draft.ID, translation, now); err != nil {
+			return alerts.Alert{}, err
+		}
+		draft.Translations = append(draft.Translations, translation)
+	}
+	if err := tx.Commit(); err != nil {
+		return alerts.Alert{}, fmt.Errorf("sqlite: copy alert %d: commit: %w", alertID, err)
+	}
+	return draft, nil
+}
+
 func (r *alertRepo) Get(ctx context.Context, id int64) (alerts.Alert, error) {
 	row, err := r.q.GetAlert(ctx, id)
 	if err != nil {

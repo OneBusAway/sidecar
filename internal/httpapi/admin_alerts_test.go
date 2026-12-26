@@ -415,8 +415,8 @@ func TestAdminRoutes_EveryRouteRequiresAPrincipal(t *testing.T) {
 	// route registered without requirePrincipal would ship open with every
 	// test in this file still green.
 	routes := adminRoutes(f.deps)
-	if want := 48; len(routes) != want {
-		t.Errorf("admin route table has %d routes, want %d (3 session + 9 alerts + 3 regions + 5 pushes + 3 api_keys + 10 surveys + 3 responses + 3 ghost bus reports + 2 alarms + 2 push registrations + 1 live activities + 3 push deliveries + 1 gateway)",
+	if want := 49; len(routes) != want {
+		t.Errorf("admin route table has %d routes, want %d (3 session + 10 alerts + 3 regions + 5 pushes + 3 api_keys + 10 surveys + 3 responses + 3 ghost bus reports + 2 alarms + 2 push registrations + 1 live activities + 3 push deliveries + 1 gateway)",
 			len(routes), want)
 	}
 
@@ -1274,6 +1274,48 @@ func TestAdminAlerts_PublishUnpublish(t *testing.T) {
 	}
 }
 
+func TestAdminAlerts_CopyAsDraft(t *testing.T) {
+	t.Parallel()
+
+	f := newFullAdminFixture(t)
+	source := f.createAlertIn(t, regionPuget, `{
+		"header":"Weekend closure", "description":"Original description", "agency_id":"KCM",
+		"start_time":"2026-08-11T09:00:00Z", "end_time":"2026-08-12T09:00:00Z",
+		"cause":"CONSTRUCTION", "effect":"DETOUR", "severity":"WARNING", "is_test":true
+	}`)
+	object(t, f.do(http.MethodPut, alertPath(regionPuget, source, "/translations/es"),
+		`{"header":"Cierre de fin de semana","description":"Texto anterior"}`), http.StatusOK)
+	object(t, f.do(http.MethodPatch, alertPath(regionPuget, source, ""),
+		`{"description":"Current description"}`), http.StatusOK)
+	object(t, f.do(http.MethodPost, alertPath(regionPuget, source, "/publish"), ""), http.StatusOK)
+
+	response := f.do(http.MethodPost, alertPath(regionPuget, source, "/copy"), "")
+	body := object(t, response, http.StatusCreated)
+	copied := jsonID(t, body)
+	if copied == source || response.Header().Get("Location") != alertPath(regionPuget, copied, "") {
+		t.Fatalf("copy ID = %d, Location = %q, source ID = %d", copied, response.Header().Get("Location"), source)
+	}
+	got := f.storedAlert(t, copied)
+	if got.Published || !got.IsTest || !got.StartTime.Equal(f.deps.Now()) || got.EndTime != nil {
+		t.Fatalf("copy does not have a fresh draft schedule: %+v", got)
+	}
+	if got.HeaderText != "Weekend closure" || got.DescriptionText != "Current description" || got.AgencyID != "KCM" ||
+		got.Cause != "CONSTRUCTION" || got.Effect != "DETOUR" || got.Severity != "WARNING" {
+		t.Errorf("copy lost alert content: %+v", got)
+	}
+	copies := got.Translations
+	if len(copies) != 1 || copies[0].Language != "es" || copies[0].Field != alerts.FieldHeader ||
+		copies[0].Text != "Cierre de fin de semana" || got.TranslationStale(copies[0]) {
+		t.Errorf("copy translations = %+v, want just the fresh Spanish header", copies)
+	}
+	if original := f.storedAlert(t, source); !original.Published || original.EndTime == nil || len(original.Translations) != 2 {
+		t.Errorf("source changed when copied: %+v", original)
+	}
+	if f.waker.calls != 0 {
+		t.Errorf("copy scheduled a push")
+	}
+}
+
 func TestAdminAlerts_Delete(t *testing.T) {
 	t.Parallel()
 
@@ -1740,6 +1782,9 @@ var errStoreBroken = errors.New("database is locked")
 type failingAlerts struct{}
 
 func (failingAlerts) Create(context.Context, alerts.NewAlert, time.Time) (alerts.Alert, error) {
+	return alerts.Alert{}, errStoreBroken
+}
+func (failingAlerts) CopyAsDraft(context.Context, int64, int64, time.Time) (alerts.Alert, error) {
 	return alerts.Alert{}, errStoreBroken
 }
 func (failingAlerts) Get(context.Context, int64) (alerts.Alert, error) {
