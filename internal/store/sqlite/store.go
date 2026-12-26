@@ -16,7 +16,9 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -107,6 +109,42 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("sqlite: open %s: %w", path, err)
 	}
 	return &Store{db: db, q: gen.New(db), logger: slog.Default()}, nil
+}
+
+// OpenReadOnly connects to an existing database without creating it, changing
+// permissions or running migrations.
+func OpenReadOnly(path string) (*Store, error) {
+	uri, err := readOnlyDatabaseURL(path)
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", uri)
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: open %s read-only: %w", path, err)
+	}
+	return &Store{db: db, q: gen.New(db), logger: slog.Default()}, nil
+}
+
+func readOnlyDatabaseURL(path string) (string, error) {
+	var uri url.URL
+	if strings.HasPrefix(path, "file:") {
+		parsed, err := url.Parse(path)
+		if err != nil {
+			return "", fmt.Errorf("sqlite: parse database path: %w", err)
+		}
+		uri = *parsed
+	} else {
+		absolute, err := filepath.Abs(path)
+		if err != nil {
+			return "", fmt.Errorf("sqlite: resolve database path: %w", err)
+		}
+		uri = url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(absolute), "/")}
+	}
+	query := uri.Query()
+	query.Set("mode", "ro")
+	query.Set("_pragma", "busy_timeout(5000)")
+	uri.RawQuery = query.Encode()
+	return uri.String(), nil
 }
 
 // dbFileMode is the mode of the database and its -wal and -shm files: they
