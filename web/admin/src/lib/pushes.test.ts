@@ -189,7 +189,9 @@ describe('loadPushes / loadAudience', () => {
 		const get = vi.spyOn(api, 'get').mockResolvedValue(audience as never);
 
 		expect(await loadAudience(0, '7')).toEqual(audience);
-		expect(get).toHaveBeenCalledWith('/regions/0/alerts/7/push_audience');
+		expect(get).toHaveBeenCalledWith(
+			'/regions/0/alerts/7/push_audience?include=messages',
+		);
 	});
 
 	// The "no transport configured" signal now comes from the region's

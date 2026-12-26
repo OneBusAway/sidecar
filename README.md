@@ -192,7 +192,10 @@ alerts, while OBACloud's key for a migrated region carries the scope on purpose.
 `GET …/pushes` answers `200` with that alert's pushes, newest first; `DELETE`
 cancels one and answers `204`; `GET …/push_audience` answers `200` with the
 `all` and `test` device counts (split by platform) and a `forced_test` flag for
-a test alert. `POST` may carry `messages` in the same per-language
+a test alert. Add `?include=messages` to preview the default push copy from
+the saved alert, including the current translations and length limits. The
+admin push card shows this preview before an alert is published or sent.
+`POST` may carry `messages` in the same per-language
 `{"en": {"title","body"}, …}` shape the response emits; when present it is
 stored as the push's copy snapshot verbatim instead of being derived from the
 alert, and it must include `en`, use trimmed lowercase language tags, have a

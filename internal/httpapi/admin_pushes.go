@@ -60,9 +60,10 @@ type audienceCountJSON struct {
 // the alert's own test flag overrules the audience choice, so the SPA can
 // hide a control the server would ignore.
 type audienceJSON struct {
-	All        audienceCountJSON `json:"all"`
-	Test       audienceCountJSON `json:"test"`
-	ForcedTest bool              `json:"forced_test"`
+	All        audienceCountJSON  `json:"all"`
+	Test       audienceCountJSON  `json:"test"`
+	ForcedTest bool               `json:"forced_test"`
+	Messages   alertpush.Messages `json:"messages,omitempty"`
 }
 
 // createPushRequest is the POST /alerts/{id}/pushes body. An absent audience
@@ -274,7 +275,11 @@ func (h *adminPushesHandler) audience(w http.ResponseWriter, r *http.Request) {
 		h.storeError(r.Context(), w, "count push audience", err)
 		return
 	}
-	writeJSON(w, h.deps.Logger, http.StatusOK, toAudienceJSON(report))
+	out := toAudienceJSON(report)
+	if r.URL.Query().Get("include") == "messages" {
+		out.Messages = alertpush.BuildMessages(alert)
+	}
+	writeJSON(w, h.deps.Logger, http.StatusOK, out)
 }
 
 // enqueueError maps the Enqueuer's refusals onto the §2.2 status codes.

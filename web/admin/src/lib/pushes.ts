@@ -159,7 +159,8 @@ export async function loadPushes(
 }
 
 /**
- * loadAudience reads how many devices each audience covers. See loadPushes:
+ * loadAudience reads how many devices each audience covers and the default
+ * notification copy for each available language. See loadPushes:
  * the caller is expected to check `hasFeature(region, 'pushes')` before
  * calling this, and any failure -- including a 404 -- propagates rather than
  * being read as "not configured".
@@ -169,6 +170,6 @@ export async function loadAudience(
 	id: string | number,
 ): Promise<PushAudience> {
 	return api.get<PushAudience>(
-		regionPath(region, `/alerts/${id}/push_audience`),
+		regionPath(region, `/alerts/${id}/push_audience?include=messages`),
 	);
 }

@@ -348,6 +348,30 @@
 	{:else}
 		{#if pushError}<p class="error" role="alert">{pushError}</p>{/if}
 
+		{#if data.audience?.messages}
+			<details>
+				<summary>Preview notification</summary>
+				<table>
+					<thead>
+						<tr>
+							<th>Language</th>
+							<th>Title</th>
+							<th>Message</th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each Object.entries(data.audience.messages) as [language, message] (language)}
+							<tr>
+								<td>{language}</td>
+								<td>{message.title}</td>
+								<td>{message.body}</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</details>
+		{/if}
+
 		{#if !alert.published}
 			<p class="note">Publish the alert to send it as a push notification.</p>
 		{:else if data.audience?.forced_test}
