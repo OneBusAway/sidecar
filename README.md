@@ -1339,14 +1339,25 @@ The entrypoint fills in `SIDECAR_BACKUP_PATH=sidecar`,
 unset; export the same three before running `litestream restore` from a
 shell, since `deploy/litestream.yml` expands them.
 
-Rehearse this on staging before relying on it. Render's own daily disk
-snapshots are a second, coarser line of defence; Litestream is the one
-that loses seconds rather than a day. Known gap: once replication is
-running, a revoked key or a changed bucket policy makes every upload fail
-while `/healthz` stays green and nothing is reported -- Litestream logs it
-and carries on. Until replica lag is surfaced, check the bucket's newest
-object age from outside (a cron against the bucket, or a periodic
-`litestream restore -o` rehearsal on staging).
+Check the replica from the Sidecar container using the same database path
+and Litestream configuration as the running replicator:
+
+```sh
+sidecar-admin --db /data/sidecar.db backup check --max-lag 5
+```
+
+The command compares the latest local Litestream transaction ID with the
+highest ID in the replica across all compaction levels. It prints both IDs
+and the difference, measured in Litestream log segments. It exits nonzero
+when the difference exceeds `--max-lag`, no position is available, or a
+read fails. `--config` defaults to `/etc/litestream.yml` and `--timeout`
+defaults to 20 seconds. It runs `/usr/local/bin/litestream` from the Sidecar
+image. Pass `--litestream` with an absolute executable path for another
+installation. The command performs read-only checks and leaves
+`/healthz` as the server's liveness endpoint.
+
+Rehearse a restore on staging to verify the saved data. Render's daily
+disk snapshots provide a separate line of defence.
 
 #### Feed caching
 
