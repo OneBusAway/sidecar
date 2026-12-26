@@ -331,3 +331,31 @@ func TestValidationErrorUnwrap(t *testing.T) {
 		t.Errorf("err.Error() = %q, want %q", got, inner.Error())
 	}
 }
+
+func TestQuestionsEqualSDKObjects(t *testing.T) {
+	t.Parallel()
+	stored := surveys.Content{Type: "external_survey", LabelText: "Go", URL: "https://e.org",
+		SDKConfigurationValues: json.RawMessage(`{"settings":{"tags":["regional","bus"],"id":9007199254740993},"ref":"app"}`)}
+	for _, tc := range []struct {
+		name   string
+		values string
+		want   bool
+	}{
+		{"reordered objects", `{"ref":"app","settings":{"id":9007199254740993,"tags":["regional","bus"]}}`, true},
+		{"changed id", `{"ref":"app","settings":{"id":9007199254740992,"tags":["regional","bus"]}}`, false},
+		{"reordered array", `{"ref":"app","settings":{"id":9007199254740993,"tags":["bus","regional"]}}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := validDefinition()
+			edit := stored
+			edit.SDKConfigurationValues = json.RawMessage(tc.values)
+			d.Questions = []surveys.QuestionDefinition{{Content: edit}}
+			if err := d.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			if got := surveys.QuestionsEqual([]surveys.Question{{Content: stored}}, d.Questions); got != tc.want {
+				t.Errorf("QuestionsEqual = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
