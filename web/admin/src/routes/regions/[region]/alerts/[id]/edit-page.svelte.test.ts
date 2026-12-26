@@ -11,11 +11,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 
-const { patchMock, invalidateAllMock, postMock } = vi.hoisted(() => ({
-	patchMock: vi.fn(),
-	invalidateAllMock: vi.fn(),
-	postMock: vi.fn(),
-}));
+const { patchMock, invalidateAllMock, postMock, putMock, deleteMock } =
+	vi.hoisted(() => ({
+		patchMock: vi.fn(),
+		putMock: vi.fn(),
+		deleteMock: vi.fn(),
+		invalidateAllMock: vi.fn(),
+		postMock: vi.fn(),
+	}));
 
 vi.mock('$app/navigation', () => ({
 	goto: vi.fn(),
@@ -25,7 +28,13 @@ vi.mock('$lib/api', async () => {
 	const actual = await vi.importActual<typeof import('$lib/api')>('$lib/api');
 	return {
 		...actual,
-		api: { ...actual.api, patch: patchMock, post: postMock },
+		api: {
+			...actual.api,
+			patch: patchMock,
+			post: postMock,
+			put: putMock,
+			del: deleteMock,
+		},
 	};
 });
 
@@ -238,4 +247,110 @@ describe('edit page: per-alert transient state resets on navigation', () => {
 			'es',
 		);
 	});
+});
+
+describe('edit page: a delayed translation save', () => {
+	it.each([false, true])(
+		'keeps newer edits (navigate = %s)',
+		async (navigate) => {
+			const user = userEvent.setup();
+			const page = mount(alert({ id: 7 }));
+			let finish!: () => void;
+			const pending = new Promise<void>((resolve) => {
+				finish = resolve;
+			});
+			putMock.mockReturnValueOnce(pending);
+			const button = screen.getByRole('button', { name: 'Save translation' });
+			const form = within(button.closest('form')!);
+			await user.type(form.getByLabelText('Language'), 'es');
+			await user.type(form.getByLabelText('Header'), 'Puente');
+			await user.click(button);
+			expect(button).toBeDisabled();
+
+			if (navigate) {
+				page.serverWillReturn(alert({ id: 8 }));
+				await invalidateAllMock();
+			}
+			const field = form.getByLabelText('Header');
+			await user.clear(field);
+			await user.type(field, 'Pont');
+			const reloadsBeforeSave = invalidateAllMock.mock.calls.length;
+			finish();
+			await pending;
+			await vi.waitFor(() => expect(button).toBeEnabled());
+			expect(invalidateAllMock).toHaveBeenCalledTimes(
+				reloadsBeforeSave + (navigate ? 0 : 1),
+			);
+			expect(field).toHaveValue('Pont');
+		},
+	);
+});
+
+describe('edit page: returning to the alert with a pending translation mutation', () => {
+	it.each(['save', 'delete'] as const)(
+		'refreshes the translation table after %s without clearing the replacement draft',
+		async (mutation) => {
+			const user = userEvent.setup();
+			const spanish = {
+				language: 'es',
+				header: 'Puente',
+				description: null,
+				stale: false,
+			};
+			const initial = alert({
+				translations: mutation === 'delete' ? [spanish] : [],
+			});
+			const page = mount(initial);
+			let finish!: () => void;
+			const pending = new Promise<void>((resolve) => {
+				finish = resolve;
+			});
+			const save = screen.getByRole('button', { name: 'Save translation' });
+			const form = within(save.closest('form')!);
+
+			if (mutation === 'save') {
+				putMock.mockReturnValueOnce(pending);
+				await user.type(form.getByLabelText('Language'), spanish.language);
+				await user.type(form.getByLabelText('Header'), spanish.header);
+				await user.click(save);
+			} else {
+				deleteMock.mockReturnValueOnce(pending);
+				const row = screen.getByRole('row', { name: /Puente/ });
+				const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+				try {
+					await user.click(within(row).getByRole('button', { name: 'Delete' }));
+				} finally {
+					confirm.mockRestore();
+				}
+			}
+			expect(save).toBeDisabled();
+
+			page.serverWillReturn(alert({ id: 8 }));
+			await invalidateAllMock();
+			page.serverWillReturn(initial);
+			await invalidateAllMock();
+			await user.type(form.getByLabelText('Language'), 'fr');
+			await user.type(form.getByLabelText('Header'), 'Pont');
+			page.serverWillReturn(
+				afterMutation({ translations: mutation === 'save' ? [spanish] : [] }),
+			);
+
+			const reloadsBeforeMutation = invalidateAllMock.mock.calls.length;
+			finish();
+			await vi.waitFor(() => {
+				expect(invalidateAllMock).toHaveBeenCalledTimes(
+					reloadsBeforeMutation + 1,
+				);
+			});
+			if (mutation === 'save') {
+				expect(await screen.findByText(spanish.header)).toBeInTheDocument();
+			} else {
+				expect(
+					await screen.findByText('No translations yet.'),
+				).toBeInTheDocument();
+			}
+			expect(form.getByLabelText('Language')).toHaveValue('fr');
+			expect(form.getByLabelText('Header')).toHaveValue('Pont');
+		},
+	);
 });
