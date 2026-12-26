@@ -1761,6 +1761,9 @@ func (failingAlerts) Feed(context.Context, int64, bool, int) ([]alerts.Alert, er
 func (failingAlerts) UpsertTranslation(context.Context, int64, alerts.Translation, time.Time) error {
 	return errStoreBroken
 }
+func (failingAlerts) UpsertTranslations(context.Context, int64, []alerts.Translation, time.Time) error {
+	return errStoreBroken
+}
 func (failingAlerts) DeleteTranslation(context.Context, int64, string) error { return errStoreBroken }
 
 // failingRegions fails every call, for the same reason failingAlerts does.

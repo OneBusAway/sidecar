@@ -503,6 +503,7 @@ func (h *adminAlertsHandler) putTranslation(w http.ResponseWriter, r *http.Reque
 	}
 
 	ctx := r.Context()
+	var fields []alerts.Translation
 	for _, t := range []struct {
 		text   *string
 		field  alerts.Field
@@ -514,18 +515,18 @@ func (h *adminAlertsHandler) putTranslation(w http.ResponseWriter, r *http.Reque
 		if t.text == nil {
 			continue
 		}
-		upsertErr := h.deps.Alerts.UpsertTranslation(ctx, current.ID, alerts.Translation{
+		fields = append(fields, alerts.Translation{
 			Language:     language,
 			Field:        t.field,
 			Text:         *t.text,
 			SourceSHA256: alerts.SourceHash(t.source),
 			Status:       status,
 			TranslatedAt: &translatedAt,
-		}, h.deps.Now())
-		if upsertErr != nil {
-			h.storeError(r.Context(), w, "upsert translation", upsertErr)
-			return
-		}
+		})
+	}
+	if err := h.deps.Alerts.UpsertTranslations(ctx, current.ID, fields, h.deps.Now()); err != nil {
+		h.storeError(ctx, w, "upsert translation", err)
+		return
 	}
 
 	h.respondWithAlert(w, r, current.ID, "get translated alert")

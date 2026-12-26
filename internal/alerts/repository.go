@@ -103,6 +103,8 @@ type Repository interface {
 	Feed(ctx context.Context, regionID int64, includeTest bool, limit int) ([]Alert, error)
 
 	UpsertTranslation(ctx context.Context, alertID int64, t Translation, now time.Time) error
+	// UpsertTranslations saves one edit atomically, including when it updates both fields.
+	UpsertTranslations(ctx context.Context, alertID int64, fields []Translation, now time.Time) error
 
 	// DeleteTranslation removes every field row for one language on one
 	// alert (language is normalized first). It returns ErrNotFound when no
