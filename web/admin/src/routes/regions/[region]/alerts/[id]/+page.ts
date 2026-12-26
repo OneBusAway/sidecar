@@ -11,10 +11,9 @@ export const load: PageLoad = async ({ parent, params }) => {
 	await parent();
 	try {
 		const [alert, region] = await Promise.all([
-			// The single-alert endpoint, which is the ONLY one that populates
-			// translations -- GET /alerts returns `translations: []` on every
-			// item.
-			api.get<Alert>(regionPath(params.region, `/alerts/${params.id}`)),
+			api.get<Alert>(
+				regionPath(params.region, `/alerts/${params.id}?include=feed_preview`),
+			),
 			// The single-region endpoint: the only one that carries `features`.
 			api.get<Region>(regionPath(params.region, '')),
 		]);

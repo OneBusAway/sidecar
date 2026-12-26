@@ -14,6 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MobilityData/gtfs-realtime-bindings/golang/gtfs"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+
 	"github.com/OneBusAway/sidecar/internal/alarms"
 	"github.com/OneBusAway/sidecar/internal/alerts"
 	"github.com/OneBusAway/sidecar/internal/apikey"
@@ -1054,6 +1058,72 @@ func TestAdminAlerts_Get(t *testing.T) {
 
 // TestAdminAlerts_PatchAppliesOnlyWhatWasSent is the pointer-field contract:
 // an absent field leaves the stored value alone.
+func TestAdminAlerts_DraftFeedPreviewMatchesPublication(t *testing.T) {
+	t.Parallel()
+	f := newAdminFixture(t)
+	start := testNow.Add(time.Hour)
+	id := f.createAlertIn(t, regionPuget, fmt.Sprintf(`{
+		"header":"Old header", "description":"Use Pine Street", "agency_id":"KCM", "start_time":%q
+	}`, start.Format(time.RFC3339)))
+	path := alertPath(regionPuget, id, "")
+	object(t, f.do(http.MethodPut, path+"/translations/es",
+		`{"header":"Texto anterior","description":"Usa Pine Street"}`), http.StatusOK)
+	object(t, f.do(http.MethodPatch, path, `{"header":"Bridge closure"}`), http.StatusOK)
+
+	previewResponse := f.do(http.MethodGet, path+"?include=feed_preview", "")
+	var preview struct {
+		Feed json.RawMessage `json:"feed_preview"`
+	}
+	if err := json.Unmarshal(previewResponse.Body.Bytes(), &preview); err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.Feed) == 0 {
+		t.Fatalf("GET draft feed preview returned %d without a feed: %s", previewResponse.Code, previewResponse.Body.String())
+	}
+	if got := previewResponse.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("draft Cache-Control = %q, want no-store", got)
+	}
+	var staged gtfs.FeedMessage
+	if err := protojson.Unmarshal(preview.Feed, &staged); err != nil {
+		t.Fatalf("invalid feed preview: %v", err)
+	}
+	if len(staged.Entity) != 1 {
+		t.Fatalf("preview entities = %v, want one", staged.Entity)
+	}
+	rendered := staged.Entity[0].GetAlert()
+	periods := rendered.GetActivePeriod()
+	if len(periods) != 1 || periods[0].GetEnd() != uint64(start.Add(alerts.DefaultDuration).Unix()) {
+		t.Errorf("preview active periods = %v, want the feed's default duration", periods)
+	}
+	if got := rendered.GetHeaderText().GetTranslation(); len(got) != 1 || got[0].GetText() != "Bridge closure" {
+		t.Errorf("preview header contains incorrect or stale text: %v", got)
+	}
+	if got := rendered.GetDescriptionText().GetTranslation(); len(got) != 2 {
+		t.Errorf("preview description = %v, want English and current Spanish", got)
+	}
+	regular := object(t, f.do(http.MethodGet, path, ""), http.StatusOK)
+	if _, present := regular["feed_preview"]; present {
+		t.Errorf("ordinary alert detail included the optional preview")
+	}
+
+	const publicPath = "/api/v1/regions/1/alerts.pbtext"
+	var before gtfs.FeedMessage
+	if err := protojson.Unmarshal(f.do(http.MethodGet, publicPath, "").Body.Bytes(), &before); err != nil {
+		t.Fatal(err)
+	}
+	if len(before.Entity) != 0 {
+		t.Error("preview made the draft visible in the rider feed")
+	}
+	object(t, f.do(http.MethodPost, path+"/publish", ""), http.StatusOK)
+	var published gtfs.FeedMessage
+	if err := protojson.Unmarshal(f.do(http.MethodGet, publicPath, "").Body.Bytes(), &published); err != nil {
+		t.Fatal(err)
+	}
+	if !proto.Equal(&staged, &published) {
+		t.Errorf("preview differs from published feed: %v vs %v", &staged, &published)
+	}
+}
+
 func TestAdminAlerts_PatchAppliesOnlyWhatWasSent(t *testing.T) {
 	t.Parallel()
 
