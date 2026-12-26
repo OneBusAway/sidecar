@@ -344,3 +344,26 @@ describe('buildTranslationPayload', () => {
 		expect(buildTranslationPayload('   ', '\n')).toEqual({});
 	});
 });
+
+describe('alert scheduling across a forward clock change', () => {
+	it.each([
+		['America/New_York', '2026-03-08T02:30'],
+		['Australia/Lord_Howe', '2026-10-04T02:15'],
+	])('rejects a skipped start or end in %s', (zone, skipped) => {
+		expect(() => buildCreatePayload(values({ start: skipped }), zone)).toThrow(
+			zone,
+		);
+		expect(() => buildPatchPayload(values({ end: skipped }), zone)).toThrow(
+			zone,
+		);
+	});
+
+	it('accepts the first available minute after the gap', () => {
+		expect(
+			buildCreatePayload(
+				values({ start: '2026-03-08T03:00' }),
+				'America/New_York',
+			).start_time,
+		).toBe('2026-03-08T03:00:00-04:00');
+	});
+});
