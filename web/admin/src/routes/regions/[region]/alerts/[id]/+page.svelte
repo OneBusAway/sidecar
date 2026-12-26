@@ -103,8 +103,15 @@
 
 	// Thrown errors reach the form's own banner, which is where the server's
 	// wording belongs.
-	async function save(values: AlertFormValues, timezone: string) {
-		await api.patch<Alert>(alertPath, buildPatchPayload(values, timezone));
+	async function save(
+		values: AlertFormValues,
+		timezone: string,
+		initialValues: AlertFormValues,
+	) {
+		await api.patch<Alert>(
+			alertPath,
+			buildPatchPayload(values, timezone, initialValues),
+		);
 		await reload();
 		savedRevision += 1;
 	}

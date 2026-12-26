@@ -7,7 +7,7 @@
 // end time the server no longer had. Reverting that key leaves every node-
 // project test green, which is exactly why this file exists. The stale badge
 // in the translations table is markup too, so it is tested here as well.
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 
@@ -103,7 +103,7 @@ function afterMutation(over: Partial<Alert> = {}): Alert {
  * do with the code -- the page would look correct while modelling a sequence
  * SvelteKit never produces.
  */
-function mount(initial: Alert) {
+function mount(initial: Alert, region: Region = REGION) {
 	// `user` and `sessionError` reach `data` from the root layout's load;
 	// `params` is a sibling prop from the route. PageProps carries all three,
 	// so the fixture supplies them rather than casting the shape away.
@@ -115,7 +115,7 @@ function mount(initial: Alert) {
 		data: {
 			...shell,
 			alert: a,
-			region: REGION,
+			region,
 			pushes: [],
 			audience: null,
 		},
@@ -144,6 +144,32 @@ const clearBox = () =>
 	detailsForm().getByLabelText(/Clear the end time/) as HTMLInputElement;
 
 describe('edit page: the form resynchronises with the server after a save', () => {
+	beforeEach(() => {
+		patchMock.mockClear();
+		invalidateAllMock.mockClear();
+	});
+
+	it('preserves unchanged alert times and seconds in the repeated fall-back hour', async () => {
+		const user = userEvent.setup();
+		const initial = alert({
+			start_time: '2026-11-01T09:10:12Z',
+			end_time: '2026-11-01T09:40:50Z',
+		});
+		patchMock.mockResolvedValue(initial);
+		mount(initial, { ...REGION, timezone: 'America/Los_Angeles' });
+		expect(endField().value).toBe('2026-11-01T01:40');
+
+		await user.type(headerField(), ' in both directions');
+		await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+		const [path, body] = patchMock.mock.calls[0];
+		expect(path).toBe('/regions/1/alerts/7');
+		expect(body.header).toBe('Bridge out in both directions');
+		expect(body).not.toHaveProperty('start_time');
+		expect(body).not.toHaveProperty('end_time');
+		expect(body).not.toHaveProperty('clear_end_time');
+	});
+
 	it('empties the end field and unticks the box once a cleared end time is saved', async () => {
 		const user = userEvent.setup();
 		patchMock.mockResolvedValue(afterMutation({ end_time: null }));
