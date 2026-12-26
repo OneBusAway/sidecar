@@ -704,7 +704,8 @@ its live vehicle ids.
   query is lowercased before matching -- vehicle ids are compared raw -- so a fleet
   with uppercase ids is effectively case-sensitive; this replicates the reference
   implementation's behavior and is a deliberate compatibility quirk, not a bug.
-  Results are capped at 250. An upstream failure is a `502`, not an empty `200`: an
+  Add `agency_id` to search within one agency ID exactly as the fleet reports it.
+  Results are capped at 250 after applying the agency filter. An upstream failure is a `502`, not an empty `200`: an
   empty list is indistinguishable from "no such vehicle", so a rider searching for a
   bus that exists would otherwise be told, confidently, that it doesn't. After a
   failed fleet fetch the sidecar answers `502` for that region for 30 seconds without
