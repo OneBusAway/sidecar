@@ -2,8 +2,10 @@ package surveys
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -103,15 +105,34 @@ func (d *Definition) Validate() error {
 	return nil
 }
 
-// ContentEqual compares two contents field by field. SDK values are
-// compared as canonical bytes (canonicalJSON), which Validate guarantees for
-// documents and encoding/json guarantees for stored rows.
+// ContentEqual compares two contents field by field.
 func ContentEqual(a, b Content) bool {
 	return a.Type == b.Type && a.LabelText == b.LabelText &&
 		slices.Equal(a.Options, b.Options) && a.URL == b.URL &&
 		a.SurveyProvider == b.SurveyProvider && a.buttonLabel() == b.buttonLabel() &&
 		slices.Equal(a.EmbeddedDataFields, b.EmbeddedDataFields) &&
-		bytes.Equal(a.SDKConfigurationValues, b.SDKConfigurationValues)
+		sdkValuesEqual(a.SDKConfigurationValues, b.SDKConfigurationValues)
+}
+
+// SDK objects may be serialized in a different key order by the editor or
+// the store. Preserve array order and large numeric identifiers when comparing.
+func sdkValuesEqual(a, b json.RawMessage) bool {
+	if bytes.Equal(a, b) {
+		return true
+	}
+	decode := func(raw json.RawMessage) (any, error) {
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		var value any
+		err := decoder.Decode(&value)
+		return value, err
+	}
+	left, err := decode(a)
+	if err != nil {
+		return false
+	}
+	right, err := decode(b)
+	return err == nil && reflect.DeepEqual(left, right)
 }
 
 // QuestionsEqual reports whether a document's questions are, in order,

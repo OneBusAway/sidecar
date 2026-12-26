@@ -464,8 +464,15 @@ func testUpdateKeepsQuestionIDsWhenUnchanged(t *testing.T, newStore newSurveySto
 	t.Parallel()
 	repo, regs := newStore(t)
 	st := seedStudy(t, repo, regs, 1)
-	s := mustCreateSurvey(t, repo, st.ID, surveyDef("v1"))
-	def := surveyDef("renamed") // same questions as surveyDef("v1"); only the name changes
+	def := surveyDef("v1")
+	def.Questions = append(def.Questions, surveys.QuestionDefinition{Content: surveys.Content{
+		Type: "external_survey", LabelText: "Continue", URL: "https://example.org",
+		SDKConfigurationValues: json.RawMessage(`{"survey":"rider","options":{"lang":"en","mode":"bus"}}`),
+	}})
+	s := mustCreateSurvey(t, repo, st.ID, def)
+	def.Name = "renamed"
+	// A JSON editor can reorder object keys on save.
+	def.Questions[len(def.Questions)-1].Content.SDKConfigurationValues = json.RawMessage(`{"options":{"mode":"bus","lang":"en"},"survey":"rider"}`)
 	if err := def.Validate(); err != nil {
 		t.Fatal(err)
 	}
