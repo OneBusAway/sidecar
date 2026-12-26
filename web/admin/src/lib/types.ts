@@ -169,6 +169,8 @@ export interface AudienceCount {
 export interface PushAudience {
 	all: AudienceCount;
 	test: AudienceCount;
+	/** The default copy when the caller requests include=messages. */
+	messages?: Record<string, PushMessage>;
 	/**
 	 * True for a test alert, which can only ever go to test devices. The SPA
 	 * hides the audience choice rather than offering one the API would reject.

@@ -154,6 +154,30 @@ describe('the push card', () => {
 		expect(sendButton()).toBeDisabled();
 	});
 
+	it('shows server-rendered copy in all available languages before publishing', async () => {
+		const user = userEvent.setup();
+		mount({
+			alert: alert({ published: false }),
+			audience: {
+				...AUDIENCE,
+				messages: {
+					en: { title: 'Bridge closure', body: 'Take the 40 instead.' },
+					es: { title: 'Puente cerrado', body: 'Tome la ruta 40.' },
+				},
+			},
+		});
+
+		await user.click(screen.getByText('Preview notification'));
+		expect(
+			screen.getByRole('row', { name: /en Bridge closure Take the 40/ }),
+		).toBeVisible();
+		expect(
+			screen.getByRole('row', { name: /es Puente cerrado Tome la ruta 40/ }),
+		).toBeVisible();
+		expect(sendButton()).toBeDisabled();
+		expect(postMock).not.toHaveBeenCalled();
+	});
+
 	it('queues the chosen audience and re-reads the history', async () => {
 		const user = userEvent.setup();
 		mount({});

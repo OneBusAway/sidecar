@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -139,6 +140,44 @@ func TestAdminCreatePushQueuesAndWakes(t *testing.T) {
 
 	if f.waker.calls != 1 {
 		t.Errorf("Wake calls = %d, want 1", f.waker.calls)
+	}
+}
+
+func TestAdminPushAudiencePreviewsTheCopyQueuedForDelivery(t *testing.T) {
+	t.Parallel()
+	f := newAdminFixture(t)
+	id := f.seedPublishedAlert(t, regionPuget, false)
+	f.seedRegistration(t, regionPuget, "tok-1", false)
+	ctx := t.Context()
+	if err := f.store.Alerts().UpsertTranslation(ctx, id, alerts.Translation{
+		Language: "es", Field: alerts.FieldHeader, Text: "Desvío de la ruta 40",
+		SourceSHA256: alerts.SourceHash("Route 40 detour"),
+	}, testNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.Alerts().UpsertTranslation(ctx, id, alerts.Translation{
+		Language: "fr", Field: alerts.FieldHeader, Text: "Ancien détour",
+		SourceSHA256: alerts.SourceHash("Previous route 40 detour"),
+	}, testNow); err != nil {
+		t.Fatal(err)
+	}
+
+	path := fmt.Sprintf("/api/admin/v1/regions/%d/alerts/%d/push_audience", regionPuget, id)
+	plain := object(t, f.do(http.MethodGet, path, ""), http.StatusOK)
+	if _, ok := plain["messages"]; ok {
+		t.Fatal("the default audience response includes preview messages")
+	}
+	preview := object(t, f.do(http.MethodGet, path+"?include=messages", ""), http.StatusOK)
+	messages, ok := preview["messages"].(map[string]any)
+	if !ok || len(messages) != 2 || messages["es"] == nil || messages["en"] == nil {
+		t.Fatalf("preview messages = %v, want English and Spanish only", preview["messages"])
+	}
+	if f.waker.calls != 0 {
+		t.Fatalf("preview woke the dispatcher %d times", f.waker.calls)
+	}
+	queued := object(t, f.do(http.MethodPost, pushesPath(regionPuget, id), `{}`), http.StatusAccepted)
+	if !reflect.DeepEqual(messages, queued["messages"]) {
+		t.Errorf("preview = %v, queued messages = %v", messages, queued["messages"])
 	}
 }
 
