@@ -53,9 +53,16 @@ export function localInputToRFC3339(input: string, timeZone: string): string {
 	const ss = timeMatch && timeMatch[3] ? Number(timeMatch[3]) : 0;
 	const naiveUTC = Date.UTC(y, mo - 1, da, hh, mm, ss);
 	// The offset at the target wall time may differ from the offset at the
-	// naive instant (DST boundary); one refinement pass settles it.
+	// naive instant, particularly on the day the clocks change.
 	let off = offsetMinutes(new Date(naiveUTC), timeZone);
 	off = offsetMinutes(new Date(naiveUTC - off * 60_000), timeZone);
+	// During a forward clock change neither offset maps back to the
+	// requested wall time. Sending either would schedule a different time.
+	if (offsetMinutes(new Date(naiveUTC - off * 60_000), timeZone) !== off) {
+		throw new Error(
+			`The local time ${s} does not exist in ${timeZone}. Choose a time before or after the clock change.`,
+		);
+	}
 	const sign = off < 0 ? '-' : '+';
 	const abs = Math.abs(off);
 	const oh = String(Math.floor(abs / 60)).padStart(2, '0');
