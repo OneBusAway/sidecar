@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1025,7 +1026,7 @@ type stopArrivalsServer struct {
 	trips     []map[string]any
 }
 
-func newStopArrivalsServer(t *testing.T, entries []map[string]any) *stopArrivalsServer {
+func newStopArrivalsServer(t testing.TB, entries []map[string]any) *stopArrivalsServer {
 	t.Helper()
 	s := &stopArrivalsServer{entries: entries}
 	mux := http.NewServeMux()
@@ -1102,9 +1103,12 @@ func TestArrivalsAndDeparturesForStop_ReferencesFallbackForNameAndHeadsign(t *te
 	e := fullStopEntry()
 	delete(e, "routeShortName")
 	delete(e, "tripHeadsign")
-	srv := newStopArrivalsServer(t, []map[string]any{e})
-	srv.routes = []map[string]any{{"id": "1_100044", "shortName": "44", "agencyId": "1"}}
-	srv.trips = []map[string]any{{"id": "1_604370", "tripHeadsign": "Ballard", "routeId": "1_100044"}}
+	override := fullStopEntry()
+	override["routeShortName"] = "Express"
+	override["tripHeadsign"] = "Terminal"
+	srv := newStopArrivalsServer(t, []map[string]any{e, override})
+	srv.routes = []map[string]any{{"id": "1_100044", "shortName": "44"}, {"id": "1_100044", "shortName": "duplicate"}}
+	srv.trips = []map[string]any{{"id": "1_604370", "tripHeadsign": "Ballard"}, {"id": "1_604370", "tripHeadsign": "duplicate"}}
 	got, err := New("", srv.Client(), nil).ArrivalsAndDeparturesForStop(context.Background(),
 		testRegion(srv.URL, sentinelKey), StopArrivalsQuery{StopID: "1_570"})
 	if err != nil {
@@ -1112,6 +1116,9 @@ func TestArrivalsAndDeparturesForStop_ReferencesFallbackForNameAndHeadsign(t *te
 	}
 	if got[0].RouteShortName != "44" || got[0].TripHeadsign != "Ballard" {
 		t.Errorf("fallback: shortName=%q headsign=%q", got[0].RouteShortName, got[0].TripHeadsign)
+	}
+	if got[1].RouteShortName != "Express" || got[1].TripHeadsign != "Terminal" {
+		t.Errorf("entry overrides = %q, %q", got[1].RouteShortName, got[1].TripHeadsign)
 	}
 }
 
@@ -1235,6 +1242,31 @@ func TestArrivalAndDeparture_DefinitiveRejectionIsErrRejected(t *testing.T) {
 			}
 			if errChainContains(err, sentinelKey) {
 				t.Errorf("error text leaks the API key: %v", err)
+			}
+		})
+	}
+}
+
+func BenchmarkStopArrivalReferenceFallback(b *testing.B) {
+	for _, count := range []int{32, 256, 512} {
+		b.Run(strconv.Itoa(count), func(b *testing.B) {
+			entries := make([]map[string]any, 0, count)
+			trips := make([]map[string]any, 0, count)
+			for i := range count {
+				id := "trip-" + strconv.Itoa(i)
+				entries = append(entries, map[string]any{"routeId": "r", "tripId": id})
+				trips = append(trips, map[string]any{"id": id, "tripHeadsign": "Downtown"})
+			}
+			srv := newStopArrivalsServer(b, entries)
+			srv.trips = trips
+			srv.routes = []map[string]any{{"id": "r", "shortName": "44"}}
+			client := New("", srv.Client(), nil)
+			region := testRegion(srv.URL, sentinelKey)
+			for b.Loop() {
+				got, err := client.ArrivalsAndDeparturesForStop(b.Context(), region, StopArrivalsQuery{StopID: "1_570"})
+				if err != nil || len(got) != count || got[count-1].TripHeadsign != "Downtown" {
+					b.Fatalf("got %d arrivals, err = %v", len(got), err)
+				}
 			}
 		})
 	}

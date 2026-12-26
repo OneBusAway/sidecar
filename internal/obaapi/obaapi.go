@@ -433,22 +433,46 @@ func (c *client) Fleet(ctx context.Context, region regions.Region) ([]Vehicle, e
 
 // routeShortNameFallback resolves a route's display short name: the entry's
 // own override when it has one, else the matching references.routes entry's
-// shortName, else its longName. Shared by ArrivalAndDeparture and
-// ArrivalsAndDeparturesForStop, whose responses both carry a
-// shared.References with the same routes shape.
+// shortName, else its longName.
 func routeShortNameFallback(routes []shared.ReferencesRoute, routeID, override string) string {
 	if override != "" {
 		return override
 	}
 	for _, route := range routes {
 		if route.ID == routeID {
-			if route.ShortName != "" {
-				return route.ShortName
-			}
-			return route.LongName
+			return referenceRouteName(&route)
 		}
 	}
 	return ""
+}
+
+func referenceRouteName(route *shared.ReferencesRoute) string {
+	if route.ShortName != "" {
+		return route.ShortName
+	}
+	return route.LongName
+}
+
+// stopReferenceLabels indexes a stop response only when an entry actually
+// needs a fallback. On duplicate IDs the first reference wins, as in the
+// single-departure lookup.
+func stopReferenceLabels[T any](refs []T, label func(*T) (string, string)) func(string, string) string {
+	var byID map[string]string
+	return func(id, override string) string {
+		if override != "" {
+			return override
+		}
+		if byID == nil {
+			byID = make(map[string]string, len(refs))
+			for i := range refs {
+				key, value := label(&refs[i])
+				if _, exists := byID[key]; !exists {
+					byID[key] = value
+				}
+			}
+		}
+		return byID[id]
+	}
 }
 
 // tripHeadsignFallback is routeShortNameFallback's sibling for headsigns:
@@ -553,15 +577,19 @@ func (c *client) ArrivalsAndDeparturesForStop(ctx context.Context, region region
 	if resp == nil {
 		return nil, ErrNotFound
 	}
-	routes := resp.Data.References.Routes
-	trips := resp.Data.References.Trips
+	routeName := stopReferenceLabels(resp.Data.References.Routes, func(r *shared.ReferencesRoute) (string, string) {
+		return r.ID, referenceRouteName(r)
+	})
+	tripHeadsign := stopReferenceLabels(resp.Data.References.Trips, func(t *shared.ReferencesTrip) (string, string) {
+		return t.ID, t.TripHeadsign
+	})
 	entries := resp.Data.Entry.ArrivalsAndDepartures
 	present := func(f jsonField) bool { return !f.IsNull() && !f.IsInvalid() }
 	out := make([]StopArrival, 0, len(entries))
 	for _, e := range entries {
 		j := e.JSON
-		shortName := routeShortNameFallback(routes, e.RouteID, e.RouteShortName)
-		headsign := tripHeadsignFallback(trips, e.TripID, e.TripHeadsign)
+		shortName := routeName(e.RouteID, e.RouteShortName)
+		headsign := tripHeadsign(e.TripID, e.TripHeadsign)
 		out = append(out, StopArrival{
 			StopID: e.StopID, TripID: e.TripID, RouteID: e.RouteID,
 			ServiceDate: e.ServiceDate, StopSequence: e.StopSequence,
