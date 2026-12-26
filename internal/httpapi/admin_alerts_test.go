@@ -1868,6 +1868,10 @@ func (failingSurveys) UpdateSurvey(context.Context, int64, surveys.Definition, t
 	return surveys.Survey{}, errStoreBroken
 }
 func (failingSurveys) DeleteSurvey(context.Context, int64) error { return errStoreBroken }
+
+func (failingSurveys) DeleteSurveyIfEmpty(context.Context, int64) (int64, error) {
+	return 0, errStoreBroken
+}
 func (failingSurveys) CountResponses(context.Context, int64) (int64, error) {
 	return 0, errStoreBroken
 }

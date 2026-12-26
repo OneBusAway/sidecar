@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,47 @@ import (
 	"github.com/OneBusAway/sidecar/internal/regions"
 	"github.com/OneBusAway/sidecar/internal/surveys"
 )
+
+func TestSurveyDeleteKeepsConcurrentlySubmittedResponse(t *testing.T) {
+	dbPath, store := newDB(t)
+	seedRegion(t, store.Regions(), 1)
+	id := createSurvey(t, dbPath, createStudy(t, dbPath), `{"name":"Current rider survey"}`)
+	ctx := t.Context()
+	raw, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	writer, err := raw.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = writer.Rollback() }()
+	if _, err := writer.ExecContext(ctx, `INSERT INTO survey_responses
+		(survey_id, public_id, user_identifier, created_at, updated_at)
+		VALUES (?, 'concurrent-response', 'rider-a', 1797427800, 1797427800)`, id); err != nil {
+		t.Fatal(err)
+	}
+
+	deleted := make(chan error, 1)
+	go func() { deleted <- surveyDelete(ctx, store, []string{itoa(id)}) }()
+	select {
+	case err := <-deleted:
+		t.Fatalf("delete returned during a rider response transaction: %v", err)
+	case <-time.After(100 * time.Millisecond):
+		// An unguarded COUNT can read the old WAL snapshot while the
+		// subsequent DELETE waits for this writer to commit.
+	}
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-deleted; err == nil || !strings.Contains(err.Error(), "1 response") || !strings.Contains(err.Error(), "--force") {
+		t.Errorf("unforced delete = %v, want a refusal naming the response and --force", err)
+	}
+	if _, err := store.Surveys().GetResponse(ctx, "concurrent-response"); err != nil {
+		t.Errorf("response committed before deletion was lost: %v", err)
+	}
+}
 
 const surveyDoc = `{
   "name": "Rider satisfaction",
