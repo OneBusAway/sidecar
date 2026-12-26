@@ -460,6 +460,7 @@ func auditDelete(r *http.Request, logger *slog.Logger, msg string, attrs ...slog
 // which is exactly the internal detail design spec section 5 says a 4xx
 // body must not carry.
 func writeSurveyStoreError(ctx context.Context, w http.ResponseWriter, logger *slog.Logger, op string, err error) {
+	var valErr *surveys.ValidationError
 	switch {
 	case errors.Is(err, surveys.ErrNotFound):
 		writeJSONError(w, logger, http.StatusNotFound, "not found")
@@ -468,6 +469,10 @@ func writeSurveyStoreError(ctx context.Context, w http.ResponseWriter, logger *s
 		// fault, reported with the sentinel's own text (design spec
 		// section 5).
 		writeJSONError(w, logger, http.StatusUnprocessableEntity, surveys.ErrUnknownQuestion.Error())
+	case errors.As(err, &valErr):
+		writeJSONError(w, logger, http.StatusUnprocessableEntity, valErr.Error())
+	case errors.Is(err, surveys.ErrInvalid):
+		writeJSONError(w, logger, http.StatusUnprocessableEntity, surveys.ErrInvalid.Error())
 	default:
 		serverErrorJSON(ctx, w, logger, op, err)
 	}
