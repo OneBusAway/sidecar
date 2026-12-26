@@ -21,6 +21,7 @@ import (
 const (
 	defaultDB         = "./sidecar.db"
 	defaultRegionsURL = "https://regions.onebusaway.org/regions-v3.json"
+	commandNames      = "region, alert, study, survey, ghostbus, import, migrate, sequence, user, key, principal, or backup"
 
 	// alertPushCmd names the `alert push` subcommand in its flag set and in
 	// every error it returns, so the operator sees the command they typed.
@@ -35,8 +36,8 @@ const (
 // prompt, `region set`'s --oba-api-key-stdin, and the document for `survey
 // create/edit --file -` and `import --file -`; every other command ignores it.
 //
-// Every command runs against a freshly migrated schema: like cmd/sidecar,
-// this never operates against an unknown schema. `migrate up` is still
+// Database commands run against a freshly migrated schema. `backup check`
+// inspects replication without opening the database. `migrate up` is still
 // useful on its own for scripted, explicit use (e.g. a deploy step) even
 // though it is redundant here.
 func run(stdin io.Reader, stdout, stderr io.Writer, args []string) error {
@@ -57,7 +58,12 @@ func run(stdin io.Reader, stdout, stderr io.Writer, args []string) error {
 
 	rest := fs.Args()
 	if len(rest) == 0 {
-		return errors.New("missing command; expected region, alert, study, survey, ghostbus, import, migrate, sequence, user, key, or principal")
+		return fmt.Errorf("missing command; expected %s", commandNames)
+	}
+	cmd, cmdArgs := rest[0], rest[1:]
+	ctx := context.Background()
+	if cmd == "backup" {
+		return writeSubcommandHelp(stdout, backupCommand(ctx, stdout, *dbPath, cmdArgs))
 	}
 
 	store, err := sqlite.Open(*dbPath)
@@ -69,8 +75,6 @@ func run(stdin io.Reader, stdout, stderr io.Writer, args []string) error {
 			fmt.Fprintln(stderr, "sidecar-admin: close database:", closeErr)
 		}
 	}()
-
-	cmd, cmdArgs := rest[0], rest[1:]
 
 	// Every other command runs against a freshly migrated schema (see the
 	// doc comment above). `migrate status` is the one exception: it exists
@@ -84,7 +88,6 @@ func run(stdin io.Reader, stdout, stderr io.Writer, args []string) error {
 		}
 	}
 
-	ctx := context.Background()
 	now := time.Now()
 
 	var cmdErr error
@@ -112,8 +115,12 @@ func run(stdin io.Reader, stdout, stderr io.Writer, args []string) error {
 	case "principal":
 		cmdErr = runPrincipal(ctx, stdout, store, now, cmdArgs)
 	default:
-		return fmt.Errorf("unknown command %q; expected region, alert, study, survey, ghostbus, import, migrate, sequence, user, key, or principal", cmd)
+		return fmt.Errorf("unknown command %q; expected %s", cmd, commandNames)
 	}
+	return writeSubcommandHelp(stdout, cmdErr)
+}
+
+func writeSubcommandHelp(stdout io.Writer, cmdErr error) error {
 	var helpErr subcommandHelpError
 	if errors.As(cmdErr, &helpErr) {
 		_, writeErr := io.WriteString(stdout, helpErr.usage)
