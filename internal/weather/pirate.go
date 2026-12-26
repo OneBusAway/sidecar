@@ -61,27 +61,30 @@ type pirateResponse struct {
 }
 
 type piratePoint struct {
-	Time                int64   `json:"time"`
-	Summary             string  `json:"summary"`
-	Icon                string  `json:"icon"`
-	PrecipIntensity     float64 `json:"precipIntensity"`
-	PrecipProbability   float64 `json:"precipProbability"`
-	Temperature         float64 `json:"temperature"`
-	ApparentTemperature float64 `json:"apparentTemperature"`
-	WindSpeed           float64 `json:"windSpeed"`
+	Time                *int64   `json:"time"`
+	Summary             string   `json:"summary"`
+	Icon                string   `json:"icon"`
+	PrecipIntensity     float64  `json:"precipIntensity"`
+	PrecipProbability   float64  `json:"precipProbability"`
+	Temperature         *float64 `json:"temperature"`
+	ApparentTemperature float64  `json:"apparentTemperature"`
+	WindSpeed           float64  `json:"windSpeed"`
 }
 
-func (p piratePoint) conditions() Conditions {
+func (p piratePoint) conditions() (Conditions, bool) {
+	if p.Time == nil || p.Temperature == nil {
+		return Conditions{}, false
+	}
 	return Conditions{
 		Icon:                 p.Icon,
 		Summary:              p.Summary,
-		Temperature:          p.Temperature,
+		Temperature:          *p.Temperature,
 		TemperatureFeelsLike: p.ApparentTemperature,
 		PrecipPerHour:        p.PrecipIntensity,
 		PrecipProbability:    p.PrecipProbability,
 		WindSpeed:            p.WindSpeed,
-		Time:                 p.Time,
-	}
+		Time:                 *p.Time,
+	}, true
 }
 
 // requestedUnits is echoed into the response so the units field always
@@ -137,9 +140,14 @@ func (w *pirateWeather) Fetch(ctx context.Context, at regions.LatLon) (Snapshot,
 		return Snapshot{}, errors.New("weather: provider response missing current conditions")
 	}
 
+	current, ok := out.Currently.conditions()
+	if !ok {
+		return Snapshot{}, errors.New("weather: provider response missing current time or temperature")
+	}
+
 	snap := Snapshot{
 		Units:       requestedUnits,
-		Current:     out.Currently.conditions(),
+		Current:     current,
 		Hourly:      make([]Conditions, 0, len(out.Hourly.Data)),
 		RetrievedAt: w.now(),
 	}
@@ -149,7 +157,9 @@ func (w *pirateWeather) Fetch(ctx context.Context, at regions.LatLon) (Snapshot,
 		snap.TodaySummary = out.Daily.Data[0].Summary
 	}
 	for _, h := range out.Hourly.Data {
-		snap.Hourly = append(snap.Hourly, h.conditions())
+		if hour, ok := h.conditions(); ok {
+			snap.Hourly = append(snap.Hourly, hour)
+		}
 	}
 	return snap, nil
 }
