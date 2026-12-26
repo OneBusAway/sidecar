@@ -203,39 +203,49 @@ func (r *liveActivityRepo) List(ctx context.Context) ([]liveactivities.LiveActiv
 	return out, nil
 }
 
-func (r *liveActivityRepo) RecordFailure(ctx context.Context, id int64) (int64, error) {
-	n, err := r.q.RecordLiveActivityFailure(ctx, id)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return 0, fmt.Errorf("sqlite: record failure for live activity %d: %w", id, liveactivities.ErrNotFound)
-		}
-		return 0, fmt.Errorf("sqlite: record failure for live activity %d: %w", id, err)
+func (r *liveActivityRepo) RecordFailure(ctx context.Context, id, revision int64) (int64, bool, error) {
+	n, err := r.q.RecordLiveActivityFailure(ctx, gen.RecordLiveActivityFailureParams{
+		ID: id, Revision: revision,
+	})
+	if err == nil {
+		return n, true, nil
 	}
-	return n, nil
+	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, false, fmt.Errorf("sqlite: record failure for live activity %d: %w", id, err)
+	}
+	if _, revErr := r.q.GetLiveActivityRevision(ctx, id); revErr != nil {
+		if errors.Is(revErr, sql.ErrNoRows) {
+			return 0, false, fmt.Errorf("sqlite: record failure for live activity %d: %w", id, liveactivities.ErrNotFound)
+		}
+		return 0, false, fmt.Errorf("sqlite: record failure for live activity %d: %w", id, revErr)
+	}
+	return 0, false, nil
 }
 
-func (r *liveActivityRepo) ResetFailures(ctx context.Context, id int64) error {
-	if err := r.q.ResetLiveActivityFailures(ctx, id); err != nil {
+func (r *liveActivityRepo) ResetFailures(ctx context.Context, id, revision int64) error {
+	if err := r.q.ResetLiveActivityFailures(ctx, gen.ResetLiveActivityFailuresParams{
+		ID: id, Revision: revision,
+	}); err != nil {
 		return fmt.Errorf("sqlite: reset failures for live activity %d: %w", id, err)
 	}
 	return nil
 }
 
-func (r *liveActivityRepo) RecordPush(ctx context.Context, id int64, state liveactivities.ContentState, pushedAt time.Time) error {
+func (r *liveActivityRepo) RecordPush(ctx context.Context, id, revision int64, state liveactivities.ContentState, pushedAt time.Time) (bool, error) {
 	if state.Arrivals == nil {
 		state = liveactivities.EmptyContentState()
 	}
 	b, err := json.Marshal(state)
 	if err != nil {
-		return fmt.Errorf("sqlite: marshal content state for live activity %d: %w", id, err)
+		return false, fmt.Errorf("sqlite: marshal content state for live activity %d: %w", id, err)
 	}
-	err = r.q.RecordLiveActivityPush(ctx, gen.RecordLiveActivityPushParams{
-		LastContentState: string(b), PushedAt: timeToNullUnix(&pushedAt), ID: id,
+	n, err := r.q.RecordLiveActivityPush(ctx, gen.RecordLiveActivityPushParams{
+		LastContentState: string(b), PushedAt: timeToNullUnix(&pushedAt), ID: id, Revision: revision,
 	})
 	if err != nil {
-		return fmt.Errorf("sqlite: record push for live activity %d: %w", id, err)
+		return false, fmt.Errorf("sqlite: record push for live activity %d: %w", id, err)
 	}
-	return nil
+	return n > 0, nil
 }
 
 // snapshotWith counts one region's unexpired activities in one statement, so

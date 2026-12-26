@@ -96,6 +96,22 @@ func (q *Queries) GetLiveActivityByActivity(ctx context.Context, arg GetLiveActi
 	return i, err
 }
 
+const getLiveActivityRevision = `-- name: GetLiveActivityRevision :one
+
+SELECT revision FROM live_activities WHERE id = ?1
+`
+
+// RecordLiveActivityFailure / ResetLiveActivityFailures / RecordLiveActivityPush
+// compare on revision (the re-registration counter bumped by Upsert) so an
+// in-flight sweep cannot count a failure against, clear failures on, or
+// overwrite pushed state for a refreshed registration.
+func (q *Queries) GetLiveActivityRevision(ctx context.Context, id int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, getLiveActivityRevision, id)
+	var revision int64
+	err := row.Scan(&revision)
+	return revision, err
+}
+
 const insertLiveActivity = `-- name: InsertLiveActivity :one
 INSERT INTO live_activities (
   region_id, token, activity_id, push_token, apns_sandbox,
@@ -379,45 +395,60 @@ func (q *Queries) LiveActivityUsage(ctx context.Context, arg LiveActivityUsagePa
 }
 
 const recordLiveActivityFailure = `-- name: RecordLiveActivityFailure :one
-
 UPDATE live_activities SET consecutive_failures = consecutive_failures + 1, updated_at = unixepoch()
-WHERE id = ?1
+WHERE id = ?1 AND revision = ?2
 RETURNING consecutive_failures
 `
 
-// RecordLiveActivityFailure / ResetLiveActivityFailures stamp updated_at with
-// SQLite's own unixepoch(): the repository methods take no now (same
-// reasoning as queries/alarms.sql).
-func (q *Queries) RecordLiveActivityFailure(ctx context.Context, id int64) (int64, error) {
-	row := q.db.QueryRowContext(ctx, recordLiveActivityFailure, id)
+type RecordLiveActivityFailureParams struct {
+	ID       int64
+	Revision int64
+}
+
+func (q *Queries) RecordLiveActivityFailure(ctx context.Context, arg RecordLiveActivityFailureParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, recordLiveActivityFailure, arg.ID, arg.Revision)
 	var consecutive_failures int64
 	err := row.Scan(&consecutive_failures)
 	return consecutive_failures, err
 }
 
-const recordLiveActivityPush = `-- name: RecordLiveActivityPush :exec
+const recordLiveActivityPush = `-- name: RecordLiveActivityPush :execrows
 UPDATE live_activities SET last_content_state = ?1, last_pushed_at = ?2, updated_at = ?2
-WHERE id = ?3
+WHERE id = ?3 AND revision = ?4
 `
 
 type RecordLiveActivityPushParams struct {
 	LastContentState string
 	PushedAt         sql.NullInt64
 	ID               int64
+	Revision         int64
 }
 
-func (q *Queries) RecordLiveActivityPush(ctx context.Context, arg RecordLiveActivityPushParams) error {
-	_, err := q.db.ExecContext(ctx, recordLiveActivityPush, arg.LastContentState, arg.PushedAt, arg.ID)
-	return err
+func (q *Queries) RecordLiveActivityPush(ctx context.Context, arg RecordLiveActivityPushParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, recordLiveActivityPush,
+		arg.LastContentState,
+		arg.PushedAt,
+		arg.ID,
+		arg.Revision,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const resetLiveActivityFailures = `-- name: ResetLiveActivityFailures :exec
 UPDATE live_activities SET consecutive_failures = 0, updated_at = unixepoch()
-WHERE id = ?1 AND consecutive_failures <> 0
+WHERE id = ?1 AND revision = ?2 AND consecutive_failures <> 0
 `
 
-func (q *Queries) ResetLiveActivityFailures(ctx context.Context, id int64) error {
-	_, err := q.db.ExecContext(ctx, resetLiveActivityFailures, id)
+type ResetLiveActivityFailuresParams struct {
+	ID       int64
+	Revision int64
+}
+
+func (q *Queries) ResetLiveActivityFailures(ctx context.Context, arg ResetLiveActivityFailuresParams) error {
+	_, err := q.db.ExecContext(ctx, resetLiveActivityFailures, arg.ID, arg.Revision)
 	return err
 }
 
@@ -452,11 +483,12 @@ type UpdateLiveActivityRegistrationParams struct {
 // last_pushed_at and consecutive_failures are deliberately untouched.
 // Expired rows (expires_at <= @now) do not match here; the 8-hour expiry is
 // hard, so Upsert must not extend or replace an expired row. revision is bumped
-// so an in-flight sweep's DeleteLiveActivityByID, which compares on it, cannot
-// remove the refreshed registration. It is a re-registration counter,
-// deliberately NOT a write counter: the sweep's own writes
-// (RecordLiveActivityPush/Failure, ResetLiveActivityFailures) must not bump it,
-// or the sweep could never delete the rows it just listed.
+// so an in-flight sweep's DeleteLiveActivityByID, RecordLiveActivityFailure,
+// ResetLiveActivityFailures, and RecordLiveActivityPush -- all of which
+// compare on it -- cannot affect a refreshed registration. It is a
+// re-registration counter, deliberately NOT a write counter: the sweep's own
+// writes must not bump it, or the sweep could never delete or update the rows
+// it just listed.
 func (q *Queries) UpdateLiveActivityRegistration(ctx context.Context, arg UpdateLiveActivityRegistrationParams) (LiveActivity, error) {
 	row := q.db.QueryRowContext(ctx, updateLiveActivityRegistration,
 		arg.PushToken,

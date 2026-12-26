@@ -56,7 +56,7 @@ func TestListWithCorruptContentStateTreatsRowAsEmpty(t *testing.T) {
 	wantState := liveactivities.ContentState{Arrivals: []liveactivities.ArrivalInfo{
 		{DepartureTime: 100, ScheduleStatus: "on_time"},
 	}}
-	if err = repo.RecordPush(ctx, intact.ID, wantState, now); err != nil {
+	if _, err = repo.RecordPush(ctx, intact.ID, intact.Revision, wantState, now); err != nil {
 		t.Fatalf("RecordPush intact: %v", err)
 	}
 

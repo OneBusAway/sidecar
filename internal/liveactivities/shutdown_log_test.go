@@ -29,8 +29,8 @@ type recordPushFailRepo struct {
 	err error
 }
 
-func (r recordPushFailRepo) RecordPush(context.Context, int64, liveactivities.ContentState, time.Time) error {
-	return r.err
+func (r recordPushFailRepo) RecordPush(context.Context, int64, int64, liveactivities.ContentState, time.Time) (bool, error) {
+	return false, r.err
 }
 
 func logsAt(t *testing.T, out, msg string) string {

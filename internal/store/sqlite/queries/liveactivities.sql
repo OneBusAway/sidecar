@@ -15,11 +15,12 @@ RETURNING *;
 -- last_pushed_at and consecutive_failures are deliberately untouched.
 -- Expired rows (expires_at <= @now) do not match here; the 8-hour expiry is
 -- hard, so Upsert must not extend or replace an expired row. revision is bumped
--- so an in-flight sweep's DeleteLiveActivityByID, which compares on it, cannot
--- remove the refreshed registration. It is a re-registration counter,
--- deliberately NOT a write counter: the sweep's own writes
--- (RecordLiveActivityPush/Failure, ResetLiveActivityFailures) must not bump it,
--- or the sweep could never delete the rows it just listed.
+-- so an in-flight sweep's DeleteLiveActivityByID, RecordLiveActivityFailure,
+-- ResetLiveActivityFailures, and RecordLiveActivityPush -- all of which
+-- compare on it -- cannot affect a refreshed registration. It is a
+-- re-registration counter, deliberately NOT a write counter: the sweep's own
+-- writes must not bump it, or the sweep could never delete or update the rows
+-- it just listed.
 
 -- name: UpdateLiveActivityRegistration :one
 UPDATE live_activities SET
@@ -45,22 +46,26 @@ DELETE FROM live_activities WHERE push_token = @push_token;
 -- name: ListLiveActivities :many
 SELECT * FROM live_activities ORDER BY id;
 
--- RecordLiveActivityFailure / ResetLiveActivityFailures stamp updated_at with
--- SQLite's own unixepoch(): the repository methods take no now (same
--- reasoning as queries/alarms.sql).
+-- RecordLiveActivityFailure / ResetLiveActivityFailures / RecordLiveActivityPush
+-- compare on revision (the re-registration counter bumped by Upsert) so an
+-- in-flight sweep cannot count a failure against, clear failures on, or
+-- overwrite pushed state for a refreshed registration.
+
+-- name: GetLiveActivityRevision :one
+SELECT revision FROM live_activities WHERE id = @id;
 
 -- name: RecordLiveActivityFailure :one
 UPDATE live_activities SET consecutive_failures = consecutive_failures + 1, updated_at = unixepoch()
-WHERE id = @id
+WHERE id = @id AND revision = @revision
 RETURNING consecutive_failures;
 
 -- name: ResetLiveActivityFailures :exec
 UPDATE live_activities SET consecutive_failures = 0, updated_at = unixepoch()
-WHERE id = @id AND consecutive_failures <> 0;
+WHERE id = @id AND revision = @revision AND consecutive_failures <> 0;
 
--- name: RecordLiveActivityPush :exec
+-- name: RecordLiveActivityPush :execrows
 UPDATE live_activities SET last_content_state = @last_content_state, last_pushed_at = @pushed_at, updated_at = @pushed_at
-WHERE id = @id;
+WHERE id = @id AND revision = @revision;
 
 -- LiveActivityUsage feeds the registration caps (SC-03): table-wide and
 -- per-region active row counts, distinct stops in the region, active rows
