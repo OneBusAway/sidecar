@@ -2,6 +2,7 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import AlertForm from '$lib/AlertForm.svelte';
+	import RiderAlertPreview from '$lib/RiderAlertPreview.svelte';
 	import { api, ApiError, regionPath } from '$lib/api';
 	import {
 		alertBadges,
@@ -375,6 +376,10 @@
 	<dt>Updated</dt>
 	<dd>{alert.updated_at}</dd>
 </dl>
+
+{#if alert.feed_preview}
+	<RiderAlertPreview feed={alert.feed_preview} timezone={zone} />
+{/if}
 
 {#if actionError}<p class="error" role="alert">{actionError}</p>{/if}
 

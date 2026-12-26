@@ -395,6 +395,13 @@ totals are gorush's process-wide counters across every region this server
 serves, so only an operator or the service principal sees them; a region
 key gets `"totals": null`.
 
+**Rider feed preview.** The alert editor can preview the agency, effective
+active period, and translations of a saved alert before publication. Admin
+API clients can pass `?include=feed_preview` on a single alert GET to
+receive `feed_preview`, a GTFS-Realtime protobuf JSON document with that
+alert as its only entity. It uses the same renderer as the public feed,
+including the default duration and omission of stale translations.
+
 **Alerts with translations.** `GET .../alerts?include=translations` fills each
 alert's `translations` exactly as `GET .../alerts/{id}` does, from one bulk
 read; without it the list's arrays stay empty. Every translation carries
