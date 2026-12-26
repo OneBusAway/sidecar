@@ -114,10 +114,12 @@ now time.Time) ContentState` is a pure function:
 3. **Collapse duplicate vehicle reports.** Group by visit identity
    `(StopID, TripID, RouteID, ServiceDate, StopSequence)`; in each group keep the entry
    with the greatest `LastUpdateTime`, ties broken by lowest response index. An entry
-   whose `HasIdentity` is false (any component absent in the upstream JSON) is its own
-   group and is never collapsed. Never group by `TripID` alone — loop routes and
-   cross-midnight recurrences are distinct buses. (Real newer reports with a valid
-   past timestamp still survive step 2 and supersede an older upcoming report here.)
+   whose `HasIdentity` is false (any component missing, wrong-typed, or an empty
+   string identifier in the upstream JSON) is its own group and is never collapsed,
+   preventing false deduplication of distinct arrivals. Never group by `TripID` alone —
+   loop routes and cross-midnight recurrences are distinct buses. (Real newer reports
+   with a valid past timestamp still survive step 2 and supersede an older upcoming
+   report here.)
 4. Drop entries whose chosen time (seconds) `< now.Unix()`.
 5. Status: not predicted → `unknown`. Else with `m = deviation/60.0`: `m < -1.5` →
    `early`; `m < 1.5` → `on_time`; else `delayed`. Exactly −1.5 is on_time, exactly
@@ -125,15 +127,20 @@ now time.Time) ContentState` is a pure function:
 6. Sort ascending by `DepartureTime` (stable; equal times keep response order), take
    the first 3.
 
-### 2.4 Identity presence comes from the OBA client
+### 2.4 Visit identity comes from the OBA client
 
 The Go SDK's typed entry struct zero-fills absent fields, so `StopSequence == 0` is
 ambiguous between "first stop" and "absent". The SDK exposes per-field JSON metadata
 (`entry.JSON.StopSequence` etc., type `apijson.Field` with `IsNull()` — true for
 missing or null — and `IsInvalid()` — present but the wrong type). `obaapi` reports
-presence explicitly: `StopArrival.HasIdentity = !IsNull() && !IsInvalid()` for each of
-`stopId`, `tripId`, `routeId`, `serviceDate`, `stopSequence`. Tests cover a missing
-`stopSequence` and a non-numeric `serviceDate`.
+visit-identity validity explicitly: `StopArrival.HasIdentity` requires all five fields
+(`stopId`, `tripId`, `routeId`, `serviceDate`, `stopSequence`) to be **present**
+(`!IsNull()`) and **well-typed** (`!IsInvalid()`), and additionally requires the three
+string identifiers (`stopId`, `tripId`, `routeId`) to be **non-empty** (`!= ""`).
+Entries with incomplete or invalid visit identities carry `HasIdentity = false` so they
+remain independent and are never falsely deduplicated together. Tests cover a missing
+`stopSequence`, a non-numeric `serviceDate`, `stopSequence == 0`, and empty `stopId`,
+`tripId`, and `routeId` values.
 
 ### 2.4a OBA client call
 
@@ -148,7 +155,7 @@ type StopArrival struct {
     StopID, TripID, RouteID string
     ServiceDate             int64 // epoch ms
     StopSequence            int64
-    HasIdentity             bool  // all five fields above present and well-typed upstream (2.4)
+    HasIdentity             bool  // all five fields present and well-typed, and string IDs non-empty upstream (2.4)
     LastUpdateTime          int64 // epoch ms; 0 when absent
     RouteShortName          string // entry value, else references fallback (2.3)
     TripHeadsign            string // entry value, else references fallback (2.3)

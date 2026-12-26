@@ -133,9 +133,10 @@ func runImport(ctx context.Context, stdin io.Reader, stdout io.Writer, store *sq
 	}
 	doc.IDFloor = *idFloor
 	if *dryRun {
-		// The same pre-checks the real import runs, so a clean dry run
-		// means the import will not stop on validation (it can still
-		// stop on a conflict, which needs the database).
+		// ValidateImport runs the full import inside a rolled-back
+		// transaction, exercising document validation, region existence,
+		// existing-row conflicts, and database constraints against the
+		// current database state without committing.
 		if validateErr := store.ValidateImport(ctx, &doc, now); validateErr != nil {
 			return validateErr
 		}

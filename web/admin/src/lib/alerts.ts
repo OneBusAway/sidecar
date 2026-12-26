@@ -119,10 +119,11 @@ export function blankFormValues(): AlertFormValues {
 }
 
 /**
- * formValuesFromAlert prefills the edit form. Paired with buildPatchPayload it
- * round-trips: loading an alert and saving it without touching a field must
- * submit the same instants it was loaded with, or every save walks the alert
- * through time.
+ * formValuesFromAlert prefills the edit form. Zoned inputs display whole
+ * minutes; paired with `buildPatchPayload(values, timezone, initial)`,
+ * unchanged schedule fields are omitted so the server preserves original
+ * seconds and repeated-hour DST offsets, while modified zoned values convert
+ * back through `toInstant` at minute precision.
  */
 export function formValuesFromAlert(
 	a: Alert,
