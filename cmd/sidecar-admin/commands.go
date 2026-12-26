@@ -962,31 +962,28 @@ func alertTranslate(ctx context.Context, store *sqlite.Store, now time.Time, arg
 		return wrapAlertErr("alert translate", id, err)
 	}
 
-	if seen["header"] {
-		t := alerts.Translation{
+	var fields []alerts.Translation
+	for _, f := range []struct {
+		flag, text, source string
+		field              alerts.Field
+	}{
+		{"header", *header, current.HeaderText, alerts.FieldHeader},
+		{"description", *description, current.DescriptionText, alerts.FieldDescription},
+	} {
+		if !seen[f.flag] {
+			continue
+		}
+		fields = append(fields, alerts.Translation{
 			Language:     lang,
-			Field:        alerts.FieldHeader,
-			Text:         *header,
-			SourceSHA256: alerts.SourceHash(current.HeaderText),
+			Field:        f.field,
+			Text:         f.text,
+			SourceSHA256: alerts.SourceHash(f.source),
 			Status:       alerts.TranslationEdited,
 			TranslatedAt: &now,
-		}
-		if upsertErr := store.Alerts().UpsertTranslation(ctx, id, t, now); upsertErr != nil {
-			return fmt.Errorf("alert translate: header: %w", upsertErr)
-		}
+		})
 	}
-	if seen["description"] {
-		t := alerts.Translation{
-			Language:     lang,
-			Field:        alerts.FieldDescription,
-			Text:         *description,
-			SourceSHA256: alerts.SourceHash(current.DescriptionText),
-			Status:       alerts.TranslationEdited,
-			TranslatedAt: &now,
-		}
-		if upsertErr := store.Alerts().UpsertTranslation(ctx, id, t, now); upsertErr != nil {
-			return fmt.Errorf("alert translate: description: %w", upsertErr)
-		}
+	if err := store.Alerts().UpsertTranslations(ctx, id, fields, now); err != nil {
+		return fmt.Errorf("alert translate: %w", err)
 	}
 	return nil
 }
