@@ -428,7 +428,8 @@ the alarm never misses its window (the reference re-checks halfway to the window
 most an hour out, and returns to the per-minute cadence within a few minutes of it):
 
 1. Fetch the alarm's current `arrival-and-departure-for-stop` from the region's OBA
-   server (keyed by stop, trip, service date, vehicle, stop sequence).
+   server (keyed by stop, trip, service date, vehicle, stop sequence). An explicit
+   `departureEnabled: false` counts as unavailable because riders cannot board there.
 2. Compute `seconds_until_departure` from the *predicted* departure when available,
    otherwise scheduled.
 3. If `seconds_until_departure > seconds_before`: not yet — reset the failure counter

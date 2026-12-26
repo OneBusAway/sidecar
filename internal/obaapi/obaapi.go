@@ -76,6 +76,7 @@ type Departure struct {
 	ScheduledDepartureTime int64  // epoch ms
 	PredictedDepartureTime int64  // epoch ms; 0 = no realtime
 	Predicted              bool
+	BoardingDisabled       bool // true only for an explicitly disabled departure
 }
 
 // StopArrivalsQuery selects arrivals-and-departures-for-stop's window
@@ -515,6 +516,7 @@ func (c *client) ArrivalAndDeparture(ctx context.Context, region regions.Region,
 		ScheduledDepartureTime: entry.ScheduledDepartureTime,
 		PredictedDepartureTime: entry.PredictedDepartureTime,
 		Predicted:              entry.Predicted,
+		BoardingDisabled:       !entry.JSON.DepartureEnabled.IsNull() && !entry.JSON.DepartureEnabled.IsInvalid() && !entry.DepartureEnabled,
 	}, nil
 }
 
