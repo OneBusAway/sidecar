@@ -172,19 +172,13 @@ func reportRow(r Report, loc *time.Location, tripCounts map[[2]any]int) []string
 // lastKnownLocation falling back to position, matching the OBACloud
 // reference (status["lastKnownLocation"] || status["position"]).
 //
-// The fallback also applies when lastKnownLocation is non-nil but has no
-// usable coordinate -- e.g. "lastKnownLocation":{} or a null/missing
-// lat or lon -- not only when lastKnownLocation is absent. A usable
-// coordinate requires both lat and lon; a defaulted zero is Null Island
-// and a distance from it is garbage, so a partial lastKnownLocation does
-// not shadow a complete position. Returns (nil, nil) when neither
-// location yields both coordinates.
+// A usable position must contain both coordinates and lie within WGS84
+// bounds. Keep explicit zero coordinates; either axis is a real location.
 func vehiclePosition(snap csvSnapshot) (lat, lon *float64) {
-	if p := snap.Status.LastKnownLocation; p != nil && p.Lat != nil && p.Lon != nil {
-		return p.Lat, p.Lon
-	}
-	if p := snap.Status.Position; p != nil && p.Lat != nil && p.Lon != nil {
-		return p.Lat, p.Lon
+	for _, p := range []*csvLatLon{snap.Status.LastKnownLocation, snap.Status.Position} {
+		if p != nil && p.Lat != nil && p.Lon != nil && validWGS84(*p.Lat, *p.Lon) {
+			return p.Lat, p.Lon
+		}
 	}
 	return nil, nil
 }
