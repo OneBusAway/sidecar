@@ -124,7 +124,7 @@ func bucketsWith(ctx context.Context, q *gen.Queries, regionID int64, since, unt
 		return nil, fmt.Errorf("sqlite: delivery buckets: step %s is under a second", step)
 	}
 	rows, err := q.PushDeliveryBuckets(ctx, gen.PushDeliveryBucketsParams{
-		Step: stepSec, RegionID: regionID, Since: since.Unix(), Until: until.Unix(),
+		Step: stepSec, RegionID: regionID, Since: deliveryStartSecond(since), Until: until.Unix(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: delivery buckets (region %d): %w", regionID, err)
@@ -141,7 +141,7 @@ func bucketsWith(ctx context.Context, q *gen.Queries, regionID int64, since, unt
 
 func topReasonsWith(ctx context.Context, q *gen.Queries, regionID int64, since, until time.Time, liveOnly bool, limit int) ([]deliveries.ReasonCount, error) {
 	rows, err := q.PushDeliveryTopReasons(ctx, gen.PushDeliveryTopReasonsParams{
-		RegionID: regionID, Since: since.Unix(), Until: until.Unix(), LiveOnly: liveOnly, MaxRows: int64(limit),
+		RegionID: regionID, Since: deliveryStartSecond(since), Until: until.Unix(), LiveOnly: liveOnly, MaxRows: int64(limit),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: delivery failure reasons (region %d): %w", regionID, err)
@@ -173,11 +173,20 @@ func (r *deliveryRepo) SummaryInputs(ctx context.Context, regionID int64, since,
 	})
 }
 
+// deliveryStartSecond is the first whole second inside an inclusive window.
+func deliveryStartSecond(t time.Time) int64 {
+	second := t.Unix()
+	if t.Nanosecond() != 0 {
+		second++
+	}
+	return second
+}
+
 // filterWindow resolves a Filter's optional window to epoch bounds.
 func filterWindow(f deliveries.Filter) (since, until int64) {
 	since, until = math.MinInt64, math.MaxInt64
 	if f.Since != nil {
-		since = f.Since.Unix()
+		since = deliveryStartSecond(*f.Since)
 	}
 	if f.Until != nil {
 		until = f.Until.Unix()
