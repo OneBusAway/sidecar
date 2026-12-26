@@ -1522,8 +1522,17 @@ deploy/smoke.sh https://sidecar2.onebusaway.org
 The feed line reports `skip … -> 404 (no regions synced yet)` until the
 directory has been pulled. The server pulls it once at startup, in the
 background, so a smoke run in the first seconds after a deploy can lose
-that race; re-run the script rather than reading the skip as a failure.
-Repeat the whole step for staging with `render.staging.yaml`, its own
+that race. For deployments that must serve a particular region before a
+cutover can proceed, require its feed explicitly:
+
+```sh
+deploy/smoke.sh https://sidecar2.onebusaway.org --require-region 1
+```
+
+This mode waits one second between 404 responses and fails if the region
+still has no feed after 30 attempts. Set `--attempts` to a value from 1 to
+300 to fit the rollout's readiness window. Each HTTP request is capped at
+five seconds. Repeat the whole step for staging with `render.staging.yaml`, its own
 custom domain (proxied through Cloudflare too, so the trusted-proxy path
 and the cache rule are exercised there), and `SIDECAR_REGIONS_URL` set to
 the hand-maintained staging directory (*Staging*).
