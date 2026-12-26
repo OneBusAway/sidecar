@@ -598,7 +598,11 @@ func (r *surveyRepo) UpdateSurvey(ctx context.Context, id int64, def surveys.Def
 // DeleteSurvey removes the survey with its questions and responses
 // (ON DELETE CASCADE; Postgres parity).
 func (r *surveyRepo) DeleteSurvey(ctx context.Context, id int64) error {
-	affected, err := r.q.DeleteSurvey(ctx, id)
+	return deleteSurvey(ctx, r.q, id)
+}
+
+func deleteSurvey(ctx context.Context, q *gen.Queries, id int64) error {
+	affected, err := q.DeleteSurvey(ctx, id)
 	if err != nil {
 		return fmt.Errorf("sqlite: delete survey %d: %w", id, err)
 	}
@@ -606,6 +610,30 @@ func (r *surveyRepo) DeleteSurvey(ctx context.Context, id int64) error {
 		return fmt.Errorf("sqlite: delete survey %d: %w", id, surveys.ErrNotFound)
 	}
 	return nil
+}
+
+// DeleteSurveyIfEmpty checks for responses and deletes under the same
+// immediate SQLite write transaction, so a rider cannot insert a response
+// between the count and the cascading delete.
+func (r *surveyRepo) DeleteSurveyIfEmpty(ctx context.Context, id int64) (int64, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("sqlite: delete empty survey %d: begin tx: %w", id, err)
+	}
+	//nolint:errcheck // rollback is a documented no-op after a successful commit
+	defer func() { _ = tx.Rollback() }()
+	q := r.q.WithTx(tx)
+	n, err := countResponsesWith(ctx, q, id)
+	if err != nil || n != 0 {
+		return n, err
+	}
+	if err := deleteSurvey(ctx, q, id); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("sqlite: delete empty survey %d: commit: %w", id, err)
+	}
+	return 0, nil
 }
 
 func countResponsesWith(ctx context.Context, q *gen.Queries, surveyID int64) (int64, error) {

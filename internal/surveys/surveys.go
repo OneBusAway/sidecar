@@ -245,6 +245,10 @@ type Repository interface {
 	UpdateSurvey(ctx context.Context, id int64, def Definition, now time.Time) (Survey, error) // ErrNotFound, ErrUnknownQuestion, ErrInvalid
 	// DeleteSurvey removes the survey with its questions and responses.
 	DeleteSurvey(ctx context.Context, id int64) error // ErrNotFound
+	// DeleteSurveyIfEmpty deletes a survey only if it has no responses.
+	// A nonzero count means the deletion was refused. The response count
+	// and deletion are atomic with respect to response creation.
+	DeleteSurveyIfEmpty(ctx context.Context, id int64) (responses int64, err error) // ErrNotFound
 	CountResponses(ctx context.Context, surveyID int64) (int64, error)
 	// CountResponsesByUser counts one rider's responses to one survey (the
 	// per-rider cap on creates).
