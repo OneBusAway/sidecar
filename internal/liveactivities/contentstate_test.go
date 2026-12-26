@@ -216,3 +216,81 @@ func TestChangedComparesArrivalsOnly(t *testing.T) {
 		t.Error("empty vs non-empty must be changed")
 	}
 }
+
+func TestBuildIgnoresUnusableZeroTimeDuplicate(t *testing.T) {
+	upcomingEntry := entry(time.Minute, 0)
+	zeroDup := upcomingEntry
+	zeroDup.LastUpdateTime = upcomingEntry.LastUpdateTime + 1000
+	zeroDup.ScheduledArrivalTime = 0
+	zeroDup.PredictedArrivalTime = 0
+	zeroDup.ScheduledDepartureTime = 0
+	zeroDup.PredictedDepartureTime = 0
+
+	got := build(upcomingEntry, zeroDup)
+	if len(got.Arrivals) != 1 || got.Arrivals[0].DepartureTime != upcomingEntry.PredictedArrivalTime/1000 {
+		t.Fatalf("zero-time duplicate hid upcoming arrival: got %+v", got.Arrivals)
+	}
+
+	// Negative sentinel timestamps or an inactive prediction with no scheduled
+	// times are also unusable and must not hide the older upcoming arrival.
+	negDup := zeroDup
+	negDup.ScheduledArrivalTime = -1000
+	negDup.PredictedArrivalTime = -1000
+	if gotNeg := build(upcomingEntry, negDup); len(gotNeg.Arrivals) != 1 {
+		t.Fatalf("negative-time duplicate hid upcoming arrival: got %+v", gotNeg.Arrivals)
+	}
+
+	unusableInactiveDup := zeroDup
+	unusableInactiveDup.Predicted = false
+	unusableInactiveDup.PredictedArrivalTime = ms(now.Add(2 * time.Minute))
+	if gotInactive := build(upcomingEntry, unusableInactiveDup); len(gotInactive.Arrivals) != 1 {
+		t.Fatalf("unusable inactive-prediction duplicate hid upcoming arrival: got %+v", gotInactive.Arrivals)
+	}
+
+	// A real newer report showing the trip already arrived/departed in the
+	// past must still supersede the older upcoming report.
+	realPastDup := entry(-2*time.Minute, 0)
+	realPastDup.TripID = upcomingEntry.TripID
+	realPastDup.LastUpdateTime = upcomingEntry.LastUpdateTime + 1000
+	if suppressed := build(upcomingEntry, realPastDup); len(suppressed.Arrivals) != 0 {
+		t.Fatalf("real newer past arrival must still suppress older report: got %+v", suppressed.Arrivals)
+	}
+}
+
+func TestBuildInactivePredictionFallsBackToScheduledDeparture(t *testing.T) {
+	base := obaapi.StopArrival{
+		StopID: "1_570", TripID: "1_trip", RouteID: "1_100044",
+		ServiceDate: 1754809200000, StopSequence: 2, HasIdentity: true,
+		LastUpdateTime: ms(now), RouteShortName: "44", TripHeadsign: "Ballard",
+	}
+
+	t.Run("inactive prediction with scheduled departure only", func(t *testing.T) {
+		e := base
+		e.Predicted = false
+		e.PredictedArrivalTime = ms(now.Add(time.Minute))
+		e.ScheduledArrivalTime = 0
+		e.ScheduledDepartureTime = ms(now.Add(time.Minute))
+
+		got := build(e)
+		if len(got.Arrivals) != 1 {
+			t.Fatalf("expected fallback to scheduled departure, got %+v", got.Arrivals)
+		}
+		a := got.Arrivals[0]
+		if a.DepartureTime != now.Add(time.Minute).Unix() || !a.IsArrival || a.ScheduleStatus != "unknown" {
+			t.Fatalf("got %+v, want departure time %d IsArrival=true unknown", a, now.Add(time.Minute).Unix())
+		}
+	})
+
+	t.Run("active prediction with predicted arrival and zero scheduled times uses predicted arrival", func(t *testing.T) {
+		e := base
+		e.Predicted = true
+		e.PredictedArrivalTime = ms(now.Add(2 * time.Minute))
+		e.ScheduledArrivalTime = 0
+		e.ScheduledDepartureTime = ms(now.Add(5 * time.Minute))
+
+		got := build(e)
+		if len(got.Arrivals) != 1 || got.Arrivals[0].DepartureTime != now.Add(2*time.Minute).Unix() {
+			t.Fatalf("expected eligible predicted arrival to win over departure fallback, got %+v", got.Arrivals)
+		}
+	})
+}

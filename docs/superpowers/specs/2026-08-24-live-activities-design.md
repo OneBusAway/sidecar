@@ -102,23 +102,26 @@ now time.Time) ContentState` is a pure function:
    raw entry field: a feed that omits `routeShortName` on the entry would otherwise
    produce an empty state, three failures, and an ended activity while the app's own
    refresh shows arrivals.
-2. **Collapse duplicate vehicle reports.** Group by visit identity
+2. Resolve each entry's timing and drop unusable entries (`chosen time <= 0`)
+   before deduplicating, matching `StopArrivals` on iOS:
+   `IsArrival = StopSequence != 0`. Use the arrival-time pair when `IsArrival` and
+   either `(Predicted && PredictedArrivalTime > 0) || ScheduledArrivalTime > 0`;
+   otherwise fall back to the departure pair. `predicted := Predicted && predictedX > 0`.
+   Time is `predictedX` if predicted else `scheduledX`; drop if `<= 0`, else convert
+   ms → s by integer division. `Deviation` is `(predictedX - scheduledX)/1000`
+   seconds when predicted, else 0.
+3. **Collapse duplicate vehicle reports.** Group by visit identity
    `(StopID, TripID, RouteID, ServiceDate, StopSequence)`; in each group keep the entry
    with the greatest `LastUpdateTime`, ties broken by lowest response index. An entry
    whose `HasIdentity` is false (any component absent in the upstream JSON) is its own
    group and is never collapsed. Never group by `TripID` alone — loop routes and
-   cross-midnight recurrences are distinct buses.
-3. `IsArrival = StopSequence != 0`. Use the arrival-time pair when `IsArrival` and
-   either `ScheduledArrivalTime > 0 || PredictedArrivalTime > 0`; otherwise the
-   departure pair (some feeds omit arrival times at non-first stops).
-4. `predicted := Predicted && predictedX > 0`. Time is `predictedX` if predicted else
-   `scheduledX`, converted ms → s by integer division. `Deviation` is
-   `(predictedX - scheduledX)/1000` seconds when predicted, else 0.
-5. Drop entries whose chosen time (seconds) `< now.Unix()`.
-6. Status: not predicted → `unknown`. Else with `m = deviation/60.0`: `m < -1.5` →
+   cross-midnight recurrences are distinct buses. (Real newer reports with a valid
+   past timestamp still survive step 2 and supersede an older upcoming report here.)
+4. Drop entries whose chosen time (seconds) `< now.Unix()`.
+5. Status: not predicted → `unknown`. Else with `m = deviation/60.0`: `m < -1.5` →
    `early`; `m < 1.5` → `on_time`; else `delayed`. Exactly −1.5 is on_time, exactly
    +1.5 is delayed (half-open on the late side, mirroring `ArrivalDeparture`).
-7. Sort ascending by `DepartureTime` (stable; equal times keep response order), take
+6. Sort ascending by `DepartureTime` (stable; equal times keep response order), take
    the first 3.
 
 ### 2.4 Identity presence comes from the OBA client

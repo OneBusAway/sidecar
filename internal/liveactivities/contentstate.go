@@ -56,16 +56,23 @@ type visitIdentity struct {
 // and predicted vs scheduled times, drop the past, sort, cap. Both sides
 // must pick the SAME survivor or a pushed card and a local refresh disagree.
 func BuildContentState(entries []obaapi.StopArrival, routeShortName, tripHeadsign string, now time.Time) ContentState {
+	// Filter matching entries without a usable timestamp (<= 0) before
+	// deduplication so a newer zero-time ghost cannot supersede a valid bus,
+	// while real newer past reports (> 0) still win dedupe and suppress stale
+	// upcoming estimates (matching iOS StopArrivals ordering).
 	matching := make([]obaapi.StopArrival, 0, len(entries))
 	for _, e := range entries {
-		if e.RouteShortName == routeShortName && e.TripHeadsign == tripHeadsign {
+		if e.RouteShortName != routeShortName || e.TripHeadsign != tripHeadsign {
+			continue
+		}
+		if _, usable := resolveTiming(e); usable {
 			matching = append(matching, e)
 		}
 	}
 	nowSec := now.Unix()
 	arrivals := make([]ArrivalInfo, 0, MaxArrivals)
 	for _, e := range collapseDuplicateVehicleReports(matching) {
-		if a, ok := arrivalInfo(e, nowSec); ok {
+		if a, usable := resolveTiming(e); usable && a.DepartureTime >= nowSec {
 			arrivals = append(arrivals, a)
 		}
 	}
@@ -103,13 +110,15 @@ func collapseDuplicateVehicleReports(entries []obaapi.StopArrival) []obaapi.Stop
 	return out
 }
 
-// arrivalInfo maps one entry per §6.2: any non-first stop is an "arrival"
-// showing arrival times (falling back to departure times when a feed omits
-// them); predicted times only when flagged and positive. Returns false when
-// the chosen time is already past.
-func arrivalInfo(e obaapi.StopArrival, nowSec int64) (ArrivalInfo, bool) {
+// resolveTiming maps one entry per §6.2: any non-first stop is an "arrival"
+// showing arrival times only when an eligible arrival timestamp exists
+// ((Predicted && PredictedArrivalTime > 0) || ScheduledArrivalTime > 0), falling
+// back to departure times otherwise; predicted times only when flagged and
+// positive. Returns false when the chosen timestamp is <= 0.
+func resolveTiming(e obaapi.StopArrival) (ArrivalInfo, bool) {
 	isArrival := e.StopSequence != 0
-	useArrival := isArrival && (e.ScheduledArrivalTime > 0 || e.PredictedArrivalTime > 0)
+	hasUsableArrival := (e.Predicted && e.PredictedArrivalTime > 0) || e.ScheduledArrivalTime > 0
+	useArrival := isArrival && hasUsableArrival
 	predictedMs, scheduledMs := e.PredictedDepartureTime, e.ScheduledDepartureTime
 	if useArrival {
 		predictedMs, scheduledMs = e.PredictedArrivalTime, e.ScheduledArrivalTime
@@ -126,12 +135,11 @@ func arrivalInfo(e obaapi.StopArrival, nowSec int64) (ArrivalInfo, bool) {
 		// unilaterally -- that would desync from the client.
 		deviation = (predictedMs - scheduledMs) / 1000
 	}
-	timeSec := timeMs / 1000
-	if timeSec < nowSec {
+	if timeMs <= 0 {
 		return ArrivalInfo{}, false
 	}
 	return ArrivalInfo{
-		DepartureTime:     timeSec,
+		DepartureTime:     timeMs / 1000,
 		ScheduleStatus:    scheduleStatus(predicted, deviation),
 		ScheduleDeviation: deviation,
 		IsArrival:         isArrival,
