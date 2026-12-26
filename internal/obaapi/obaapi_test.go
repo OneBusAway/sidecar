@@ -1122,7 +1122,14 @@ func TestArrivalsAndDeparturesForStop_HasIdentityFalseWhenComponentMissingOrInva
 	invalid["serviceDate"] = "not-a-number"
 	zero := fullStopEntry()
 	zero["stopSequence"] = 0
-	srv := newStopArrivalsServer(t, []map[string]any{missing, invalid, zero})
+	entries := []map[string]any{missing, invalid, zero}
+	ids := []string{"stopId", "tripId", "routeId"}
+	for _, key := range ids {
+		e := fullStopEntry()
+		e[key] = ""
+		entries = append(entries, e)
+	}
+	srv := newStopArrivalsServer(t, entries)
 	got, err := New("", srv.Client(), nil).ArrivalsAndDeparturesForStop(context.Background(),
 		testRegion(srv.URL, sentinelKey), StopArrivalsQuery{StopID: "1_570"})
 	if err != nil {
@@ -1136,6 +1143,11 @@ func TestArrivalsAndDeparturesForStop_HasIdentityFalseWhenComponentMissingOrInva
 	}
 	if !got[2].HasIdentity || got[2].StopSequence != 0 {
 		t.Errorf("stopSequence 0 is a real value: HasIdentity=%v seq=%d", got[2].HasIdentity, got[2].StopSequence)
+	}
+	for i, key := range ids {
+		if got[3+i].HasIdentity {
+			t.Errorf("empty %s: visit must remain independent", key)
+		}
 	}
 }
 
