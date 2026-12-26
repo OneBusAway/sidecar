@@ -563,7 +563,16 @@ Building the state from an OBA `arrivals-and-departures-for-stop` response (wind
 5 minutes back, 120 minutes ahead):
 
 1. Filter entries to the activity's `route_short_name` + `trip_headsign`.
-2. **Collapse duplicate vehicle reports**: a realtime feed can briefly assign two
+2. Resolve each entry's timestamp per `is_arrival` above — choosing arrival times at a
+   non-first stop only when a usable arrival timestamp exists
+   (`(predicted && predictedArrivalTime > 0)` or `scheduledArrivalTime > 0`),
+   otherwise falling back to departure times, and using predicted values when
+   `predicted` is true and the predicted value is positive, else scheduled — and
+   drop entries with no usable timestamp (`<= 0`) before deduplicating. Filtering
+   unusable timestamps first matches `onebusaway-ios`'s `StopArrivals` ordering so a
+   zero-time duplicate cannot win dedupe over an older valid bus, while a real newer
+   report in the past still supersedes it.
+3. **Collapse duplicate vehicle reports**: a realtime feed can briefly assign two
    vehicles to one trip (an AVL ghost beside the real coach), producing one entry per
    vehicle for a single stop visit — rendered as two identical rows. Group by the visit
    identity `(stopId, tripId, routeId, serviceDate, stopSequence)` and keep the entry
@@ -575,9 +584,6 @@ Building the state from an OBA `arrivals-and-departures-for-stop` response (wind
    group: showing a duplicate row is cosmetic, hiding a rider's bus is not.
    This algorithm is a deliberate port of the app's own client-side dedupe — both sides
    must pick the *same* survivor or pushed and locally-refreshed cards disagree.
-3. For each entry choose arrival vs departure times per `is_arrival` above, falling back
-   to departure times when a feed omits arrival times at a non-first stop; use predicted
-   times when `predicted` is true and the predicted value is positive, else scheduled.
 4. Drop entries whose chosen time is in the past; sort; take the first 3.
 
 ### 6.3 Update cycle (normative)
