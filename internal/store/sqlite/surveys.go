@@ -216,7 +216,7 @@ func paramsFromDefinition(def surveys.Definition) (surveyParams, error) {
 // insertQuestions writes defs in document order; position is the 1-based
 // index (design spec 2.13). An entry carrying an id is re-inserted under
 // that id -- the caller has already proven it belongs to this survey
-// (checkQuestionIDs) and deleted the old rows -- so a kept question keeps
+// (surveys.PlanQuestionEdit) and deleted the old rows -- so a kept question keeps
 // the id apps have persisted; an entry without one gets a fresh
 // AUTOINCREMENT id.
 func insertQuestions(ctx context.Context, q *gen.Queries, surveyID int64, defs []surveys.QuestionDefinition, now int64) error {
@@ -239,27 +239,6 @@ func insertQuestions(ctx context.Context, q *gen.Queries, surveyID int64, defs [
 		if err != nil {
 			return fmt.Errorf("question %d: %w", i+1, err)
 		}
-	}
-	return nil
-}
-
-// checkQuestionIDs proves every id a document names is one of stored's and
-// is named once. Anything else is surveys.ErrUnknownQuestion, decided
-// before a single row is touched.
-func checkQuestionIDs(stored []surveys.Question, defs []surveys.QuestionDefinition) error {
-	own := make(map[int64]bool, len(stored))
-	for _, q := range stored {
-		own[q.ID] = true
-	}
-	seen := make(map[int64]bool, len(defs))
-	for i, qd := range defs {
-		if qd.ID == nil {
-			continue
-		}
-		if !own[*qd.ID] || seen[*qd.ID] {
-			return fmt.Errorf("question %d (id %d): %w", i+1, *qd.ID, surveys.ErrUnknownQuestion)
-		}
-		seen[*qd.ID] = true
 	}
 	return nil
 }
@@ -552,10 +531,10 @@ func (r *surveyRepo) UpdateSurvey(ctx context.Context, id int64, def surveys.Def
 	if err != nil {
 		return surveys.Survey{}, fmt.Errorf("sqlite: update survey: %w", err)
 	}
-	if err = checkQuestionIDs(stored.Questions, def.Questions); err != nil {
+	questionPlan, err := surveys.PlanQuestionEdit(stored.Questions, def.Questions)
+	if err != nil {
 		return surveys.Survey{}, fmt.Errorf("sqlite: update survey %d: %w", id, err)
 	}
-	replaceQuestions := !surveys.QuestionsEqual(stored.Questions, def.Questions)
 	row, err := q.UpdateSurvey(ctx, gen.UpdateSurveyParams{
 		ID: id, Name: def.Name, Available: def.Available,
 		StartTime: p.start, EndTime: p.end,
@@ -567,7 +546,7 @@ func (r *surveyRepo) UpdateSurvey(ctx context.Context, id int64, def surveys.Def
 	if err != nil {
 		return surveys.Survey{}, fmt.Errorf("sqlite: update survey %d: %w", id, err)
 	}
-	if replaceQuestions {
+	if questionPlan.Changed {
 		if err = q.DeleteQuestionsForSurvey(ctx, id); err != nil {
 			return surveys.Survey{}, fmt.Errorf("sqlite: update survey %d: delete questions: %w", id, err)
 		}
@@ -584,7 +563,7 @@ func (r *surveyRepo) UpdateSurvey(ctx context.Context, id int64, def surveys.Def
 	}
 	s.Study = stored.Study
 	s.Questions = stored.Questions
-	if replaceQuestions {
+	if questionPlan.Changed {
 		if s.Questions, err = loadQuestions(ctx, q, id); err != nil {
 			return surveys.Survey{}, fmt.Errorf("sqlite: update survey: %w", err)
 		}

@@ -116,7 +116,7 @@ sidecar-admin study   create --region N --name S [--description S]
 sidecar-admin survey  create --study N --file <path|->
                        list --region N
                        show ID
-                       edit ID --file <path|->
+                       edit ID --file <path|-> [--dry-run]
                        delete ID
                        responses ID        # long-format CSV, one row per answer
 sidecar-admin ghostbus export --region N [--since RFC3339]   # CSV, one row per report
@@ -537,13 +537,18 @@ refused (`422`) before any row is touched, as is any question id on a create —
 `survey show 3 | survey create --file -` errors on the ids it carries, while
 `survey show 3 | survey edit 3 --file -` round-trips.
 
+Run `sidecar-admin survey edit 3 --file revised.json --dry-run` to validate a
+proposed edit and see the retained and removed question IDs and the number
+of questions that would receive new IDs. The preview opens the existing database
+read-only and leaves the schema, survey, and responses untouched.
+
 ```text
 sidecar-admin study   create    --region N --name S [--description S]
                       list      --region N
 sidecar-admin survey  create    --study N --file <path|->
                       list      --region N
                       show      <id>
-                      edit      <id> --file <path|->
+                      edit      <id> --file <path|-> [--dry-run]
                       delete    <id>
                       responses <id> [--format csv|jsonl]
 ```

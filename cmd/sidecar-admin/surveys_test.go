@@ -493,3 +493,123 @@ func TestSurveyResponsesExportKeepsRowsWithSameCreationTimeAcrossPages(t *testin
 		}
 	}
 }
+
+func TestSurveyEditDryRun(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dbPath, store := newDB(t)
+	seedRegion(t, store.Regions(), 1)
+	id := createSurvey(t, dbPath, createStudy(t, dbPath), surveyDoc)
+	before, err := store.Surveys().GetSurvey(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := store.Surveys().CreateResponse(ctx, surveys.NewResponse{
+		SurveyID: id, PublicID: "preview-answer", UserIdentifier: "preview-rider",
+		Answers: []surveys.Answer{{QuestionID: before.Questions[0].ID, Answer: "Great"}},
+	}, before.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	doc := surveys.DocumentFromSurvey(before)
+	doc.Name = "Revised survey"
+	doc.Questions = doc.Questions[1:]
+	doc.Questions = append(doc.Questions, surveys.QuestionDocument{Content: surveys.Content{
+		Type: surveys.TypeText, LabelText: "What could we improve?",
+	}})
+	encoded, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, _, err := cliStdin(t, strings.NewReader(string(encoded)), dbPath, "survey", "edit", itoa(id), "--file", "-", "--dry-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		fmt.Sprintf("dry run: survey %d is valid", id),
+		fmt.Sprintf("retained question IDs: [%d]", before.Questions[1].ID),
+		fmt.Sprintf("removed question IDs: [%d]", before.Questions[0].ID),
+		"new questions: 1",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("preview = %q, want %q", stdout, want)
+		}
+	}
+	after, err := store.Surveys().GetSurvey(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("preview changed survey: before=%+v after=%+v", before, after)
+	}
+	gotAnswer, err := store.Surveys().GetResponse(ctx, answer.PublicID)
+	if err != nil || !reflect.DeepEqual(gotAnswer.Answers, answer.Answers) {
+		t.Fatalf("preview changed the historical response: response=%+v err=%v", gotAnswer, err)
+	}
+	if _, _, err = cliStdin(t, strings.NewReader(string(encoded)), dbPath, "survey", "edit", itoa(id), "--file", "-"); err != nil {
+		t.Fatal(err)
+	}
+	applied, err := store.Surveys().GetSurvey(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if applied.Name != doc.Name || len(applied.Questions) != 2 ||
+		applied.Questions[0].ID != before.Questions[1].ID || applied.Questions[1].ID <= before.Questions[1].ID {
+		t.Fatalf("actual edit disagrees with preview: %+v", applied)
+	}
+}
+
+func TestSurveyEditDryRunRejectsDuplicateAndForeignQuestionIDs(t *testing.T) {
+	t.Parallel()
+
+	dbPath, store := newDB(t)
+	seedRegion(t, store.Regions(), 1)
+	studyID := createStudy(t, dbPath)
+	id := createSurvey(t, dbPath, studyID, surveyDoc)
+	otherID := createSurvey(t, dbPath, studyID, surveyDoc)
+	ctx := context.Background()
+	current, err := store.Surveys().GetSurvey(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := store.Surveys().GetSurvey(ctx, otherID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name      string
+		invalidID int64
+	}{
+		{name: "foreign", invalidID: other.Questions[0].ID},
+		{name: "duplicate", invalidID: current.Questions[0].ID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := surveys.DocumentFromSurvey(current)
+			doc.Questions[1].ID = &tc.invalidID
+			encoded, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stdout, _, err := cliStdin(t, strings.NewReader(string(encoded)), dbPath, "survey", "edit", itoa(id), "--file", "-", "--dry-run")
+			if !errors.Is(err, surveys.ErrUnknownQuestion) || stdout != "" {
+				t.Fatalf("invalid question preview = %q, err = %v", stdout, err)
+			}
+		})
+	}
+}
+
+func TestSurveyEditDryRunDoesNotCreateDatabase(t *testing.T) {
+	t.Parallel()
+
+	dbPath := filepath.Join(t.TempDir(), "missing.db")
+	_, _, err := cliStdin(t, strings.NewReader(surveyDoc), dbPath, "survey", "edit", "1", "--file", "-", "--dry-run")
+	if err == nil {
+		t.Fatal("preview unexpectedly found a survey in a missing database")
+	}
+	if _, err := os.Stat(dbPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("preview created a database file: stat error = %v", err)
+	}
+}
