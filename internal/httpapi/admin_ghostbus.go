@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/sidecar/internal/ghostbus"
+	"github.com/OneBusAway/sidecar/internal/store/pages"
 )
 
 // ghostBusReportJSON is one ghost bus report, in full (design spec section
@@ -178,22 +179,7 @@ func (h *adminGhostBusHandler) csv(w http.ResponseWriter, r *http.Request) {
 		}
 		writeCSVHeaders(w, fmt.Sprintf("ghost-bus-reports-%d.csv", region.ID))
 		headersSent = true
-		return ghostbus.StreamReportsCSV(w, region, counts, func(yield func([]ghostbus.Report) error) error {
-			page := first
-			for {
-				if yieldErr := yield(page); yieldErr != nil {
-					return yieldErr
-				}
-				if len(page) < pageSize {
-					return nil
-				}
-				next, nextErr := nextPage(page[len(page)-1].ID, pageSize)
-				if nextErr != nil {
-					return nextErr
-				}
-				page = next
-			}
-		})
+		return ghostbus.StreamReportsCSV(w, region, counts, pages.From(first, pageSize, nextPage, func(r ghostbus.Report) int64 { return r.ID }))
 	})
 	if err != nil {
 		if wroteError {

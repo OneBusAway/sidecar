@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/sidecar/internal/regions"
+	"github.com/OneBusAway/sidecar/internal/store/pages"
 	"github.com/OneBusAway/sidecar/internal/store/sqlite"
 	"github.com/OneBusAway/sidecar/internal/surveys"
 )
@@ -314,9 +315,15 @@ func surveyResponses(ctx context.Context, stdout io.Writer, store *sqlite.Store,
 	if err != nil {
 		return wrapSurveyErr("survey responses", id, err)
 	}
-	list, err := store.Surveys().ListResponses(ctx, id)
+	err = store.Surveys().ExportResponsesSnapshot(ctx, id, func(next func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error {
+		first, pageErr := next(surveys.ResponseCursor{}, csvPageSize)
+		if pageErr != nil {
+			return pageErr
+		}
+		return surveys.StreamResponsesCSV(stdout, s, pages.From(first, csvPageSize, next, surveys.CursorAfter))
+	})
 	if err != nil {
 		return fmt.Errorf("survey responses %d: %w", id, err)
 	}
-	return surveys.WriteResponsesCSV(stdout, s, list)
+	return nil
 }

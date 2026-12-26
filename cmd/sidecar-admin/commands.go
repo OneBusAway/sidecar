@@ -19,6 +19,7 @@ import (
 )
 
 const (
+	csvPageSize       = 256
 	defaultDB         = "./sidecar.db"
 	defaultRegionsURL = "https://regions.onebusaway.org/regions-v3.json"
 

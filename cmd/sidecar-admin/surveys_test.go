@@ -415,3 +415,39 @@ func TestSurveyResponsesCommand_WritesHeaderRowAndExitsZero(t *testing.T) {
 		t.Error("unknown survey accepted")
 	}
 }
+
+func TestSurveyResponsesCommandCrossesPageBoundaryAtSameTime(t *testing.T) {
+	t.Parallel()
+	dbPath, store := newDB(t)
+	seedRegion(t, store.Regions(), 1)
+	studyID := createStudy(t, dbPath)
+	surveyID := createSurvey(t, dbPath, studyID, surveyDoc)
+	s, err := store.Surveys().GetSurvey(t.Context(), surveyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const count = csvPageSize + 1
+	for i := range count {
+		id := fmt.Sprintf("response-%d", i)
+		_, err = store.Surveys().CreateResponse(t.Context(), surveys.NewResponse{
+			SurveyID: surveyID, PublicID: id, UserIdentifier: id,
+			Answers: []surveys.Answer{{QuestionID: s.Questions[0].ID, Answer: "Great"}},
+		}, s.CreatedAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	stdout, _, err := cli(t, dbPath, "survey", "responses", itoa(surveyID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := csv.NewReader(strings.NewReader(stdout)).ReadAll()
+	if err != nil || len(rows) != count+1 {
+		t.Fatalf("read %d CSV rows, want %d, err = %v", len(rows), count+1, err)
+	}
+	for i, row := range rows[1:] {
+		if want := fmt.Sprintf("response-%d", i); row[0] != want {
+			t.Errorf("row %d response = %q, want %q", i, row[0], want)
+		}
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/sidecar/internal/ghostbus"
+	"github.com/OneBusAway/sidecar/internal/store/pages"
 	"github.com/OneBusAway/sidecar/internal/store/sqlite"
 )
 
@@ -50,9 +51,15 @@ func ghostBusCmd(ctx context.Context, stdout io.Writer, store *sqlite.Store, arg
 		}
 		sinceUnix = parsed.Unix()
 	}
-	reports, err := store.GhostBus().ListForExport(ctx, *regionID, sinceUnix)
+	err = store.GhostBus().ExportSnapshot(ctx, *regionID, sinceUnix, func(counts map[ghostbus.TripKey]int, next func(int64, int) ([]ghostbus.Report, error)) error {
+		first, pageErr := next(0, csvPageSize)
+		if pageErr != nil {
+			return pageErr
+		}
+		return ghostbus.StreamReportsCSV(stdout, region, counts, pages.From(first, csvPageSize, next, func(r ghostbus.Report) int64 { return r.ID }))
+	})
 	if err != nil {
-		return fmt.Errorf("list reports: %w", err)
+		return fmt.Errorf("export reports: %w", err)
 	}
-	return ghostbus.WriteReportsCSV(stdout, region, reports)
+	return nil
 }

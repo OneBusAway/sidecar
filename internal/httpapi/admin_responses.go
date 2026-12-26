@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/OneBusAway/sidecar/internal/store/pages"
 	"github.com/OneBusAway/sidecar/internal/surveys"
 )
 
@@ -135,22 +136,7 @@ func (h *adminResponsesHandler) responsesCSV(w http.ResponseWriter, r *http.Requ
 		}
 		writeCSVHeaders(w, fmt.Sprintf("survey-%d-responses.csv", s.ID))
 		headersSent = true
-		return surveys.StreamResponsesCSV(w, s, func(yield func([]surveys.Response) error) error {
-			page := first
-			for {
-				if yieldErr := yield(page); yieldErr != nil {
-					return yieldErr
-				}
-				if len(page) < pageSize {
-					return nil
-				}
-				next, nextErr := nextPage(surveys.CursorAfter(page[len(page)-1]), pageSize)
-				if nextErr != nil {
-					return nextErr
-				}
-				page = next
-			}
-		})
+		return surveys.StreamResponsesCSV(w, s, pages.From(first, pageSize, nextPage, surveys.CursorAfter))
 	})
 	if err != nil {
 		if !headersSent {
