@@ -2,6 +2,7 @@ package storetest
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -20,7 +21,8 @@ func testGatewayLatestUptimePrune(t *testing.T, repo gateway.Repository) {
 	if _, ok, err := repo.LatestProbe(ctx, base); err != nil || ok {
 		t.Fatalf("LatestProbe on an empty store = %v, %v; want none", ok, err)
 	}
-	stats := gateway.Stats{BusyWorkers: 1, QueueUsage: 2, IOSSuccess: 3, IOSError: 4, AndroidSuccess: 5, AndroidError: 6}
+	queueUsage := int64(2)
+	stats := gateway.Stats{BusyWorkers: 1, QueueUsage: &queueUsage, IOSSuccess: 3, IOSError: 4, AndroidSuccess: 5, AndroidError: 6}
 	for _, p := range []gateway.Probe{
 		{CheckedAt: base.Add(-30 * time.Hour), Up: false},
 		{CheckedAt: base.Add(-2 * time.Hour), Up: false},
@@ -32,7 +34,7 @@ func testGatewayLatestUptimePrune(t *testing.T, repo gateway.Repository) {
 		}
 	}
 	latest, ok, err := repo.LatestProbe(ctx, base)
-	if err != nil || !ok || !latest.CheckedAt.Equal(base) || !latest.Up || latest.Stats == nil || *latest.Stats != stats {
+	if err != nil || !ok || !latest.CheckedAt.Equal(base) || !latest.Up || !reflect.DeepEqual(latest.Stats, &stats) {
 		t.Fatalf("LatestProbe = %+v, %v, %v", latest, ok, err)
 	}
 	up, total, err := repo.Uptime(ctx, base.Add(-24*time.Hour), base)
