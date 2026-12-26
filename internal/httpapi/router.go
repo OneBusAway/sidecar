@@ -666,6 +666,7 @@ func adminRoutes(deps Deps) []adminRoute {
 		routes = append(routes,
 			adminRoute{"GET /api/admin/v1/regions/{regionId}/push_deliveries/summary", deliveriesAdmin.summary, operatorOrKey, scopeRegion},
 			adminRoute{"GET /api/admin/v1/regions/{regionId}/push_deliveries", deliveriesAdmin.list, operatorOrKey, scopeRegion},
+			adminRoute{"GET /api/admin/v1/regions/{regionId}/push_deliveries.csv", deliveriesAdmin.csv, operatorOrKey, scopeRegion},
 		)
 	}
 

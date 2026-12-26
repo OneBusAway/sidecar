@@ -185,11 +185,17 @@ func filterWindow(f deliveries.Filter) (since, until int64) {
 	return since, until
 }
 
-func listDeliveriesWith(ctx context.Context, q *gen.Queries, f deliveries.Filter, limit, offset int) ([]deliveries.Row, error) {
+func listDeliveriesWith(ctx context.Context, q *gen.Queries, f deliveries.Filter, limit, offset int, before *deliveries.Row) ([]deliveries.Row, error) {
 	since, until := filterWindow(f)
+	untilID := int64(math.MaxInt64)
+	if before != nil {
+		// This boundary came from an earlier page of the same snapshot.
+		// Delivery IDs are positive and break ties in second-resolution dates.
+		until, untilID = before.CreatedAt.Unix(), before.ID-1
+	}
 	rows, err := q.ListPushDeliveries(ctx, gen.ListPushDeliveriesParams{
 		RegionID: f.RegionID, StatusFilter: f.Status, Platform: string(f.Platform), Kind: string(f.Kind),
-		Q: f.Query, Since: since, Until: until, MaxRows: int64(limit), SkipRows: int64(offset),
+		Q: f.Query, Since: since, Until: until, UntilID: untilID, MaxRows: int64(limit), SkipRows: int64(offset),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: list deliveries (region %d): %w", f.RegionID, err)
@@ -225,7 +231,7 @@ func (r *deliveryRepo) ListWithCount(ctx context.Context, f deliveries.Filter, l
 		if err != nil {
 			return res{}, err
 		}
-		rows, err := listDeliveriesWith(ctx, q, f, limit, offset)
+		rows, err := listDeliveriesWith(ctx, q, f, limit, offset, nil)
 		if err != nil {
 			return res{}, err
 		}
@@ -235,4 +241,26 @@ func (r *deliveryRepo) ListWithCount(ctx context.Context, f deliveries.Filter, l
 		return nil, 0, err
 	}
 	return got.rows, got.total, nil
+}
+
+func (r *deliveryRepo) ExportSnapshot(ctx context.Context, f deliveries.Filter, pageSize int, visit func([]deliveries.Row) error) error {
+	if pageSize < 1 {
+		return fmt.Errorf("sqlite: delivery export: invalid page size %d", pageSize)
+	}
+	return readTxErr(ctx, r.db, r.q, fmt.Sprintf("export deliveries (region %d)", f.RegionID), func(q *gen.Queries) error {
+		var before *deliveries.Row
+		for {
+			rows, err := listDeliveriesWith(ctx, q, f, pageSize, 0, before)
+			if err != nil {
+				return err
+			}
+			if err := visit(rows); err != nil {
+				return err
+			}
+			if len(rows) < pageSize {
+				return nil
+			}
+			before = &rows[len(rows)-1]
+		}
+	})
 }

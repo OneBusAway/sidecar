@@ -183,6 +183,9 @@ type Repository interface {
 	// paired with the total matching count from a single consistent read
 	// snapshot.
 	ListWithCount(ctx context.Context, f Filter, limit, offset int) ([]Row, int64, error)
+	// ExportSnapshot visits matching rows newest first in bounded pages from
+	// one read snapshot. It visits an empty page when no rows match.
+	ExportSnapshot(ctx context.Context, f Filter, pageSize int, visit func([]Row) error) error
 }
 
 // SummaryInputs holds the bucket and top-reason queries read together for

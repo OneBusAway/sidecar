@@ -99,9 +99,10 @@ WHERE region_id = ?1
   AND (length(CAST(?4 AS TEXT)) = 0 OR kind = CAST(?4 AS TEXT))
   AND (length(CAST(?5 AS TEXT)) = 0 OR instr(lower(error_message), lower(CAST(?5 AS TEXT))) > 0
        OR instr(lower(token_suffix), lower(CAST(?5 AS TEXT))) > 0)
-  AND created_at >= ?6 AND created_at <= ?7
+  AND created_at >= ?6
+  AND (created_at, id) <= (?7, CAST(?8 AS INTEGER))
 ORDER BY created_at DESC, id DESC
-LIMIT ?9 OFFSET ?8
+LIMIT ?10 OFFSET ?9
 `
 
 type ListPushDeliveriesParams struct {
@@ -112,6 +113,7 @@ type ListPushDeliveriesParams struct {
 	Q            string
 	Since        int64
 	Until        int64
+	UntilID      int64
 	SkipRows     int64
 	MaxRows      int64
 }
@@ -128,6 +130,7 @@ func (q *Queries) ListPushDeliveries(ctx context.Context, arg ListPushDeliveries
 		arg.Q,
 		arg.Since,
 		arg.Until,
+		arg.UntilID,
 		arg.SkipRows,
 		arg.MaxRows,
 	)

@@ -633,6 +633,7 @@ var tenancyFixtures = map[string]tenancySpec{
 	"GET /api/admin/v1/regions/{regionId}/live_activities": {wantEmptyItems: true},
 	// Region B holds a delivery row (seedTenancyFixtures).
 	"GET /api/admin/v1/regions/{regionId}/push_deliveries":         {wantEmptyList: true},
+	"GET /api/admin/v1/regions/{regionId}/push_deliveries.csv":     {wantEmptyCSV: true},
 	"GET /api/admin/v1/regions/{regionId}/push_deliveries/summary": {wantZeroAttempts: true},
 }
 

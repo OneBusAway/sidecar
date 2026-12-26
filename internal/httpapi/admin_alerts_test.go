@@ -415,8 +415,8 @@ func TestAdminRoutes_EveryRouteRequiresAPrincipal(t *testing.T) {
 	// route registered without requirePrincipal would ship open with every
 	// test in this file still green.
 	routes := adminRoutes(f.deps)
-	if want := 47; len(routes) != want {
-		t.Errorf("admin route table has %d routes, want %d (3 session + 9 alerts + 3 regions + 5 pushes + 3 api_keys + 10 surveys + 3 responses + 3 ghost bus reports + 2 alarms + 2 push registrations + 1 live activities + 2 push deliveries + 1 gateway)",
+	if want := 48; len(routes) != want {
+		t.Errorf("admin route table has %d routes, want %d (3 session + 9 alerts + 3 regions + 5 pushes + 3 api_keys + 10 surveys + 3 responses + 3 ghost bus reports + 2 alarms + 2 push registrations + 1 live activities + 3 push deliveries + 1 gateway)",
 			len(routes), want)
 	}
 
@@ -1823,6 +1823,9 @@ func (failingDeliveries) SummaryInputs(context.Context, int64, time.Time, time.T
 }
 func (failingDeliveries) ListWithCount(context.Context, deliveries.Filter, int, int) ([]deliveries.Row, int64, error) {
 	return nil, 0, errStoreBroken
+}
+func (failingDeliveries) ExportSnapshot(context.Context, deliveries.Filter, int, func([]deliveries.Row) error) error {
+	return errStoreBroken
 }
 
 // failingSurveys fails every call, for the same reason failingAlerts does:
