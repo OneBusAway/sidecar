@@ -51,6 +51,12 @@ WHERE region_id = sqlc.arg(region_id)
   AND (test_device OR NOT CAST(sqlc.arg(test_only) AS BOOLEAN))
 GROUP BY operating_system;
 
+-- name: CountPushAudienceLocaleGroups :many
+SELECT locale, operating_system, test_device, COUNT(*) AS n
+FROM push_registrations
+WHERE region_id = sqlc.arg(region_id)
+GROUP BY locale, operating_system, test_device;
+
 -- name: ListTestDevices :many
 -- One region's test devices, most recently seen first (the admin test-device
 -- list, matching OBACloud's order).

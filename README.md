@@ -195,6 +195,10 @@ cancels one and answers `204`; `GET …/push_audience` answers `200` with the
 a test alert. Add `?include=messages` to preview the default push copy from
 the saved alert, including the current translations and length limits. The
 admin push card shows this preview before an alert is published or sent.
+Add `?include=languages` for `by_language` with aggregate `all` and `test`
+counts by the default message language each device would receive. The counts
+apply the same locale aliases and fallback to English as the dispatcher.
+Combine both previews with `?include=messages&include=languages`.
 `POST` may carry `messages` in the same per-language
 `{"en": {"title","body"}, …}` shape the response emits; when present it is
 stored as the push's copy snapshot verbatim instead of being derived from the
