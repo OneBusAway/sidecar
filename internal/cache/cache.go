@@ -118,6 +118,10 @@ func (c *Cache[V]) Get(ctx context.Context, key string, fetch func(context.Conte
 	if v, ok, err := c.lookup(key); ok {
 		return v, err
 	}
+	if err := ctx.Err(); err != nil {
+		var zero V
+		return zero, err
+	}
 
 	ch := c.group.DoChan(key, func() (any, error) {
 		// A caller can lose the race between missing in the lookup above and
