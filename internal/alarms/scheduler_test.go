@@ -1116,3 +1116,24 @@ func TestCanceledContextSkipsFailureWriteAndDelete(t *testing.T) {
 		}
 	})
 }
+
+func TestAlarmSurvivesMissingDepartureTime(t *testing.T) {
+	t.Parallel()
+	repo := newFakeAlarmRepo(testAlarm(1, 600))
+	dep := obaapi.Departure{PredictedDepartureTime: msAt(300)} // prediction is not flagged
+	oba := fakeOBA{fn: func(context.Context, regions.Region, obaapi.DepartureQuery) (obaapi.Departure, error) {
+		return dep, nil
+	}}
+	sender := &fakeSender{}
+	s := newScheduler(repo, oba, sender)
+	s.CheckAll(t.Context())
+	row, ok := repo.get(1)
+	if !ok || row.FailureCount != 1 || sender.count() != 0 {
+		t.Fatalf("after missing time: retained=%v, failures=%d, pushes=%d", ok, row.FailureCount, sender.count())
+	}
+	dep.ScheduledDepartureTime = msAt(300)
+	s.CheckAll(t.Context())
+	if sender.count() != 1 {
+		t.Fatalf("after schedule recovers: got %d pushes, want 1", sender.count())
+	}
+}
