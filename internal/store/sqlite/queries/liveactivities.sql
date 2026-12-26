@@ -46,13 +46,14 @@ DELETE FROM live_activities WHERE push_token = @push_token;
 -- name: ListLiveActivities :many
 SELECT * FROM live_activities ORDER BY id;
 
--- RecordLiveActivityFailure / ResetLiveActivityFailures / RecordLiveActivityPush
--- compare on revision (the re-registration counter bumped by Upsert) so an
--- in-flight sweep cannot count a failure against, clear failures on, or
--- overwrite pushed state for a refreshed registration.
-
 -- name: GetLiveActivityRevision :one
 SELECT revision FROM live_activities WHERE id = @id;
+
+-- RecordLiveActivityFailure and ResetLiveActivityFailures compare on revision
+-- (the re-registration counter bumped by Upsert) so an in-flight sweep cannot
+-- count a failure against or clear failures on a refreshed registration. They
+-- stamp updated_at with SQLite's own unixepoch(): the repository methods take
+-- no now (same reasoning as queries/alarms.sql).
 
 -- name: RecordLiveActivityFailure :one
 UPDATE live_activities SET consecutive_failures = consecutive_failures + 1, updated_at = unixepoch()
@@ -62,6 +63,10 @@ RETURNING consecutive_failures;
 -- name: ResetLiveActivityFailures :exec
 UPDATE live_activities SET consecutive_failures = 0, updated_at = unixepoch()
 WHERE id = @id AND revision = @revision AND consecutive_failures <> 0;
+
+-- RecordLiveActivityPush compares on revision (the re-registration counter
+-- bumped by Upsert) so an in-flight sweep cannot overwrite pushed state for a
+-- refreshed registration.
 
 -- name: RecordLiveActivityPush :execrows
 UPDATE live_activities SET last_content_state = @last_content_state, last_pushed_at = @pushed_at, updated_at = @pushed_at

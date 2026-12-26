@@ -52,8 +52,8 @@ type ValidationError struct {
 // Error returns the caller-facing validation reason.
 func (e *ValidationError) Error() string { return e.Reason.Error() }
 
-// Unwrap exposes ErrInvalid to errors.Is.
-func (e *ValidationError) Unwrap() error { return ErrInvalid }
+// Unwrap exposes both ErrInvalid and the underlying Reason to errors.Is / errors.As.
+func (e *ValidationError) Unwrap() []error { return []error{ErrInvalid, e.Reason} }
 
 // Invalid wraps err as a *ValidationError so callers can match ErrInvalid with
 // errors.Is while preserving the bare validation error text.

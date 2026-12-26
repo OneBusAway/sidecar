@@ -315,3 +315,19 @@ func TestQuestionDefinitionValidate(t *testing.T) {
 		t.Fatalf("invalid json Validate = %v, want sdk_configuration_values error", err)
 	}
 }
+
+func TestValidationErrorUnwrap(t *testing.T) {
+	t.Parallel()
+	inner := errors.New("question text is required")
+	err := surveys.Invalid(inner)
+
+	if !errors.Is(err, surveys.ErrInvalid) {
+		t.Errorf("errors.Is(err, ErrInvalid) = false, want true")
+	}
+	if !errors.Is(err, inner) {
+		t.Errorf("errors.Is(err, inner) = false, want true")
+	}
+	if got := err.Error(); got != inner.Error() {
+		t.Errorf("err.Error() = %q, want %q", got, inner.Error())
+	}
+}

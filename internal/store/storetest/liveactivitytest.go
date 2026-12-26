@@ -631,7 +631,7 @@ func testLADeleteByIDSkipsReRegisteredRow(t *testing.T, newStore newLiveActivity
 	}
 }
 
-// testLAStaleRevisionOutcomes pins the SC-01 revision guards: outcome writes
+// testLAStaleRevisionOutcomes pins the revision guards: outcome writes
 // (RecordFailure, ResetFailures, RecordPush) carrying an older revision do
 // nothing to a re-registered row, existing bookkeeping preserved on refresh
 // stays intact, and matching-revision writes still succeed.

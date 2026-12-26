@@ -1491,9 +1491,10 @@ func testSurveyInvalidWindow(t *testing.T, newStore newSurveyStoreFunc) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.StartTime == nil || !got.StartTime.Equal(base) || got.EndTime == nil || !got.EndTime.Equal(base.Add(time.Second)) {
+	if got.StartTime == nil || created.StartTime == nil || !got.StartTime.Equal(*created.StartTime) ||
+		got.EndTime == nil || created.EndTime == nil || !got.EndTime.Equal(*created.EndTime) {
 		t.Errorf("stored window = (%v, %v) after rejected update, want (%v, %v)",
-			got.StartTime, got.EndTime, base, base.Add(time.Second))
+			got.StartTime, got.EndTime, created.StartTime, created.EndTime)
 	}
 
 	shiftStart := base.Add(time.Minute).Add(900 * time.Millisecond)
