@@ -64,6 +64,7 @@ func RunSurveyRepository(t *testing.T, newStore newSurveyStoreFunc) {
 	t.Run("ListSurveysWithCounts", func(t *testing.T) { testListSurveysWithCounts(t, newStore) })
 	t.Run("ExportResponsesSnapshot", func(t *testing.T) { testExportResponsesSnapshot(t, newStore) })
 	t.Run("CountResponses", func(t *testing.T) { testCountResponses(t, newStore) })
+	t.Run("ResponseCoverageAfterAmend", func(t *testing.T) { testResponseCoverageAfterAmend(t, newStore) })
 	t.Run("UpdateStudyIsRegionScoped", func(t *testing.T) { testUpdateStudyRegionScoped(t, newStore) })
 	t.Run("PatchStudyPreservesAndConcurrentDisjoint", func(t *testing.T) { testPatchStudy(t, newStore) })
 	t.Run("CreateSurveyInRegionRejectsForeignStudy", func(t *testing.T) { testCreateSurveyInRegion(t, newStore) })
@@ -898,6 +899,35 @@ func testCountResponses(t *testing.T, newStore newSurveyStoreFunc) {
 	mustCreateResponse(t, repo, s.ID, "b")
 	if n, err = repo.CountResponses(context.Background(), s.ID); err != nil || n != 2 {
 		t.Fatalf("count = %d, %v, want 2", n, err)
+	}
+}
+
+func testResponseCoverageAfterAmend(t *testing.T, newStore newSurveyStoreFunc) {
+	t.Parallel()
+	repo, regs := newStore(t)
+	study := seedStudy(t, repo, regs, 1)
+	survey := mustCreateSurvey(t, repo, study.ID, surveyDef("Coverage"))
+	first, second := survey.Questions[0].ID, survey.Questions[1].ID
+
+	empty, err := repo.ResponseCoverage(t.Context(), study.RegionID, survey.ID)
+	wantEmpty := surveys.ResponseCoverage{Questions: []surveys.QuestionCoverage{{QuestionID: first}, {QuestionID: second}}}
+	if err != nil || !reflect.DeepEqual(empty, wantEmpty) {
+		t.Fatalf("empty coverage = (%+v, %v), want %+v", empty, err, wantEmpty)
+	}
+
+	mustCreateResponse(t, repo, survey.ID, responseID, answerFor(first, "first answer"))
+	if _, amendErr := repo.AmendResponse(t.Context(), responseID, []surveys.Answer{
+		answerFor(first, ""), answerFor(second, "second answer"),
+	}, base.Add(time.Hour)); amendErr != nil {
+		t.Fatal(amendErr)
+	}
+
+	afterAmend, err := repo.ResponseCoverage(t.Context(), study.RegionID, survey.ID)
+	want := surveys.ResponseCoverage{Responses: 1, Questions: []surveys.QuestionCoverage{
+		{QuestionID: first}, {QuestionID: second, Answered: 1},
+	}}
+	if err != nil || !reflect.DeepEqual(afterAmend, want) {
+		t.Errorf("amended coverage = (%+v, %v), want %+v", afterAmend, err, want)
 	}
 }
 

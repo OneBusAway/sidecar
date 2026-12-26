@@ -1944,6 +1944,9 @@ func (failingSurveys) AmendResponse(context.Context, string, []surveys.Answer, t
 func (failingSurveys) ListResponses(context.Context, int64) ([]surveys.Response, error) {
 	return nil, errStoreBroken
 }
+func (failingSurveys) ResponseCoverage(context.Context, int64, int64) (surveys.ResponseCoverage, error) {
+	return surveys.ResponseCoverage{}, errStoreBroken
+}
 func (failingSurveys) ListResponsesPageWithCount(context.Context, int64, surveys.ResponseCursor, int) ([]surveys.Response, int64, error) {
 	return nil, 0, errStoreBroken
 }

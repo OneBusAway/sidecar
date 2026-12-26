@@ -251,6 +251,11 @@ GET    /api/admin/v1/regions/{regionId}/api_keys                    region API k
 Studies and surveys are the CRUD family behind `sidecar-admin study`/`survey`
 below, gated on `Deps.Surveys` (feature `"surveys"`, covering both). Survey
 responses are read-only, reachable through the survey's own routes above.
+Add `?view=coverage` to the survey response list for a report with submission
+totals plus `answered` and
+`unanswered` for each current `question_id`, in question order.
+Answers consisting only of spaces, tabs or newlines count as unanswered.
+The report exposes counts without answer text, rider identifiers or locations.
 Ghost bus reports are read-only -- reports are rider-submitted, so there is
 no admin write route -- gated on `Deps.GhostBus` (feature
 `"ghost_bus_reports"`). Alarms are read-only and omit `token` and
