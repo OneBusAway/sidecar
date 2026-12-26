@@ -68,6 +68,10 @@ type adminResponsesHandler struct {
 // than an empty array: the survey itself is the tenancy fence here, not a
 // per-row filter.
 func (h *adminResponsesHandler) listResponses(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("view") == "coverage" {
+		h.responseCoverage(w, r)
+		return
+	}
 	s, ok := loadSurvey(w, r, h.deps)
 	if !ok {
 		return
@@ -169,4 +173,42 @@ func (h *adminResponsesHandler) getResponse(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	writeJSON(w, h.deps.Logger, http.StatusOK, toAdminResponseJSON(resp))
+}
+
+type questionCoverageJSON struct {
+	QuestionID int64 `json:"question_id"`
+	Answered   int64 `json:"answered"`
+	Unanswered int64 `json:"unanswered"`
+}
+
+type responseCoverageJSON struct {
+	Responses int64                  `json:"responses"`
+	Questions []questionCoverageJSON `json:"questions"`
+}
+
+// responseCoverage reports answer presence without retrieving answer values.
+func (h *adminResponsesHandler) responseCoverage(w http.ResponseWriter, r *http.Request) {
+	region, ok := mustRegion(w, r, h.deps)
+	if !ok {
+		return
+	}
+	id, err := pathInt64(r, "id")
+	if err != nil {
+		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
+		return
+	}
+	coverage, err := h.deps.Surveys.ResponseCoverage(r.Context(), region.ID, id)
+	if err != nil {
+		writeSurveyStoreError(r.Context(), w, h.deps.Logger, "survey response coverage", err)
+		return
+	}
+	out := responseCoverageJSON{
+		Responses: coverage.Responses, Questions: make([]questionCoverageJSON, 0, len(coverage.Questions)),
+	}
+	for _, q := range coverage.Questions {
+		out.Questions = append(out.Questions, questionCoverageJSON{
+			QuestionID: q.QuestionID, Answered: q.Answered, Unanswered: coverage.Responses - q.Answered,
+		})
+	}
+	writeJSON(w, h.deps.Logger, http.StatusOK, out)
 }

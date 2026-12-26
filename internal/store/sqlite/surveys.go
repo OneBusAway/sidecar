@@ -941,6 +941,31 @@ func (r *surveyRepo) listResponsesWithCount(ctx context.Context, surveyID int64,
 	return got.list, got.total, nil
 }
 
+func (r *surveyRepo) ResponseCoverage(ctx context.Context, regionID, surveyID int64) (surveys.ResponseCoverage, error) {
+	return readTx(ctx, r.db, r.q, fmt.Sprintf("response coverage for survey %d", surveyID), func(q *gen.Queries) (surveys.ResponseCoverage, error) {
+		_, err := q.SurveyIDInRegion(ctx, gen.SurveyIDInRegionParams{RegionID: regionID, SurveyID: surveyID})
+		if errors.Is(err, sql.ErrNoRows) {
+			return surveys.ResponseCoverage{}, surveys.ErrNotFound
+		}
+		if err != nil {
+			return surveys.ResponseCoverage{}, fmt.Errorf("sqlite: scope survey %d for response coverage: %w", surveyID, err)
+		}
+		total, err := countResponsesWith(ctx, q, surveyID)
+		if err != nil {
+			return surveys.ResponseCoverage{}, err
+		}
+		rows, err := q.CountAnswersBySurveyQuestion(ctx, surveyID)
+		if err != nil {
+			return surveys.ResponseCoverage{}, fmt.Errorf("sqlite: count answers by survey %d question: %w", surveyID, err)
+		}
+		out := surveys.ResponseCoverage{Responses: total, Questions: make([]surveys.QuestionCoverage, 0, len(rows))}
+		for _, row := range rows {
+			out.Questions = append(out.Questions, surveys.QuestionCoverage{QuestionID: row.QuestionID, Answered: row.Answered})
+		}
+		return out, nil
+	})
+}
+
 func (r *surveyRepo) ExportResponsesSnapshot(ctx context.Context, surveyID int64, fn func(nextPage func(after surveys.ResponseCursor, limit int) ([]surveys.Response, error)) error) error {
 	return readTxErr(ctx, r.db, r.q, fmt.Sprintf("export responses for survey %d", surveyID), func(q *gen.Queries) error {
 		return fn(func(after surveys.ResponseCursor, limit int) ([]surveys.Response, error) {
