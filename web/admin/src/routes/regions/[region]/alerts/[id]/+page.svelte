@@ -258,7 +258,18 @@
 	 */
 	$effect(() => {
 		if (!pushInFlight) return;
-		const timer = setInterval(() => void invalidateAll(), 3000);
+		let pending = false;
+		const timer = setInterval(async () => {
+			if (pending) return;
+			pending = true;
+			try {
+				await invalidateAll();
+			} catch {
+				// A background refresh can fail temporarily; retry on the next tick.
+			} finally {
+				pending = false;
+			}
+		}, 3000);
 		return () => clearInterval(timer);
 	});
 
