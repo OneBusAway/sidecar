@@ -97,14 +97,9 @@ func (q *Queries) GetLiveActivityByActivity(ctx context.Context, arg GetLiveActi
 }
 
 const getLiveActivityRevision = `-- name: GetLiveActivityRevision :one
-
 SELECT revision FROM live_activities WHERE id = ?1
 `
 
-// RecordLiveActivityFailure / ResetLiveActivityFailures / RecordLiveActivityPush
-// compare on revision (the re-registration counter bumped by Upsert) so an
-// in-flight sweep cannot count a failure against, clear failures on, or
-// overwrite pushed state for a refreshed registration.
 func (q *Queries) GetLiveActivityRevision(ctx context.Context, id int64) (int64, error) {
 	row := q.db.QueryRowContext(ctx, getLiveActivityRevision, id)
 	var revision int64
@@ -395,6 +390,7 @@ func (q *Queries) LiveActivityUsage(ctx context.Context, arg LiveActivityUsagePa
 }
 
 const recordLiveActivityFailure = `-- name: RecordLiveActivityFailure :one
+
 UPDATE live_activities SET consecutive_failures = consecutive_failures + 1, updated_at = unixepoch()
 WHERE id = ?1 AND revision = ?2
 RETURNING consecutive_failures
@@ -405,6 +401,11 @@ type RecordLiveActivityFailureParams struct {
 	Revision int64
 }
 
+// RecordLiveActivityFailure and ResetLiveActivityFailures compare on revision
+// (the re-registration counter bumped by Upsert) so an in-flight sweep cannot
+// count a failure against or clear failures on a refreshed registration. They
+// stamp updated_at with SQLite's own unixepoch(): the repository methods take
+// no now (same reasoning as queries/alarms.sql).
 func (q *Queries) RecordLiveActivityFailure(ctx context.Context, arg RecordLiveActivityFailureParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, recordLiveActivityFailure, arg.ID, arg.Revision)
 	var consecutive_failures int64
@@ -413,6 +414,7 @@ func (q *Queries) RecordLiveActivityFailure(ctx context.Context, arg RecordLiveA
 }
 
 const recordLiveActivityPush = `-- name: RecordLiveActivityPush :execrows
+
 UPDATE live_activities SET last_content_state = ?1, last_pushed_at = ?2, updated_at = ?2
 WHERE id = ?3 AND revision = ?4
 `
@@ -424,6 +426,9 @@ type RecordLiveActivityPushParams struct {
 	Revision         int64
 }
 
+// RecordLiveActivityPush compares on revision (the re-registration counter
+// bumped by Upsert) so an in-flight sweep cannot overwrite pushed state for a
+// refreshed registration.
 func (q *Queries) RecordLiveActivityPush(ctx context.Context, arg RecordLiveActivityPushParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, recordLiveActivityPush,
 		arg.LastContentState,

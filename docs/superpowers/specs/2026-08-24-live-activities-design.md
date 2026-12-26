@@ -102,8 +102,9 @@ now time.Time) ContentState` is a pure function:
    raw entry field: a feed that omits `routeShortName` on the entry would otherwise
    produce an empty state, three failures, and an ended activity while the app's own
    refresh shows arrivals.
-2. Resolve each entry's timing and drop unusable entries (`chosen time <= 0`)
-   before deduplicating, matching `StopArrivals` on iOS:
+2. **Resolve each entry's timing and drop unusable entries** (`chosen time <= 0`)
+   before deduplicating (step order matches `StopArrivals` on iOS; the departure
+   fallback is sidecar-specific):
    `IsArrival = StopSequence != 0`. Use the arrival-time pair when `IsArrival` and
    either `(Predicted && PredictedArrivalTime > 0) || ScheduledArrivalTime > 0`;
    otherwise fall back to the departure pair. `predicted := Predicted && predictedX > 0`.

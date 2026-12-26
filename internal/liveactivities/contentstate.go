@@ -52,9 +52,9 @@ type visitIdentity struct {
 
 // BuildContentState is a pure port of OBACloud's LiveActivityContentState
 // and of the app's own client-side dedupe (design spec §2.3): filter to the
-// bookmark, collapse duplicate vehicle reports, choose arrival vs departure
-// and predicted vs scheduled times, drop the past, sort, cap. Both sides
-// must pick the SAME survivor or a pushed card and a local refresh disagree.
+// bookmark, resolve timing and drop unusable entries, collapse duplicate
+// vehicle reports, drop the past, sort, cap. Both sides must pick the SAME
+// survivor or a pushed card and a local refresh disagree.
 func BuildContentState(entries []obaapi.StopArrival, routeShortName, tripHeadsign string, now time.Time) ContentState {
 	// Filter matching entries without a usable timestamp (<= 0) before
 	// deduplication so a newer zero-time ghost cannot supersede a valid bus,
