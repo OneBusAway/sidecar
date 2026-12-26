@@ -37,7 +37,8 @@ const (
 // create/edit --file -` and `import --file -`; every other command ignores it.
 //
 // Database commands run against a freshly migrated schema. `backup check`
-// inspects replication without opening the database. `migrate up` is still
+// inspects replication and `backup verify` opens a restore read-only.
+// `migrate up` is still
 // useful on its own for scripted, explicit use (e.g. a deploy step) even
 // though it is redundant here.
 func run(stdin io.Reader, stdout, stderr io.Writer, args []string) error {

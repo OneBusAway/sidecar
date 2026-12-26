@@ -17,16 +17,25 @@ import (
 const backupOutputLimit = 8 << 20
 
 func backupCommand(ctx context.Context, stdout io.Writer, dbPath string, args []string) error {
-	if len(args) == 0 || args[0] != "check" {
-		return errors.New("backup requires the check subcommand")
+	if len(args) > 0 {
+		switch args[0] {
+		case "check":
+			return backupCheck(ctx, stdout, dbPath, args[1:])
+		case "verify":
+			return backupVerify(ctx, stdout, dbPath, args[1:])
+		}
 	}
+	return errors.New("backup requires a subcommand: check or verify")
+}
+
+func backupCheck(ctx context.Context, stdout io.Writer, dbPath string, args []string) error {
 	fs := flag.NewFlagSet("backup check", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	litestreamPath := fs.String("litestream", "/usr/local/bin/litestream", "absolute path to the Litestream executable")
 	config := fs.String("config", "/etc/litestream.yml", "Litestream configuration file")
 	maxLag := fs.Uint64("max-lag", 5, "maximum difference between local and replica Litestream transaction IDs")
 	timeout := fs.Duration("timeout", 20*time.Second, "time limit for reading local and replica positions")
-	if err := parseSubcommandFlags(fs, args[1:]); err != nil {
+	if err := parseSubcommandFlags(fs, args); err != nil {
 		return err
 	}
 	if *timeout <= 0 || *config == "" || *config == "-" {
