@@ -227,6 +227,11 @@ func (s *Scheduler) check(ctx context.Context, alarm Alarm, lookup regionLookup)
 		return
 	}
 
+	if dep.BoardingDisabled {
+		// A drop-off-only or skipped departure cannot carry this rider.
+		s.countFailure(ctx, alarm)
+		return
+	}
 	if alarm.FailureCount > 0 {
 		if err := s.Repo.ResetFailures(ctx, alarm.ID); err != nil {
 			s.Logger.Warn("alarms: reset failures", "err", err)
