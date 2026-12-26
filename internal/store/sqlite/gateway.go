@@ -41,8 +41,8 @@ func (r *gatewayRepo) RecordProbe(ctx context.Context, p gateway.Probe) error {
 	return nil
 }
 
-func (r *gatewayRepo) LatestProbe(ctx context.Context) (gateway.Probe, bool, error) {
-	row, err := r.q.LatestGatewayProbe(ctx)
+func (r *gatewayRepo) LatestProbe(ctx context.Context, through time.Time) (gateway.Probe, bool, error) {
+	row, err := r.q.LatestGatewayProbe(ctx, through.Unix())
 	if errors.Is(err, sql.ErrNoRows) {
 		return gateway.Probe{}, false, nil
 	}
@@ -61,8 +61,8 @@ func (r *gatewayRepo) LatestProbe(ctx context.Context) (gateway.Probe, bool, err
 	return p, true, nil
 }
 
-func (r *gatewayRepo) Uptime(ctx context.Context, since time.Time) (up, total int64, err error) {
-	row, err := r.q.GatewayUptime(ctx, since.Unix())
+func (r *gatewayRepo) Uptime(ctx context.Context, since, through time.Time) (up, total int64, err error) {
+	row, err := r.q.GatewayUptime(ctx, gen.GatewayUptimeParams{Since: since.Unix(), Through: through.Unix()})
 	if err != nil {
 		return 0, 0, fmt.Errorf("sqlite: gateway uptime: %w", err)
 	}

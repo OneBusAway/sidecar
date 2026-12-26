@@ -1808,10 +1808,10 @@ func (failingLiveActivities) SnapshotWithActive(context.Context, int64, time.Tim
 // failingGateway fails every read.
 type failingGateway struct{ gateway.Repository }
 
-func (failingGateway) LatestProbe(context.Context) (gateway.Probe, bool, error) {
+func (failingGateway) LatestProbe(context.Context, time.Time) (gateway.Probe, bool, error) {
 	return gateway.Probe{}, false, errStoreBroken
 }
-func (failingGateway) Uptime(context.Context, time.Time) (int64, int64, error) {
+func (failingGateway) Uptime(context.Context, time.Time, time.Time) (int64, int64, error) {
 	return 0, 0, errStoreBroken
 }
 

@@ -27,7 +27,7 @@ func (m *memRepo) RecordProbe(_ context.Context, p gateway.Probe) error {
 	m.probes = append(m.probes, p)
 	return nil
 }
-func (m *memRepo) LatestProbe(context.Context) (gateway.Probe, bool, error) {
+func (m *memRepo) LatestProbe(context.Context, time.Time) (gateway.Probe, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if len(m.probes) == 0 {
@@ -35,7 +35,9 @@ func (m *memRepo) LatestProbe(context.Context) (gateway.Probe, bool, error) {
 	}
 	return m.probes[len(m.probes)-1], true, nil
 }
-func (m *memRepo) Uptime(context.Context, time.Time) (int64, int64, error) { return 0, 0, nil }
+func (m *memRepo) Uptime(context.Context, time.Time, time.Time) (int64, int64, error) {
+	return 0, 0, nil
+}
 func (m *memRepo) PruneProbes(_ context.Context, before time.Time) (int64, error) {
 	m.prunedTo = before
 	return 0, nil
@@ -70,7 +72,7 @@ func TestProbeRecordsHealthAndStats(t *testing.T) {
 	repo := &memRepo{}
 	p := gateway.NewProber(gorushStub(t, http.StatusOK, appStats).URL, nil, repo, func() time.Time { return t0 }, slog.New(slog.DiscardHandler))
 	p.RunOnce(context.Background())
-	got, ok, _ := repo.LatestProbe(context.Background())
+	got, ok, _ := repo.LatestProbe(context.Background(), t0)
 	if !ok || !got.Up || !got.CheckedAt.Equal(t0) {
 		t.Fatalf("probe = %+v, want up at %v", got, t0)
 	}
@@ -100,7 +102,7 @@ func TestProbeDownAndStatsUnavailable(t *testing.T) {
 			repo := &memRepo{}
 			p := gateway.NewProber(gorushStub(t, tc.health, tc.stats).URL, nil, repo, func() time.Time { return t0 }, slog.New(slog.DiscardHandler))
 			p.RunOnce(context.Background())
-			got, ok, _ := repo.LatestProbe(context.Background())
+			got, ok, _ := repo.LatestProbe(context.Background(), t0)
 			if !ok || got.Up != tc.wantUp || (got.Stats != nil) != tc.wantStats {
 				t.Errorf("probe = %+v, want up=%v stats=%v", got, tc.wantUp, tc.wantStats)
 			}
@@ -115,7 +117,7 @@ func TestProbeUnreachableIsDown(t *testing.T) {
 	srv.Close()
 	repo := &memRepo{}
 	gateway.NewProber(url, nil, repo, func() time.Time { return t0 }, slog.New(slog.DiscardHandler)).RunOnce(context.Background())
-	if got, ok, _ := repo.LatestProbe(context.Background()); !ok || got.Up || got.Stats != nil {
+	if got, ok, _ := repo.LatestProbe(context.Background(), t0); !ok || got.Up || got.Stats != nil {
 		t.Errorf("probe of a dead gateway = %+v, want recorded down with no stats", got)
 	}
 }
@@ -126,7 +128,7 @@ func TestNewProberNormalizesBaseURL(t *testing.T) {
 	repo := &memRepo{}
 	// A bare host:port (Render's fromService hostport) and a trailing slash.
 	gateway.NewProber(srv.Listener.Addr().String()+"/", nil, repo, func() time.Time { return t0 }, slog.New(slog.DiscardHandler)).RunOnce(context.Background())
-	if got, ok, _ := repo.LatestProbe(context.Background()); !ok || !got.Up {
+	if got, ok, _ := repo.LatestProbe(context.Background(), t0); !ok || !got.Up {
 		t.Errorf("probe via bare host:port = %+v, want up", got)
 	}
 }
