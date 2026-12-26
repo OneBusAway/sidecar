@@ -1343,8 +1343,26 @@ The entrypoint fills in `SIDECAR_BACKUP_PATH=sidecar`,
 unset; export the same three before running `litestream restore` from a
 shell, since `deploy/litestream.yml` expands them.
 
-Check the replica from the Sidecar container using the same database path
-and Litestream configuration as the running replicator:
+When `SIDECAR_BACKUP_BUCKET` is set, Sidecar automatically runs the same
+read-only replica lag check in the background (first check immediately on
+acquiring its lease, then every 20 minutes by default; override with
+`SIDECAR_BACKUP_CHECK_INTERVAL` / `--backup-check-interval`). The monitor uses
+the default maximum lag of 5 Litestream transaction IDs (log segments) and a
+20-second per-check timeout. Failure escalation is tracked in memory: the
+first consecutive failure logs at `Warn`, the second and subsequent consecutive
+failures log at `Error` (`backup: replica check failed`), and a healthy check
+after a confirmed incident resets the counter and logs recovery once at `Info`
+(`backup: replica check recovered`). Because `errreport` forwards error-level
+log lines to Sentry when `SIDECAR_SENTRY_DSN` is set, confirmed failures are
+reported to Sentry without exposing replica credentials; operators must still
+configure Sentry alert and notification rules in their Sentry project, since
+sending an error event does not by itself trigger notifications. The monitor
+leaves `/healthz` untouched as a pure liveness endpoint and stops whenever
+Sidecar itself stops (with in-memory failure counts reset on restart).
+
+You can also run the same read-only check on demand from the Sidecar container
+using the same database path and Litestream configuration as the running
+replicator:
 
 ```sh
 sidecar-admin --db /data/sidecar.db backup check --max-lag 5
@@ -1357,11 +1375,12 @@ when the difference exceeds `--max-lag`, no position is available, or a
 read fails. `--config` defaults to `/etc/litestream.yml` and `--timeout`
 defaults to 20 seconds. It runs `/usr/local/bin/litestream` from the Sidecar
 image. Pass `--litestream` with an absolute executable path for another
-installation. The command performs read-only checks and leaves
-`/healthz` as the server's liveness endpoint.
+installation.
 
-Rehearse a restore on staging to verify the saved data. Render's daily
-disk snapshots provide a separate line of defence.
+Replication lag monitoring checks that Litestream is uploading recent
+transactions; it does not prove that backups are fully recoverable and does
+not replace periodic restore rehearsals on staging. Render's daily disk
+snapshots provide a separate line of defence.
 
 #### Feed caching
 

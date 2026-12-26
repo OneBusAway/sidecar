@@ -28,6 +28,7 @@ import (
 	"github.com/OneBusAway/sidecar/internal/alarms"
 	"github.com/OneBusAway/sidecar/internal/alertpush"
 	"github.com/OneBusAway/sidecar/internal/auth"
+	"github.com/OneBusAway/sidecar/internal/backup"
 	"github.com/OneBusAway/sidecar/internal/cache"
 	"github.com/OneBusAway/sidecar/internal/clientip"
 	"github.com/OneBusAway/sidecar/internal/deliveries"
@@ -186,6 +187,8 @@ func run(stdout, stderr io.Writer, args []string) (err error) {
 		"an admin UI session unused for this long expires; must not exceed --admin-session-lifetime")
 	apnsTopic := fs.String("apns-topic", envOrDefault("SIDECAR_APNS_TOPIC", ""),
 		"APNs topic (the iOS app's bundle id) stamped on every iOS push; required for pushes to be accepted under .p8 token auth")
+	backupCheckInterval := fs.String("backup-check-interval", envOrDefault("SIDECAR_BACKUP_CHECK_INTERVAL", backup.DefaultCheckInterval.String()),
+		"interval between automatic Litestream replica lag checks when SIDECAR_BACKUP_BUCKET is set")
 
 	if parseErr := fs.Parse(args); parseErr != nil {
 		if errors.Is(parseErr, flag.ErrHelp) {
@@ -219,6 +222,11 @@ func run(stdout, stderr io.Writer, args []string) (err error) {
 	}
 
 	sessionTTL, sessionIdleTTL, err := parseSessionDurations(*sessionLifetime, *sessionIdle)
+	if err != nil {
+		return err
+	}
+
+	backupInterval, err := parseBackupCheckInterval(*backupCheckInterval)
 	if err != nil {
 		return err
 	}
@@ -440,6 +448,14 @@ func run(stdout, stderr io.Writer, args []string) (err error) {
 	}
 	loops.Go(ctx, lease.Loop{Name: "ghostbus-snapshots", Interval: ghostbus.SnapshotInterval, Tick: snapSched.CheckAll})
 
+	// Litestream backup lag monitor: enabled automatically whenever
+	// SIDECAR_BACKUP_BUCKET is set (matching deploy/entrypoint.sh). Failures
+	// escalate to Error logs (and Sentry via errreport) without affecting
+	// HTTP serving or /healthz.
+	if backupMonitor := newBackupMonitor(os.Getenv("SIDECAR_BACKUP_BUCKET"), *dbPath, logger); backupMonitor != nil {
+		loops.Go(ctx, lease.Loop{Name: "backup-check", Interval: backupInterval, Tick: backupMonitor.RunOnce})
+	}
+
 	server := httpapi.NewServer(httpapi.ServerConfig{
 		Addr: *addr,
 		Deps: deps,
@@ -601,6 +617,32 @@ func parseSessionDurations(lifetime, idle string) (time.Duration, time.Duration,
 		return 0, 0, fmt.Errorf("--admin-session-idle-timeout (%s) must not exceed --admin-session-lifetime (%s)", i, l)
 	}
 	return l, i, nil
+}
+
+// parseBackupCheckInterval validates the automatic Litestream backup check
+// interval: it must parse as a positive Go duration.
+func parseBackupCheckInterval(raw string) (time.Duration, error) {
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("--backup-check-interval/SIDECAR_BACKUP_CHECK_INTERVAL must be a positive duration, got %q", raw)
+	}
+	return d, nil
+}
+
+// newBackupMonitor constructs the in-process Litestream lag monitor when
+// SIDECAR_BACKUP_BUCKET is configured, or returns nil when backups are
+// disabled.
+func newBackupMonitor(bucket, dbPath string, logger *slog.Logger) *backup.Monitor {
+	if strings.TrimSpace(bucket) == "" {
+		return nil
+	}
+	return backup.NewMonitor(backup.CheckOptions{
+		DBPath:         dbPath,
+		LitestreamPath: backup.DefaultLitestreamPath,
+		ConfigPath:     backup.DefaultConfigPath,
+		MaxLag:         backup.DefaultMaxLag,
+		Timeout:        backup.DefaultTimeout,
+	}, logger)
 }
 
 // envOrDefault returns the value of the environment variable key, or def if
