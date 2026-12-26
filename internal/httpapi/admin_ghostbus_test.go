@@ -95,11 +95,17 @@ func TestAdminGhostBus_ListAndSince(t *testing.T) {
 	if len(all) != 2 {
 		t.Fatalf("got %d reports, want 2 (region 0's must not appear)", len(all))
 	}
-	since := testNow.Add(-time.Hour).UTC().Format(time.RFC3339)
+	since := testNow.Add(-48*time.Hour + time.Millisecond).UTC().Format(time.RFC3339Nano)
 	recent := array(t, f.do(http.MethodGet,
 		"/api/admin/v1/regions/1/ghost_bus_reports?since="+url.QueryEscape(since), ""), http.StatusOK)
 	if len(recent) != 1 {
 		t.Errorf("got %d reports since %s, want 1", len(recent), since)
+	}
+	atFirst := testNow.Add(-48 * time.Hour).UTC().Format(time.RFC3339)
+	exact := array(t, f.do(http.MethodGet,
+		"/api/admin/v1/regions/1/ghost_bus_reports?since="+url.QueryEscape(atFirst), ""), http.StatusOK)
+	if len(exact) != 2 {
+		t.Errorf("got %d reports at or after first report timestamp, want 2", len(exact))
 	}
 	for _, bad := range []string{"2026-08-27T00:00:00", "yesterday", "1756252800"} {
 		if rec := f.do(http.MethodGet, "/api/admin/v1/regions/1/ghost_bus_reports?since="+url.QueryEscape(bad), ""); rec.Code != http.StatusBadRequest {

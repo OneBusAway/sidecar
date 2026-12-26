@@ -15,6 +15,16 @@ import (
 	"time"
 )
 
+// ExportSinceSecond converts an inclusive lower bound into the first stored
+// whole-second timestamp that can satisfy it.
+func ExportSinceSecond(since time.Time) int64 {
+	sec := since.Unix()
+	if since.Nanosecond() != 0 {
+		sec++
+	}
+	return sec
+}
+
 const (
 	// CommentMaxLen is the comment cap in runes; mirrored in GhostBusReportView.swift.
 	CommentMaxLen = 1000

@@ -80,9 +80,9 @@ func TestGhostBusExportCSV(t *testing.T) {
 	}
 
 	// --since between the two reports' created_at: only the later one
-	// exported. This exercises the CLI's own --since -> Unix() wiring,
+	// exported. This exercises the CLI's inclusive lower bound,
 	// distinct from ListForExport's own boundary semantics.
-	since := created.Add(time.Hour).Format(time.RFC3339)
+	since := created.Add(time.Millisecond).Format(time.RFC3339Nano)
 	stdoutSince, _, err := cli(t, dbPath, "ghostbus", "export", "--region", "1", "--since", since)
 	if err != nil {
 		t.Fatalf("export --since: %v", err)
