@@ -5,16 +5,15 @@ import (
 	"net/http"
 
 	"github.com/OneBusAway/sidecar/internal/deliveries"
+	"github.com/OneBusAway/sidecar/internal/pushreg"
 )
 
-// pushRegistrationCountJSON is one region's registration counts (design spec
-// section 5.5). The `test` sub-object is a second CountAudience call rather
-// than a subtraction, so the two numbers cannot drift against each other:
-// audienceCountJSON already exists for the alert-push family (admin_pushes.go),
-// and is reused here rather than redefined.
+// pushRegistrationCountJSON reports the full and test-device audiences from
+// one snapshot. Activity bands are included only when requested.
 type pushRegistrationCountJSON struct {
 	audienceCountJSON
-	Test audienceCountJSON `json:"test"`
+	Test     audienceCountJSON                `json:"test"`
+	Activity map[string]pushreg.ActivityCount `json:"activity,omitempty"`
 }
 
 // adminPushRegsHandler serves the read-only push registration count route
@@ -33,7 +32,7 @@ func (h *adminPushRegsHandler) count(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	counts, err := h.deps.PushRegs.CountAudiences(r.Context(), region.ID)
+	counts, activity, err := h.countDetails(r, region.ID)
 	if err != nil {
 		serverErrorJSON(r.Context(), w, h.deps.Logger, "count push registrations", err)
 		return
@@ -41,7 +40,25 @@ func (h *adminPushRegsHandler) count(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, h.deps.Logger, http.StatusOK, pushRegistrationCountJSON{
 		audienceCountJSON: toAudienceCountJSON(counts.All),
 		Test:              toAudienceCountJSON(counts.Test),
+		Activity:          activity,
 	})
+}
+
+func (h *adminPushRegsHandler) countDetails(r *http.Request, regionID int64) (pushreg.AudienceCounts, map[string]pushreg.ActivityCount, error) {
+	if r.URL.Query().Get("include") != "activity" {
+		counts, err := h.deps.PushRegs.CountAudiences(r.Context(), regionID)
+		return counts, nil, err
+	}
+	report, err := h.deps.PushRegs.Activity(r.Context(), regionID, h.deps.Now())
+	if err != nil {
+		return pushreg.AudienceCounts{}, nil, err
+	}
+	return report.Audience, map[string]pushreg.ActivityCount{
+		"last_7_days":        report.Bands[pushreg.ActivityLastWeek],
+		"days_7_to_30":       report.Bands[pushreg.ActivityLastMonth],
+		"days_30_to_90":      report.Bands[pushreg.ActivityLastQuarter],
+		"older_than_90_days": report.Bands[pushreg.ActivityOlder],
+	}, nil
 }
 
 // Test-device list paging: OBACloud's modal asks for 100; a region has at

@@ -142,3 +142,7 @@ func (b *syncBuffer) Contains(substr string) bool {
 	defer b.mu.Unlock()
 	return strings.Contains(string(b.buf), substr)
 }
+
+func (r *fakePruneRepo) Activity(context.Context, int64, time.Time) (pushreg.Activity, error) {
+	panic("Prune must not call Activity")
+}

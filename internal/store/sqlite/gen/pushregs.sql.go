@@ -250,3 +250,64 @@ func (q *Queries) PrunePushRegistrations(ctx context.Context, cutoff int64) (int
 	}
 	return result.RowsAffected()
 }
+
+const pushRegistrationActivity = `-- name: PushRegistrationActivity :many
+SELECT operating_system, test_device,
+       CAST(CASE
+         WHEN last_seen_at >= CAST(?1 AS INTEGER) THEN 0
+         WHEN last_seen_at >= CAST(?2 AS INTEGER) THEN 1
+         WHEN last_seen_at >= CAST(?3 AS INTEGER) THEN 2
+         ELSE 3
+       END AS INTEGER) AS age_band,
+       COUNT(*) AS n
+FROM push_registrations
+WHERE region_id = ?4
+GROUP BY operating_system, test_device, age_band
+`
+
+type PushRegistrationActivityParams struct {
+	WeekAgo    int64
+	MonthAgo   int64
+	QuarterAgo int64
+	RegionID   int64
+}
+
+type PushRegistrationActivityRow struct {
+	OperatingSystem string
+	TestDevice      bool
+	AgeBand         int64
+	N               int64
+}
+
+func (q *Queries) PushRegistrationActivity(ctx context.Context, arg PushRegistrationActivityParams) ([]PushRegistrationActivityRow, error) {
+	rows, err := q.db.QueryContext(ctx, pushRegistrationActivity,
+		arg.WeekAgo,
+		arg.MonthAgo,
+		arg.QuarterAgo,
+		arg.RegionID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PushRegistrationActivityRow{}
+	for rows.Next() {
+		var i PushRegistrationActivityRow
+		if err := rows.Scan(
+			&i.OperatingSystem,
+			&i.TestDevice,
+			&i.AgeBand,
+			&i.N,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
