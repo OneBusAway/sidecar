@@ -207,8 +207,8 @@ func TestPirateWeatherDoesNotFollowRedirectsWithReferer(t *testing.T) {
 	}
 }
 
-// daily.data and hourly.data can legitimately be empty (e.g. a provider
-// outage that still returns 200 with a bare skeleton). Fetch must not panic
+// daily.data and hourly.data can be empty when current conditions are
+// available but forecast data is temporarily unavailable. Fetch must not panic
 // indexing daily.data[0], must leave TodaySummary empty rather than
 // fabricating one, and must return a non-nil, empty Hourly slice -- a nil
 // slice serializes to "hourly": null, a response-shape regression the next
@@ -216,7 +216,7 @@ func TestPirateWeatherDoesNotFollowRedirectsWithReferer(t *testing.T) {
 func TestPirateWeatherHandlesEmptyDailyAndHourlyData(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"currently":{},"hourly":{"data":[]},"daily":{"data":[]}}`))
+		_, _ = w.Write([]byte(`{"currently":{"time":1767980400,"temperature":48},"hourly":{"data":[]},"daily":{"data":[]}}`))
 	}))
 	defer srv.Close()
 
@@ -251,7 +251,7 @@ func TestPirateWeatherResponseBodyIsBounded(t *testing.T) {
 		return prefix + strings.Repeat("x", padLen) + suffix
 	}
 
-	validExact := padToExact(`{"currently":{},"hourly":{"data":[]},"daily":{"data":[]},"padding":"`, `"}`, maxBody)
+	validExact := padToExact(`{"currently":{"time":1767980400,"temperature":48},"hourly":{"data":[]},"daily":{"data":[]},"padding":"`, `"}`, maxBody)
 	cases := []struct {
 		name    string
 		body    string
@@ -260,7 +260,7 @@ func TestPirateWeatherResponseBodyIsBounded(t *testing.T) {
 		{"exact cap accepted", validExact, false},
 		{"valid prefix plus trailing whitespace past cap rejected", validExact + " ", true},
 		{"valid prefix plus trailing garbage past cap rejected", validExact + "GARBAGE", true},
-		{"truncated inside string rejected", `{"currently":{},"hourly":{"data":[]},"daily":{"data":[]},"padding":"` + strings.Repeat("x", maxBody) + `"}`, true},
+		{"truncated inside string rejected", `{"currently":{"time":1767980400,"temperature":48},"hourly":{"data":[]},"daily":{"data":[]},"padding":"` + strings.Repeat("x", maxBody) + `"}`, true},
 	}
 
 	for _, tc := range cases {
@@ -377,6 +377,10 @@ func TestPirateWeatherRejectsMissingCurrentObservation(t *testing.T) {
 		{"literal null", `null`},
 		{"missing currently field", `{}`},
 		{"null currently field", `{"currently":null,"hourly":{"data":[]},"daily":{"data":[]}}`},
+		{"empty observation", `{"currently":{}}`},
+		{"missing temperature", `{"currently":{"time":1767980400}}`},
+		{"null temperature", `{"currently":{"time":1767980400,"temperature":null}}`},
+		{"missing time", `{"currently":{"temperature":48}}`},
 	}
 
 	for _, tc := range cases {
@@ -406,6 +410,26 @@ func TestPirateWeatherPreservesZeroTemperatureAndEmptyForecasts(t *testing.T) {
 	}
 	if got.Hourly == nil || len(got.Hourly) != 0 {
 		t.Errorf("Hourly = %#v, want non-nil empty slice", got.Hourly)
+	}
+}
+
+func TestPirateWeatherOmitsIncompleteHours(t *testing.T) {
+	t.Parallel()
+
+	p := newStaticPirateWeather(t, `{
+		"currently":{"time":1767980400,"temperature":30},
+		"hourly":{"data":[
+			{"time":1767980400,"temperature":null},
+			{"time":1767984000,"temperature":0},
+			{"temperature":38}
+		]}
+	}`)
+	got, err := p.Fetch(context.Background(), regions.LatLon{Lat: 1, Lon: 2})
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if len(got.Hourly) != 1 || got.Hourly[0].Time != 1767984000 || got.Hourly[0].Temperature != 0 {
+		t.Errorf("Hourly = %+v, want only the complete hour at 0 degrees", got.Hourly)
 	}
 }
 
