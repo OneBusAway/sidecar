@@ -227,16 +227,22 @@ func (s *Scheduler) check(ctx context.Context, alarm Alarm, lookup regionLookup)
 		return
 	}
 
+	departureMs := dep.ScheduledDepartureTime
+	if dep.Predicted && dep.PredictedDepartureTime > 0 {
+		departureMs = dep.PredictedDepartureTime
+	}
+	if departureMs <= 0 {
+		// An entry without a usable departure does not establish that
+		// the bus has left. Give the upstream time to recover.
+		s.countFailure(ctx, alarm)
+		return
+	}
 	if alarm.FailureCount > 0 {
 		if err := s.Repo.ResetFailures(ctx, alarm.ID); err != nil {
 			s.Logger.Warn("alarms: reset failures", "err", err)
 		}
 	}
 
-	departureMs := dep.ScheduledDepartureTime
-	if dep.Predicted && dep.PredictedDepartureTime > 0 {
-		departureMs = dep.PredictedDepartureTime
-	}
 	// dep.*DepartureTime is epoch ms; Decide and Now both work in seconds.
 	until := departureMs/1000 - s.Now().Unix()
 
