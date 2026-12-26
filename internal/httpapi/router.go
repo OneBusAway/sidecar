@@ -548,6 +548,11 @@ func adminRoutes(deps Deps) []adminRoute {
 		{"DELETE /api/admin/v1/regions/{regionId}/alerts/{id}/translations/{lang}", alertsAdmin.deleteTranslation, operatorOrKey, scopeRegion},
 	}
 
+	if deps.Weather != nil || deps.Vehicles != nil {
+		cacheAdmin := &adminCacheHandler{deps: deps}
+		routes = append(routes, adminRoute{"GET /api/admin/v1/cache", cacheAdmin.status, operatorOnly, scopeNone})
+	}
+
 	// The alert push routes are conditional (design spec §2.9) but still
 	// come from this one table: a route mounted outside it would be
 	// invisible to the tests that prove every admin route carries its

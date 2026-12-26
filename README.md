@@ -278,6 +278,13 @@ rows there are (a ghost bus export's `trip_report_count` is counted across
 the whole export in SQL first). A consumer that must see every row of a
 very large region follows the cursor until the header is absent.
 
+**Upstream cache diagnostics.** Operators can call `GET /api/admin/v1/cache`
+to inspect the configured weather, vehicle fleet and vehicle search caches.
+The response reports live values, remembered failures, expired entries and
+capacity. It also reports direct cache hits and completed shared loads
+since this process started. Results are process-local and contain no cache
+keys, query strings or upstream credentials.
+
 **Capability strings.** Some admin-parity behaviour cannot be detected from
 the data alone (an older sidecar also answers `"translations": []`), so
 `GET /api/admin/v1/regions/{regionId}` lists it in `"features"`:

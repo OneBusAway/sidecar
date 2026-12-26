@@ -108,6 +108,11 @@ func NewService(oba obaapi.Client, fleet *cache.Cache[[]obaapi.Vehicle], result 
 	return &Service{oba: oba, fleet: fleet, result: result, logger: logger}
 }
 
+// CacheStats reports the process-local fleet and filtered-query caches.
+func (s *Service) CacheStats() (fleet, search cache.Stats) {
+	return s.fleet.Stats(), s.result.Stats()
+}
+
 // fleetCacheKey includes the upstream config so a rotated key or new base URL misses the cache.
 func fleetCacheKey(region regions.Region) string {
 	sum := sha256.Sum256([]byte(region.OBABaseURL + "\x00" + region.OBAAPIKey))
