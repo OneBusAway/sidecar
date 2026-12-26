@@ -565,7 +565,8 @@ func (c *client) ArrivalsAndDeparturesForStop(ctx context.Context, region region
 		out = append(out, StopArrival{
 			StopID: e.StopID, TripID: e.TripID, RouteID: e.RouteID,
 			ServiceDate: e.ServiceDate, StopSequence: e.StopSequence,
-			HasIdentity: present(j.StopID) && present(j.TripID) && present(j.RouteID) &&
+			HasIdentity: e.StopID != "" && e.TripID != "" && e.RouteID != "" &&
+				present(j.StopID) && present(j.TripID) && present(j.RouteID) &&
 				present(j.ServiceDate) && present(j.StopSequence),
 			LastUpdateTime: e.LastUpdateTime,
 			RouteShortName: shortName, TripHeadsign: headsign,
