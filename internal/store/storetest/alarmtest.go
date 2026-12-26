@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,6 +28,8 @@ func RunAlarmRepository(t *testing.T, newStore newAlarmStoreFunc) {
 	t.Run("V1FindMatchesExactKey", func(t *testing.T) { testV1FindMatchesExactKey(t, newStore) })
 	t.Run("V1DuplicateInsertReturnsErrDuplicate", func(t *testing.T) { testV1DuplicateInsertReturnsErrDuplicate(t, newStore) })
 	t.Run("V2NeverDeduplicates", func(t *testing.T) { testV2NeverDeduplicates(t, newStore) })
+	t.Run("CreateWithDeviceLimit", func(t *testing.T) { testCreateWithDeviceLimit(t, newStore) })
+	t.Run("CreateWithDeviceLimitConcurrent", func(t *testing.T) { testCreateWithDeviceLimitConcurrent(t, newStore) })
 	t.Run("DeleteByTokenReports204Contract", func(t *testing.T) { testDeleteByTokenReports204Contract(t, newStore) })
 	t.Run("FailureCounterIncrementsAndResets", func(t *testing.T) { testFailureCounterIncrementsAndResets(t, newStore) })
 	t.Run("ServiceDateBeyond32Bit", func(t *testing.T) { testServiceDateBeyond32Bit(t, newStore) })
@@ -191,6 +194,90 @@ func testAlarmCountByUserPushID(t *testing.T, newStore newAlarmStoreFunc) {
 	}
 	if n, err := repo.CountByUserPushID(ctx, "nobody"); err != nil || n != 0 {
 		t.Fatalf("CountByUserPushID(nobody) = %d, %v; want 0", n, err)
+	}
+}
+
+func testCreateWithDeviceLimitConcurrent(t *testing.T, newStore newAlarmStoreFunc) {
+	repo, regionRepo := newStore(t)
+	ctx := context.Background()
+	putStoretestRegion(t, regionRepo, 1)
+
+	const limit = 1
+	start := make(chan struct{})
+	errs := make(chan error, 2)
+
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+
+			in := fullAlarmIn(fmt.Sprintf("concurrent-%d", i), 2)
+			_, err := repo.CreateWithDeviceLimit(ctx, in, limit, base)
+			errs <- err
+		}(i)
+	}
+
+	close(start)
+	wg.Wait()
+	close(errs)
+
+	var created, rejected int
+	for err := range errs {
+		switch {
+		case err == nil:
+			created++
+		case errors.Is(err, alarms.ErrDeviceLimit):
+			rejected++
+		default:
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+
+	if created != 1 || rejected != 1 {
+		t.Fatalf("created = %d, rejected = %d; want 1 each", created, rejected)
+	}
+}
+
+// testCreateWithDeviceLimit verifies that the device limit is enforced
+// atomically and that V1 idempotency takes precedence over the limit.
+func testCreateWithDeviceLimit(t *testing.T, newStore newAlarmStoreFunc) {
+	repo, regionRepo := newStore(t)
+	ctx := context.Background()
+	putStoretestRegion(t, regionRepo, 1)
+
+	const limit = 2
+
+	// First alarm.
+	first := fullAlarmIn("tok-1", 2)
+	if _, err := repo.CreateWithDeviceLimit(ctx, first, limit, base); err != nil {
+		t.Fatalf("CreateWithDeviceLimit(first): %v", err)
+	}
+
+	// Second alarm for the same device reaches the limit.
+	second := fullAlarmIn("tok-2", 2)
+	if _, err := repo.CreateWithDeviceLimit(ctx, second, limit, base); err != nil {
+		t.Fatalf("CreateWithDeviceLimit(second): %v", err)
+	}
+
+	// Third alarm must be rejected.
+	third := fullAlarmIn("tok-3", 2)
+	if _, err := repo.CreateWithDeviceLimit(ctx, third, limit, base); !errors.Is(err, alarms.ErrDeviceLimit) {
+		t.Fatalf("CreateWithDeviceLimit(at limit) = %v, want ErrDeviceLimit", err)
+	}
+
+	// V1 duplicate detection must happen before the device-limit check.
+	v1 := fullAlarmIn("tok-v1", 1)
+	v1.UserPushID = "push-v1"
+	if _, err := repo.CreateWithDeviceLimit(ctx, v1, limit, base); err != nil {
+		t.Fatalf("CreateWithDeviceLimit(V1 first): %v", err)
+	}
+
+	v1Duplicate := fullAlarmIn("tok-v1-duplicate", 1)
+	v1Duplicate.UserPushID = "push-v1"
+	if _, err := repo.CreateWithDeviceLimit(ctx, v1Duplicate, 1, base); !errors.Is(err, alarms.ErrDuplicate) {
+		t.Fatalf("CreateWithDeviceLimit(V1 duplicate at limit) = %v, want ErrDuplicate", err)
 	}
 }
 
