@@ -278,6 +278,14 @@ rows there are (a ghost bus export's `trip_report_count` is counted across
 the whole export in SQL first). A consumer that must see every row of a
 very large region follows the cursor until the header is absent.
 
+**Directory freshness.** `GET /api/admin/v1/regions?include=directory` adds
+the last recorded `directory_synced_at` for each region and identifies which
+rows belong to the latest refresh that wrote region data. A region absent
+from that refresh remains available and keeps its earlier timestamp, even
+after a local configuration edit. The single-region GET accepts the same
+option and returns the timestamp for its own region. The Regions page shows
+these values beside each region.
+
 **Capability strings.** Some admin-parity behaviour cannot be detected from
 the data alone (an older sidecar also answers `"translations": []`), so
 `GET /api/admin/v1/regions/{regionId}` lists it in `"features"`:

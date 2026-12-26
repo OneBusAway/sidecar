@@ -69,6 +69,9 @@ export type AdminFeature =
 
 /** A configured region. */
 export interface Region {
+	/** Available with include=directory when a timestamp is recorded. */
+	directory_synced_at?: string;
+	in_latest_directory_refresh?: boolean;
 	/** Region 0 is a real region (Tampa Bay), never "unset". */
 	id: number;
 	name: string;
