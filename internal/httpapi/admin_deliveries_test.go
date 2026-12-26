@@ -26,6 +26,48 @@ func delivery(region int64, kind deliveries.Kind, platform deliveries.Platform, 
 
 func instantParam(t time.Time) string { return url.QueryEscape(formatInstant(t)) }
 
+func TestAdminDeliveriesCSVExportsFilteredRowsAcrossPages(t *testing.T) {
+	t.Parallel()
+	f := newFullAdminFixture(t)
+	const matching = 205
+	rows := make([]deliveries.Delivery, 0, matching+3)
+	for i := range matching {
+		rows = append(rows, delivery(regionPuget, deliveries.KindAlarm, deliveries.PlatformIOS,
+			deliveries.StatusFailed, "-routing failure", fmt.Sprintf("token%03d", i)))
+	}
+	rows = append(rows,
+		delivery(regionTampa, deliveries.KindAlarm, deliveries.PlatformIOS, deliveries.StatusFailed, "-routing failure", "foreign"),
+		delivery(regionPuget, deliveries.KindAlarm, deliveries.PlatformAndroid, deliveries.StatusFailed, "-routing failure", "android"),
+		delivery(regionPuget, deliveries.KindAlarm, deliveries.PlatformIOS, deliveries.StatusSubmitted, "-routing failure", "submitted"),
+	)
+	f.seedDeliveries(t, testNow, rows...)
+	earlier := testNow.Add(-time.Minute)
+	f.seedDeliveries(t, earlier, delivery(regionPuget, deliveries.KindAlarm,
+		deliveries.PlatformIOS, deliveries.StatusErrored, "-routing failure", "earlier"))
+	f.seedDeliveries(t, testNow.Add(time.Minute), delivery(regionPuget, deliveries.KindAlarm,
+		deliveries.PlatformIOS, deliveries.StatusErrored, "-routing failure", "later"))
+
+	request := "/api/admin/v1/regions/1/push_deliveries.csv?status=undelivered&platform=ios&kind=alarm&q=routing&until=" + instantParam(testNow)
+	response := f.do(http.MethodGet, request, "")
+	got := csvRows(t, response)
+	if len(got) != matching+2 {
+		t.Fatalf("CSV rows = %d, want %d including header", len(got), matching+2)
+	}
+	wantHeader := "id,kind,platform,status,error_message,token_suffix,alert_push_id,created_at"
+	if strings.Join(got[0], ",") != wantHeader {
+		t.Fatalf("CSV header = %v, want %s", got[0], wantHeader)
+	}
+	for i, row := range got[1 : matching+1] {
+		if row[4] != "'-routing failure" || row[5] != fmt.Sprintf("token%03d", matching-1-i) || row[7] != formatInstant(testNow) {
+			t.Fatalf("unexpected delivery at row %d: %v", i+1, row)
+		}
+	}
+	last := got[len(got)-1]
+	if last[5] != "earlier" || last[7] != formatInstant(earlier) {
+		t.Errorf("earliest delivery should be last, got %v", last)
+	}
+}
+
 func TestAdminDeliveries_Summary(t *testing.T) {
 	t.Parallel()
 	f := newFullAdminFixture(t)

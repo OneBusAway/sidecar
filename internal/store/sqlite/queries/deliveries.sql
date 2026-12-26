@@ -64,7 +64,8 @@ WHERE region_id = sqlc.arg(region_id)
   AND (length(CAST(sqlc.arg(kind) AS TEXT)) = 0 OR kind = CAST(sqlc.arg(kind) AS TEXT))
   AND (length(CAST(sqlc.arg(q) AS TEXT)) = 0 OR instr(lower(error_message), lower(CAST(sqlc.arg(q) AS TEXT))) > 0
        OR instr(lower(token_suffix), lower(CAST(sqlc.arg(q) AS TEXT))) > 0)
-  AND created_at >= sqlc.arg(since) AND created_at <= sqlc.arg(until)
+  AND created_at >= sqlc.arg(since)
+  AND (created_at, id) <= (sqlc.arg(until), CAST(sqlc.arg(until_id) AS INTEGER))
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(max_rows) OFFSET sqlc.arg(skip_rows);
 

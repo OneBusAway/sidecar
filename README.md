@@ -243,6 +243,7 @@ GET    /api/admin/v1/regions/{regionId}/live_activities             Live Activit
 GET    /api/admin/v1/regions/{regionId}/pushes                      every alert's pushes, newest first (needs SIDECAR_GORUSH_URL, like the per-alert routes)
 GET    /api/admin/v1/regions/{regionId}/push_deliveries/summary     push console numbers for a window (since, until, step_seconds)
 GET    /api/admin/v1/regions/{regionId}/push_deliveries             push failure log: status, platform, kind, q filters (token_suffix only)
+GET    /api/admin/v1/regions/{regionId}/push_deliveries.csv         download the filtered failure log
 GET    /api/admin/v1/gateway                                        push gateway health; not region-scoped, any credential (needs SIDECAR_GORUSH_URL)
 GET    /api/admin/v1/regions/{regionId}/api_keys                    region API keys: list with scopes (also POST {name, scopes?} to mint, DELETE .../{keyId} to revoke)
 ```
@@ -352,6 +353,9 @@ is the failure log, newest first, with `X-Total-Count`: `id`, `kind`,
 `platform`, `status`, `error_message`, `token_suffix`, `alert_push_id`,
 `created_at`. `status=undelivered` is failed + errored; `q` is a
 case-insensitive substring of the error or the token suffix.
+Use `GET .../push_deliveries.csv` with the same status, platform, kind,
+search, and time filters to download all matching rows in newest-first
+order. The CSV uses the same columns and shows only the token suffix.
 
 **Gateway health.** With a gorush URL configured, the server probes gorush
 once a minute (`/healthz` for `up`, `/api/stat/app` for the rest), keeps 48

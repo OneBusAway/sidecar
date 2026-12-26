@@ -1,12 +1,14 @@
 package httpapi
 
 import (
+	"encoding/csv"
 	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"time"
 
+	"github.com/OneBusAway/sidecar/internal/csvsafe"
 	"github.com/OneBusAway/sidecar/internal/deliveries"
 )
 
@@ -250,4 +252,54 @@ func (h *adminDeliveriesHandler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	setTotalCount(w, total)
 	writeJSON(w, h.deps.Logger, http.StatusOK, out)
+}
+
+func (h *adminDeliveriesHandler) csv(w http.ResponseWriter, r *http.Request) {
+	region, ok := mustRegion(w, r, h.deps)
+	if !ok {
+		return
+	}
+	f, err := deliveryFilter(r, region.ID)
+	if err != nil {
+		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
+		return
+	}
+	// The first page loads before headers commit, so a store failure can
+	// still return a JSON error. Every page uses the same read snapshot.
+	writer := csv.NewWriter(w)
+	var started bool
+	err = h.deps.Deliveries.ExportSnapshot(r.Context(), f, deliveryLogMaxLimit, func(rows []deliveries.Row) error {
+		if !started {
+			writeCSVHeaders(w, fmt.Sprintf("push-deliveries-%d.csv", region.ID))
+			started = true
+			if writeErr := writer.Write([]string{"id", "kind", "platform", "status", "error_message", "token_suffix", "alert_push_id", "created_at"}); writeErr != nil {
+				return writeErr
+			}
+		}
+		return writeDeliveryCSVPage(writer, rows)
+	})
+	if err != nil {
+		if !started {
+			serverErrorJSON(r.Context(), w, h.deps.Logger, "export deliveries", err)
+			return
+		}
+		h.deps.Logger.Warn("httpapi: write push deliveries csv", "err", err)
+	}
+}
+
+func writeDeliveryCSVPage(writer *csv.Writer, rows []deliveries.Row) error {
+	for _, row := range rows {
+		pushID := ""
+		if row.AlertPushID != nil {
+			pushID = strconv.FormatInt(*row.AlertPushID, 10)
+		}
+		if err := writer.Write([]string{
+			strconv.FormatInt(row.ID, 10), string(row.Kind), string(row.Platform), string(row.Status),
+			csvsafe.Cell(row.ErrorMessage), csvsafe.Cell(row.TokenSuffix), pushID, formatInstant(row.CreatedAt),
+		}); err != nil {
+			return err
+		}
+	}
+	writer.Flush()
+	return writer.Error()
 }
