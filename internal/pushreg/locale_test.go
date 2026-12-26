@@ -34,3 +34,23 @@ func TestNormalizeLocale(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeLocaleKeepsMostSpecificAvailableTranslation(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		tag     string
+		catalog []string
+		want    string
+	}{
+		{"zh-Hant-TW", []string{"zh", "zh-Hans", "zh-Hant"}, "zh-Hant"},
+		{"ZH-hant-tw", []string{"zh-Hant", "zh-Hant-TW"}, "zh-Hant-TW"},
+		{"fil-PH", []string{"tl"}, "tl"},
+		{"fil-PH", []string{"tl", "fil"}, "fil"},
+		{"zh-Hans-CN", []string{"zh-Hant"}, ""},
+		{"fr-CA-u-hc-h12", []string{"fr-CA", "fr"}, "fr-CA"},
+	} {
+		if got := pushreg.NormalizeLocale(tc.tag, tc.catalog); got != tc.want {
+			t.Errorf("NormalizeLocale(%q, %v) = %q; want %q", tc.tag, tc.catalog, got, tc.want)
+		}
+	}
+}
