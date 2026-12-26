@@ -217,6 +217,100 @@ describe('buildPatchPayload', () => {
 		expect('clear_end_time' in payload).toBe(false);
 	});
 
+	it('omits unchanged schedule fields when initial values are supplied', () => {
+		const initial = formValuesFromAlert(
+			alert({
+				start_time: '2026-08-15T21:00:30Z',
+				end_time: '2026-08-15T22:00:45Z',
+			}),
+			KATHMANDU,
+		);
+		const payload = buildPatchPayload(
+			{ ...initial, header: 'Updated header' },
+			KATHMANDU,
+			initial,
+		);
+		expect(payload.header).toBe('Updated header');
+		expect('start_time' in payload).toBe(false);
+		expect('end_time' in payload).toBe(false);
+		expect('clear_end_time' in payload).toBe(false);
+	});
+
+	it('omits unchanged ambiguous fall-back DST times when initial is supplied', () => {
+		// In America/Los_Angeles on 2026-11-01, 01:30 occurs twice (PDT -07:00
+		// at 08:30Z and PST -08:00 at 09:30Z). Omitting unchanged fields keeps
+		// whichever instant and seconds the server already holds.
+		for (const [start, end] of [
+			['2026-11-01T08:30:15Z', '2026-11-01T09:30:45Z'],
+			['2026-11-01T09:10:12Z', '2026-11-01T09:40:50Z'],
+		] as const) {
+			const initial = formValuesFromAlert(
+				alert({ start_time: start, end_time: end }),
+				LA,
+			);
+			const payload = buildPatchPayload({ ...initial }, LA, initial);
+			expect('start_time' in payload).toBe(false);
+			expect('end_time' in payload).toBe(false);
+			expect('clear_end_time' in payload).toBe(false);
+		}
+	});
+
+	it('sends only the modified schedule field when initial is supplied', () => {
+		const initial = formValuesFromAlert(
+			alert({
+				start_time: '2026-08-15T21:00:30Z',
+				end_time: '2026-08-15T22:00:45Z',
+			}),
+			KATHMANDU,
+		);
+
+		const startChanged = buildPatchPayload(
+			{ ...initial, start: '2026-08-16T03:00' },
+			KATHMANDU,
+			initial,
+		);
+		expect(startChanged.start_time).toBe('2026-08-16T03:00:00+05:45');
+		expect('end_time' in startChanged).toBe(false);
+		expect('clear_end_time' in startChanged).toBe(false);
+
+		const endChanged = buildPatchPayload(
+			{ ...initial, end: '2026-08-16T04:00' },
+			KATHMANDU,
+			initial,
+		);
+		expect('start_time' in endChanged).toBe(false);
+		expect(endChanged.end_time).toBe('2026-08-16T04:00:00+05:45');
+		expect('clear_end_time' in endChanged).toBe(false);
+	});
+
+	it('sends clear_end_time when end is cleared or emptied with initial supplied', () => {
+		const initial = formValuesFromAlert(
+			alert({
+				start_time: '2026-08-15T21:00:30Z',
+				end_time: '2026-08-15T22:00:45Z',
+			}),
+			KATHMANDU,
+		);
+
+		const viaCheckbox = buildPatchPayload(
+			{ ...initial, clearEnd: true },
+			KATHMANDU,
+			initial,
+		);
+		expect('start_time' in viaCheckbox).toBe(false);
+		expect('end_time' in viaCheckbox).toBe(false);
+		expect(viaCheckbox.clear_end_time).toBe(true);
+
+		const viaEmpty = buildPatchPayload(
+			{ ...initial, end: '' },
+			KATHMANDU,
+			initial,
+		);
+		expect('start_time' in viaEmpty).toBe(false);
+		expect('end_time' in viaEmpty).toBe(false);
+		expect(viaEmpty.clear_end_time).toBe(true);
+	});
+
 	it.each<['header' | 'description', string, string]>([
 		['header', '   ', ''],
 		['header', ' Detour ', 'Detour'],
@@ -230,15 +324,15 @@ describe('buildPatchPayload', () => {
 });
 
 describe('form prefill round trip', () => {
-	// Loading an alert and saving it untouched must submit the same instants it
-	// was loaded with, TO THE MINUTE (see the seconds case below -- every
-	// fixture here is deliberately on a whole minute, so this says nothing
-	// about seconds and must not be read as if it did). Every case pins the
-	// region zone explicitly, and the comparison is on the absolute instant, so
-	// the host zone cannot influence the result -- including the DST-boundary
-	// case, where the naive wall time and the instant disagree about which
-	// offset applies.
-	it('preserves the instants to the minute across zones and a DST boundary', () => {
+	// Converting prefilled values back through buildPatchPayload without
+	// `initial` exercises the form's fromInstant -> toInstant conversion. Every
+	// fixture here is on a whole minute (the seconds truncation case is tested
+	// below); edit-form saves pass `initial` so unchanged times are omitted
+	// rather than re-converted. Every case pins the region zone explicitly, and
+	// the comparison is on the absolute instant, so the host zone cannot
+	// influence the result -- including the DST-boundary case, where the naive
+	// wall time and the instant disagree about which offset applies.
+	it('preserves whole-minute instants across zones and a DST boundary when re-converted', () => {
 		const cases: [string, string][] = [
 			['2026-08-15T21:00:00Z', KATHMANDU],
 			['2026-01-15T22:00:00Z', LA],
@@ -263,14 +357,12 @@ describe('form prefill round trip', () => {
 		}
 	});
 
-	// The zoned round trip is minute-granular, so a CLI-authored alert with
-	// seconds on it loses them when the SPA saves. This is a decision, not an
-	// accident (see fromInstant's comment): `datetime-local` without `step` is
-	// a minute control, the truncation is at most 59 seconds, and the operator
-	// can see the rounded value in the field before saving. Pinned here so it
-	// cannot become an accident later -- if someone adds `step="1"` and carries
-	// seconds through, this test fails and they have to say so.
-	it('truncates seconds on the zoned round trip, by design', () => {
+	// The zoned picker is minute-granular (`datetime-local` without `step`), so
+	// converting a zoned value back through toInstant (when a field is modified,
+	// or when buildPatchPayload is called without `initial`) emits `:00`
+	// seconds. Unchanged fields on edit are omitted instead (tested above), so
+	// saving other edits leaves the server's original seconds intact.
+	it('truncates seconds when converting zoned form values without initial', () => {
 		const zoned = formValuesFromAlert(
 			alert({ start_time: '2026-08-15T21:00:30Z' }),
 			KATHMANDU,
