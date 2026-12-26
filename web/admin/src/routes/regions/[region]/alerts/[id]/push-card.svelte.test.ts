@@ -237,6 +237,27 @@ describe('the push card', () => {
 		}
 	});
 
+	it('lets a slow status refresh finish before starting another', async () => {
+		vi.useFakeTimers();
+		try {
+			let finish!: () => void;
+			invalidateAllMock.mockImplementationOnce(
+				() =>
+					new Promise<void>((resolve) => {
+						finish = resolve;
+					}),
+			);
+			mount({ pushes: [push({ status: 'sending' })] });
+			await vi.advanceTimersByTimeAsync(9000);
+			expect(invalidateAllMock).toHaveBeenCalledTimes(1);
+			finish();
+			await vi.advanceTimersByTimeAsync(3000);
+			expect(invalidateAllMock).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	// The timer outlives the page unless the effect's cleanup clears it, and a
 	// SPA navigation away from an alert with a live push is exactly when that
 	// happens: the leaked interval would keep re-reading a route nobody is on.
