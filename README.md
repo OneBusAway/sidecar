@@ -697,6 +697,10 @@ its live vehicle ids.
   the weather UI" and have been tested against `403` specifically, so these must
   never be "improved" to a 5xx. An unknown `{regionId}` is still a plain `404`, and a
   failure reading the region from the sidecar's own store is a `500`.
+  Successful forecasts include an `ETag` for the complete response. A client can
+  send it in `If-None-Match` to receive a bodyless `304` when the forecast and
+  region metadata are unchanged. A private cache may store the response and
+  revalidates it before reuse.
 - `GET /api/v1/regions/{regionId}/vehicles?query=` (also `vehicles.json`, which Rails
   served and its redirect preserves) — substring search over the
   region's live vehicle ids. `query` must be between 3 and 64 characters (runes, not
