@@ -3,6 +3,7 @@ package alertpush
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -158,7 +159,7 @@ func (d *Dispatcher) send(ctx context.Context, p Push) {
 			if ctx.Err() != nil {
 				return
 			}
-			log.Warn("alertpush: count audience", "err", err)
+			d.recordAttempt(ctx, log, p.ID, fmt.Errorf("count audience: %w", err))
 			return
 		}
 		if ctx.Err() != nil {
@@ -195,7 +196,7 @@ func (d *Dispatcher) send(ctx context.Context, p Push) {
 			if ctx.Err() != nil {
 				return
 			}
-			log.Warn("alertpush: list audience", "err", listErr)
+			d.recordAttempt(ctx, log, p.ID, fmt.Errorf("list audience: %w", listErr))
 			return
 		}
 		if ctx.Err() != nil {
