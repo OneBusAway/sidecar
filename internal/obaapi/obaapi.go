@@ -89,9 +89,12 @@ type StopArrivalsQuery struct {
 // StopArrival is one arrivalsAndDepartures entry (design spec §2.4a). Times
 // are epoch ms with 0 meaning absent. HasIdentity reports whether all five
 // visit-identity fields (StopID, TripID, RouteID, ServiceDate, StopSequence)
-// were present and well-typed upstream: the SDK zero-fills absent fields, and
-// StopSequence 0 is a real value (the trip's first stop), so presence has to
-// travel separately (design spec §2.4).
+// were present and well-typed upstream AND the three string identifiers
+// (StopID, TripID, RouteID) are non-empty: the SDK zero-fills absent fields,
+// and StopSequence 0 is a real value (the trip's first stop), so identity
+// validity has to travel separately. Entries with incomplete or invalid visit
+// identities carry HasIdentity=false so callers keep them independent rather
+// than falsely deduplicating distinct arrivals (design spec §2.4).
 type StopArrival struct {
 	StopID       string
 	TripID       string

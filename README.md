@@ -1260,8 +1260,10 @@ translations, surveys, or questions to unrelated content -- and nothing
 from the document is written. Imported alerts, studies, and surveys record
 when they were imported (`imported_at`); a row imported by a binary older
 than that column is recognized by the `created_at` the export carries
-verbatim and stamped on the next run. `--dry-run` runs the same checks, including that the
-region exists, without writing. The region itself must already be present
+verbatim and stamped on the next run. `--dry-run` executes the full import
+inside a rolled-back transaction — exercising document validation, region
+existence, existing-row conflicts, and database constraints against the current
+database state without committing. The region itself must already be present
 (`sidecar-admin region sync`); alarms and Live Activities are deliberately
 not part of the document -- OBACloud keeps firing the ones it owns until
 they expire.

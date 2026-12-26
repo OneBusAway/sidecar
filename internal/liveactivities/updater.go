@@ -180,8 +180,9 @@ func (u *Updater) check(ctx context.Context, la LiveActivity, lookup regionLooku
 		return
 	}
 	if err != nil {
-		// Spec §6.3 step 2: OBA/network errors count towards ending an
-		// activity that cannot be updated.
+		// Spec §6.3 step 2: OBA/network errors count, unlike the alarm
+		// scheduler -- a Live Activity that cannot be updated is worthless
+		// and three minutes is the cutoff. Don't "fix" this to match alarms.
 		u.countFailure(ctx, la, "fetch failed")
 		return
 	}
