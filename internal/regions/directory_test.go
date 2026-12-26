@@ -535,3 +535,29 @@ func TestFetch_LogsSkippedEntries(t *testing.T) {
 		}
 	}
 }
+
+func TestFetchDistinguishesDirectoryFailuresFromAnEmptyList(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		body    string
+		wantErr bool
+	}{
+		{"upstream error with list", `{"code":503,"text":"unavailable","data":{"list":[]}}`, true},
+		{"missing list", `{"code":200,"data":{}}`, true},
+		{"null list", `{"code":200,"data":{"list":null}}`, true},
+		{"null document", `null`, true},
+		{"empty directory", `{"code":200,"data":{"list":[]}}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			rows, err := regions.NewClient(srv.URL, testOptions()).Fetch(t.Context())
+			if (err != nil) != tc.wantErr || len(rows) != 0 {
+				t.Errorf("Fetch returned %v, %v; want zero regions and error=%v", rows, err, tc.wantErr)
+			}
+		})
+	}
+}

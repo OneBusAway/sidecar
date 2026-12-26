@@ -99,6 +99,7 @@ func NewClient(url string, opts ClientOptions) *Client {
 // info, ...) that this type does not name; encoding/json ignores unknown
 // fields by default, so they are dropped harmlessly.
 type directoryResponse struct {
+	Code *int `json:"code"`
 	Data struct {
 		List []json.RawMessage `json:"list"`
 	} `json:"data"`
@@ -163,6 +164,13 @@ func (c *Client) Fetch(ctx context.Context) ([]Region, error) {
 	var doc directoryResponse
 	if err := json.Unmarshal(body, &doc); err != nil {
 		return nil, fmt.Errorf("regions: decode response from %s: %w", c.url, err)
+	}
+
+	if doc.Code != nil && *doc.Code != http.StatusOK {
+		return nil, fmt.Errorf("regions: directory %s returned code %d", c.url, *doc.Code)
+	}
+	if doc.Data.List == nil {
+		return nil, fmt.Errorf("regions: directory %s is missing data.list", c.url)
 	}
 
 	if len(doc.Data.List) > c.opts.MaxEntries {
