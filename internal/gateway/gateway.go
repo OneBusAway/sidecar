@@ -59,10 +59,10 @@ type Probe struct {
 // use.
 type Repository interface {
 	RecordProbe(ctx context.Context, p Probe) error
-	// LatestProbe returns the newest probe; false when there is none.
-	LatestProbe(ctx context.Context) (Probe, bool, error)
-	// Uptime counts the probes at or after since, and how many were up.
-	Uptime(ctx context.Context, since time.Time) (up, total int64, err error)
+	// LatestProbe returns the newest probe at or before through; false when there is none.
+	LatestProbe(ctx context.Context, through time.Time) (Probe, bool, error)
+	// Uptime counts the probes from since through the specified end time, inclusive, and how many were up.
+	Uptime(ctx context.Context, since, through time.Time) (up, total int64, err error)
 	// PruneProbes deletes probes before cutoff.
 	PruneProbes(ctx context.Context, cutoff time.Time) (int64, error)
 }

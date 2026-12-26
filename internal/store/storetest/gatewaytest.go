@@ -17,7 +17,7 @@ func RunGatewayRepository(t *testing.T, newStore func(*testing.T) gateway.Reposi
 
 func testGatewayLatestUptimePrune(t *testing.T, repo gateway.Repository) {
 	ctx := context.Background()
-	if _, ok, err := repo.LatestProbe(ctx); err != nil || ok {
+	if _, ok, err := repo.LatestProbe(ctx, base); err != nil || ok {
 		t.Fatalf("LatestProbe on an empty store = %v, %v; want none", ok, err)
 	}
 	stats := gateway.Stats{BusyWorkers: 1, QueueUsage: 2, IOSSuccess: 3, IOSError: 4, AndroidSuccess: 5, AndroidError: 6}
@@ -31,11 +31,11 @@ func testGatewayLatestUptimePrune(t *testing.T, repo gateway.Repository) {
 			t.Fatalf("RecordProbe: %v", err)
 		}
 	}
-	latest, ok, err := repo.LatestProbe(ctx)
+	latest, ok, err := repo.LatestProbe(ctx, base)
 	if err != nil || !ok || !latest.CheckedAt.Equal(base) || !latest.Up || latest.Stats == nil || *latest.Stats != stats {
 		t.Fatalf("LatestProbe = %+v, %v, %v", latest, ok, err)
 	}
-	up, total, err := repo.Uptime(ctx, base.Add(-24*time.Hour))
+	up, total, err := repo.Uptime(ctx, base.Add(-24*time.Hour), base)
 	if err != nil || up != 2 || total != 3 {
 		t.Fatalf("Uptime(24h) = %d/%d, %v; want 2/3", up, total, err)
 	}
@@ -43,14 +43,14 @@ func testGatewayLatestUptimePrune(t *testing.T, repo gateway.Repository) {
 	if err != nil || n != 1 {
 		t.Fatalf("PruneProbes = %d, %v; want 1", n, err)
 	}
-	if _, total, err = repo.Uptime(ctx, base.Add(-100*time.Hour)); err != nil || total != 3 {
+	if _, total, err = repo.Uptime(ctx, base.Add(-100*time.Hour), base); err != nil || total != 3 {
 		t.Errorf("probes left = %d, %v; want 3", total, err)
 	}
 	// A probe without stats reads back without them.
 	if err = repo.RecordProbe(ctx, gateway.Probe{CheckedAt: base.Add(time.Minute), Up: true}); err != nil {
 		t.Fatal(err)
 	}
-	if latest, _, err = repo.LatestProbe(ctx); err != nil || latest.Stats != nil {
+	if latest, _, err = repo.LatestProbe(ctx, base.Add(time.Minute)); err != nil || latest.Stats != nil {
 		t.Errorf("stats = %+v, %v; want nil", latest.Stats, err)
 	}
 }

@@ -45,12 +45,12 @@ type adminGatewayHandler struct {
 func (h *adminGatewayHandler) get(w http.ResponseWriter, r *http.Request) {
 	now := h.deps.Now()
 	var out gatewayJSON
-	probe, ok, err := h.deps.Gateway.LatestProbe(r.Context())
+	probe, ok, err := h.deps.Gateway.LatestProbe(r.Context(), now)
 	if err != nil {
 		serverErrorJSON(r.Context(), w, h.deps.Logger, "latest gateway probe", err)
 		return
 	}
-	up, total, err := h.deps.Gateway.Uptime(r.Context(), now.Add(-24*time.Hour))
+	up, total, err := h.deps.Gateway.Uptime(r.Context(), now.Add(-24*time.Hour), now)
 	if err != nil {
 		serverErrorJSON(r.Context(), w, h.deps.Logger, "gateway uptime", err)
 		return
