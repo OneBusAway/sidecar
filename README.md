@@ -119,7 +119,7 @@ sidecar-admin survey  create --study N --file <path|->
                        edit ID --file <path|->
                        delete ID
                        responses ID        # long-format CSV, one row per answer
-sidecar-admin ghostbus export --region N [--since RFC3339]   # CSV, one row per report
+sidecar-admin ghostbus export --region N [--since RFC3339] [--before RFC3339]   # CSV, one row per report
 sidecar-admin key     create --region N --name S [--scope push]  # prints the raw key once
                        list   --region N | --minted-by-principal N
                        revoke --region N --id N
@@ -613,14 +613,17 @@ details lookup that never succeeds, just leaves the report's snapshot
 
 ```sh
 ./bin/sidecar-admin --db ./sidecar.db ghostbus export --region 1 \
-  --since 2026-09-01T00:00:00-07:00 > reports.csv
+  --since 2026-09-01T00:00:00-07:00 --before 2026-10-01T00:00:00-07:00 > reports.csv
 ```
 
 `ghostbus export` writes CSV to stdout, one row per report, with columns for
 the report itself, its trip/route/stop display fields, and the snapshot
 (vehicle position, distance from stop, trip phase, and the raw snapshot
-JSON). `--since` is optional and, like every other CLI instant in this repo,
-requires an explicit UTC offset. Rider-sourced and GTFS-derived cells go
+JSON). Use optional `--since` and `--before` bounds to export reports created
+at or after the start and strictly before the end. Supply RFC 3339 timestamps
+with explicit UTC offsets. The admin JSON and CSV routes accept the same
+bounds as `since` and `before` query parameters. CSV per-trip counts reflect
+the selected window. Rider-sourced and GTFS-derived cells go
 through the same formula-injection guard as `survey responses`: a leading
 apostrophe when a cell would otherwise open with `=`, `+`, `-`, `@`, a tab,
 or a carriage return (or a full-width/small-form variant, after any leading

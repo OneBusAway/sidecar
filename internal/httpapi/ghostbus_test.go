@@ -61,10 +61,10 @@ func (f *fakeGhostBusRepo) MarkSnapshotUnavailable(context.Context, int64, time.
 func (f *fakeGhostBusRepo) RecordSnapshotFailure(context.Context, int64, time.Time) (int64, error) {
 	panic("not used by handler tests")
 }
-func (f *fakeGhostBusRepo) ListForExport(context.Context, int64, int64) ([]ghostbus.Report, error) {
+func (f *fakeGhostBusRepo) ListForExport(context.Context, int64, ghostbus.ExportWindow) ([]ghostbus.Report, error) {
 	panic("not used by handler tests")
 }
-func (f *fakeGhostBusRepo) ListForExportPage(context.Context, int64, int64, int64, int) ([]ghostbus.Report, error) {
+func (f *fakeGhostBusRepo) ListForExportPage(context.Context, int64, ghostbus.ExportWindow, int64, int) ([]ghostbus.Report, error) {
 	return nil, nil
 }
 func (f *fakeGhostBusRepo) ExportSnapshot(context.Context, int64, int64, func(map[ghostbus.TripKey]int, func(int64, int) ([]ghostbus.Report, error)) error) error {
@@ -776,4 +776,8 @@ func TestGhostBusCreate_RejectsImpreciseFloatServiceDate(t *testing.T) {
 	if len(repo.created) != 0 {
 		t.Fatalf("created = %v, want 0 rows stored", repo.created)
 	}
+}
+
+func (f *fakeGhostBusRepo) ExportWindowSnapshot(context.Context, int64, ghostbus.ExportWindow, func(map[ghostbus.TripKey]int, func(int64, int) ([]ghostbus.Report, error)) error) error {
+	panic("not used by handler tests")
 }

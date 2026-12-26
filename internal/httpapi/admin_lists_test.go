@@ -137,17 +137,17 @@ type pagedGhostBus struct {
 	rec *pageRecorder
 }
 
-func (g pagedGhostBus) ListForExport(context.Context, int64, int64) ([]ghostbus.Report, error) {
+func (g pagedGhostBus) ListForExport(context.Context, int64, ghostbus.ExportWindow) ([]ghostbus.Report, error) {
 	panic("the CSV export must page, not load every report")
 }
 
-func (g pagedGhostBus) ListForExportPage(ctx context.Context, region, since, after int64, limit int) ([]ghostbus.Report, error) {
+func (g pagedGhostBus) ListForExportPage(ctx context.Context, region int64, window ghostbus.ExportWindow, after int64, limit int) ([]ghostbus.Report, error) {
 	g.rec.saw(limit)
-	return g.Repository.ListForExportPage(ctx, region, since, after, limit)
+	return g.Repository.ListForExportPage(ctx, region, window, after, limit)
 }
 
-func (g pagedGhostBus) ExportSnapshot(ctx context.Context, region, since int64, fn func(map[ghostbus.TripKey]int, func(int64, int) ([]ghostbus.Report, error)) error) error {
-	return g.Repository.ExportSnapshot(ctx, region, since, func(counts map[ghostbus.TripKey]int, nextPage func(int64, int) ([]ghostbus.Report, error)) error {
+func (g pagedGhostBus) ExportWindowSnapshot(ctx context.Context, region int64, window ghostbus.ExportWindow, fn func(map[ghostbus.TripKey]int, func(int64, int) ([]ghostbus.Report, error)) error) error {
+	return g.Repository.ExportWindowSnapshot(ctx, region, window, func(counts map[ghostbus.TripKey]int, nextPage func(int64, int) ([]ghostbus.Report, error)) error {
 		return fn(counts, func(afterID int64, limit int) ([]ghostbus.Report, error) {
 			g.rec.saw(limit)
 			return nextPage(afterID, limit)
