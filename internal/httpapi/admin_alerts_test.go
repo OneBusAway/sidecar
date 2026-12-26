@@ -415,8 +415,8 @@ func TestAdminRoutes_EveryRouteRequiresAPrincipal(t *testing.T) {
 	// route registered without requirePrincipal would ship open with every
 	// test in this file still green.
 	routes := adminRoutes(f.deps)
-	if want := 48; len(routes) != want {
-		t.Errorf("admin route table has %d routes, want %d (3 session + 9 alerts + 3 regions + 5 pushes + 3 api_keys + 10 surveys + 3 responses + 3 ghost bus reports + 2 alarms + 2 push registrations + 1 live activities + 3 push deliveries + 1 gateway)",
+	if want := 49; len(routes) != want {
+		t.Errorf("admin route table has %d routes, want %d (3 session + 9 alerts + 3 regions + 5 pushes + 3 api_keys + 10 surveys + 3 responses + 3 ghost bus reports + 2 alarms + 2 push registrations + 1 live activities + 3 push deliveries + 2 gateway)",
 			len(routes), want)
 	}
 
@@ -1816,6 +1816,10 @@ func (failingGateway) LatestProbe(context.Context, time.Time) (gateway.Probe, bo
 }
 func (failingGateway) Uptime(context.Context, time.Time, time.Time) (int64, int64, error) {
 	return 0, 0, errStoreBroken
+}
+
+func (failingGateway) Availability(context.Context, time.Time, time.Time, time.Duration) ([]gateway.AvailabilityBucket, error) {
+	return nil, errStoreBroken
 }
 
 // failingDeliveries fails every console read.

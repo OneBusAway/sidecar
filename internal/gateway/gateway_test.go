@@ -38,6 +38,9 @@ func (m *memRepo) LatestProbe(context.Context, time.Time) (gateway.Probe, bool, 
 func (m *memRepo) Uptime(context.Context, time.Time, time.Time) (int64, int64, error) {
 	return 0, 0, nil
 }
+func (m *memRepo) Availability(context.Context, time.Time, time.Time, time.Duration) ([]gateway.AvailabilityBucket, error) {
+	return nil, nil
+}
 func (m *memRepo) PruneProbes(_ context.Context, before time.Time) (int64, error) {
 	m.prunedTo = before
 	return 0, nil

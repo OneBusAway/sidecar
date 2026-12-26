@@ -273,6 +273,15 @@ func isUniqueViolation(err error, constraint string) bool {
 	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: "+constraint)
 }
 
+// ceilUnixSecond returns the first epoch second at or after t.
+func ceilUnixSecond(t time.Time) int64 {
+	second := t.Unix()
+	if t.Nanosecond() != 0 {
+		second++
+	}
+	return second
+}
+
 // unixToTime converts a stored epoch-seconds value to an absolute instant in
 // UTC. Skipping .UTC() here would attach the machine's local zone to every
 // value read from the database.

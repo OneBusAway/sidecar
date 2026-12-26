@@ -69,6 +69,24 @@ func (r *gatewayRepo) Uptime(ctx context.Context, since, through time.Time) (up,
 	return row.UpCount, row.Total, nil
 }
 
+func (r *gatewayRepo) Availability(ctx context.Context, since, until time.Time, step time.Duration) ([]gateway.AvailabilityBucket, error) {
+	seconds := int64(step / time.Second)
+	if seconds < 1 {
+		return nil, fmt.Errorf("sqlite: gateway availability: step %s is under a second", step)
+	}
+	rows, err := r.q.GatewayAvailability(ctx, gen.GatewayAvailabilityParams{
+		Anchor: since.Unix(), Since: ceilUnixSecond(since), Until: ceilUnixSecond(until), StepSeconds: seconds,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: gateway availability: %w", err)
+	}
+	out := make([]gateway.AvailabilityBucket, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, gateway.AvailabilityBucket{Index: row.BucketIndex, Up: row.UpCount, Total: row.Total})
+	}
+	return out, nil
+}
+
 func (r *gatewayRepo) PruneProbes(ctx context.Context, cutoff time.Time) (int64, error) {
 	n, err := r.q.PruneGatewayProbes(ctx, cutoff.Unix())
 	if err != nil {

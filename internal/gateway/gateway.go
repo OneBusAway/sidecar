@@ -55,6 +55,13 @@ type Probe struct {
 	Stats     *Stats
 }
 
+// AvailabilityBucket counts observed probe outcomes within one interval.
+type AvailabilityBucket struct {
+	Index int64
+	Up    int64
+	Total int64
+}
+
 // Repository stores probe results. Implementations are safe for concurrent
 // use.
 type Repository interface {
@@ -63,6 +70,9 @@ type Repository interface {
 	LatestProbe(ctx context.Context, through time.Time) (Probe, bool, error)
 	// Uptime counts the probes from since through the specified end time, inclusive, and how many were up.
 	Uptime(ctx context.Context, since, through time.Time) (up, total int64, err error)
+	// Availability counts the probes in [since, until), grouped into intervals
+	// of step seconds starting at since's Unix second. Empty intervals are omitted.
+	Availability(ctx context.Context, since, until time.Time, step time.Duration) ([]AvailabilityBucket, error)
 	// PruneProbes deletes probes before cutoff.
 	PruneProbes(ctx context.Context, cutoff time.Time) (int64, error)
 }

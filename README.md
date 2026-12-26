@@ -245,6 +245,7 @@ GET    /api/admin/v1/regions/{regionId}/push_deliveries/summary     push console
 GET    /api/admin/v1/regions/{regionId}/push_deliveries             push failure log: status, platform, kind, q filters (token_suffix only)
 GET    /api/admin/v1/regions/{regionId}/push_deliveries.csv         download the filtered failure log
 GET    /api/admin/v1/gateway                                        push gateway health; not region-scoped, any credential (needs SIDECAR_GORUSH_URL)
+GET    /api/admin/v1/gateway/history                                gateway availability by time interval
 GET    /api/admin/v1/regions/{regionId}/api_keys                    region API keys: list with scopes (also POST {name, scopes?} to mint, DELETE .../{keyId} to revoke)
 ```
 
@@ -367,6 +368,14 @@ probe is more than five minutes old, which means the prober stopped. The
 totals are gorush's process-wide counters across every region this server
 serves, so only an operator or the service principal sees them; a region
 key gets `"totals": null`.
+
+Gateway history reports the number of observed probes and their success
+ratio for each interval. A bucket with zero probes has `uptime: null`;
+one with only failed probes has `uptime: 0`. The default covers the last
+24 hours in five-minute buckets. Optional `since` and `until` are explicit
+RFC 3339 instants delimiting a half-open window of at most 48 hours, and
+`step_seconds` controls the bucket width with a minimum of 60 seconds.
+The response contains only health observations and aggregate counts.
 
 **Alerts with translations.** `GET .../alerts?include=translations` fills each
 alert's `translations` exactly as `GET .../alerts/{id}` does, from one bulk

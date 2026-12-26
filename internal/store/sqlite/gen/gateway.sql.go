@@ -10,6 +10,56 @@ import (
 	"database/sql"
 )
 
+const gatewayAvailability = `-- name: GatewayAvailability :many
+SELECT CAST((checked_at - CAST(?1 AS INTEGER)) / ?2 AS INTEGER) AS bucket_index,
+       CAST(SUM(CASE WHEN up THEN 1 ELSE 0 END) AS INTEGER) AS up_count,
+       COUNT(*) AS total
+FROM gateway_probes
+WHERE checked_at >= ?3 AND checked_at < ?4
+GROUP BY bucket_index
+`
+
+type GatewayAvailabilityParams struct {
+	Anchor      int64
+	StepSeconds int64
+	Since       int64
+	Until       int64
+}
+
+type GatewayAvailabilityRow struct {
+	BucketIndex int64
+	UpCount     int64
+	Total       int64
+}
+
+func (q *Queries) GatewayAvailability(ctx context.Context, arg GatewayAvailabilityParams) ([]GatewayAvailabilityRow, error) {
+	rows, err := q.db.QueryContext(ctx, gatewayAvailability,
+		arg.Anchor,
+		arg.StepSeconds,
+		arg.Since,
+		arg.Until,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GatewayAvailabilityRow{}
+	for rows.Next() {
+		var i GatewayAvailabilityRow
+		if err := rows.Scan(&i.BucketIndex, &i.UpCount, &i.Total); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const gatewayUptime = `-- name: GatewayUptime :one
 SELECT CAST(COALESCE(SUM(CASE WHEN up THEN 1 ELSE 0 END), 0) AS INTEGER) AS up_count, COUNT(*) AS total
 FROM gateway_probes WHERE checked_at >= ?1 AND checked_at <= ?2

@@ -1,7 +1,10 @@
 package httpapi
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/OneBusAway/sidecar/internal/gateway"
@@ -72,6 +75,93 @@ func (h *adminGatewayHandler) get(w http.ResponseWriter, r *http.Request) {
 		out.Totals = nil
 	}
 	writeJSON(w, h.deps.Logger, http.StatusOK, out)
+}
+
+type gatewayHistoryPoint struct {
+	T      string   `json:"t"`
+	Probes int64    `json:"probes"`
+	Uptime *float64 `json:"uptime"`
+}
+
+type gatewayHistoryJSON struct {
+	Since       string                `json:"since"`
+	Until       string                `json:"until"`
+	StepSeconds int64                 `json:"step_seconds"`
+	Buckets     []gatewayHistoryPoint `json:"buckets"`
+}
+
+func gatewayHistoryWindow(r *http.Request, now time.Time) (since, until time.Time, err error) {
+	start, err := optionalInstant(r, "since")
+	if err != nil {
+		return since, until, err
+	}
+	end, err := optionalInstant(r, "until")
+	if err != nil {
+		return since, until, err
+	}
+	until = now.UTC()
+	if end != nil {
+		until = *end
+	}
+	since = until.Add(-24 * time.Hour)
+	if start != nil {
+		since = *start
+	}
+	switch {
+	case until.After(now):
+		return since, until, errors.New("until must be at or before the current time")
+	case !since.Before(until):
+		return since, until, errors.New("since must be before until")
+	case until.Sub(since) > gateway.Retention:
+		return since, until, errors.New("gateway history may span at most 48 hours")
+	}
+	return since, until, nil
+}
+
+func gatewayHistoryStep(r *http.Request) (time.Duration, error) {
+	raw := r.URL.Query().Get("step_seconds")
+	if raw == "" {
+		return 5 * time.Minute, nil
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	minSeconds, maxSeconds := int64(gateway.Interval/time.Second), int64(gateway.Retention/time.Second)
+	if err != nil || n < minSeconds || n > maxSeconds {
+		return 0, fmt.Errorf("step_seconds must be an integer from %d to %d", minSeconds, maxSeconds)
+	}
+	return time.Duration(n) * time.Second, nil
+}
+
+// history handles GET /api/admin/v1/gateway/history.
+func (h *adminGatewayHandler) history(w http.ResponseWriter, r *http.Request) {
+	since, until, err := gatewayHistoryWindow(r, h.deps.Now())
+	if err != nil {
+		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
+		return
+	}
+	step, err := gatewayHistoryStep(r)
+	if err != nil {
+		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
+		return
+	}
+	observed, err := h.deps.Gateway.Availability(r.Context(), since, until, step)
+	if err != nil {
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "gateway availability history", err)
+		return
+	}
+	start := since.Truncate(time.Second)
+	points := make([]gatewayHistoryPoint, 0, int(until.Sub(start)/step)+1)
+	for tick := start; tick.Before(until); tick = tick.Add(step) {
+		points = append(points, gatewayHistoryPoint{T: formatInstant(tick)})
+	}
+	for _, bucket := range observed {
+		rate := float64(bucket.Up) / float64(bucket.Total)
+		points[bucket.Index].Probes = bucket.Total
+		points[bucket.Index].Uptime = &rate
+	}
+	writeJSON(w, h.deps.Logger, http.StatusOK, gatewayHistoryJSON{
+		Since: since.Format(time.RFC3339Nano), Until: until.Format(time.RFC3339Nano),
+		StepSeconds: int64(step / time.Second), Buckets: points,
+	})
 }
 
 // fillLiveProbe copies a fresh probe's facts into the response.

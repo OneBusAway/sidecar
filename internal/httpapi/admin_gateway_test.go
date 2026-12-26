@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"testing"
 	"time"
 
@@ -47,6 +48,64 @@ func TestAdminGateway_Health(t *testing.T) {
 	assertKeys(t, "totals", totals, []string{"ios_success", "ios_error", "android_success", "android_error"})
 	if totals["ios_success"] != float64(80) || totals["ios_error"] != float64(2) || totals["android_success"] != float64(65) || totals["android_error"] != float64(3) {
 		t.Errorf("totals = %v", totals)
+	}
+}
+
+func TestAdminGateway_AvailabilityHistory(t *testing.T) {
+	t.Parallel()
+	f := newFullAdminFixture(t)
+	start := testNow.Add(-15 * time.Minute)
+	for _, p := range []gateway.Probe{
+		{CheckedAt: start, Up: true},
+		{CheckedAt: start.Add(time.Minute), Up: true},
+		{CheckedAt: start.Add(3 * time.Minute), Up: false},
+		{CheckedAt: start.Add(11 * time.Minute), Up: false},
+		{CheckedAt: testNow, Up: true},
+	} {
+		f.seedProbe(t, p)
+	}
+	query := url.Values{
+		"since":        {start.Add(500 * time.Millisecond).Format(time.RFC3339Nano)},
+		"until":        {testNow.Format(time.RFC3339)},
+		"step_seconds": {"300"},
+	}
+	path := "/api/admin/v1/gateway/history?" + query.Encode()
+	regionKey := "Bearer " + f.mintRegionKey(t, regionPuget)
+	body := object(t, sendBearer(f.handler, http.MethodGet, path, "", regionKey), http.StatusOK)
+	got := objectsOf(t, body["buckets"])
+	if len(got) != 3 {
+		t.Fatalf("gateway history = %v, want three five-minute buckets", got)
+	}
+	want := []struct {
+		probes float64
+		uptime any
+	}{
+		{probes: 2, uptime: float64(0.5)},
+		{probes: 0, uptime: nil},
+		{probes: 1, uptime: float64(0)},
+	}
+	for i, bucket := range got {
+		assertKeys(t, "gateway bucket", bucket, []string{"t", "probes", "uptime"})
+		if bucket["t"] != formatInstant(start.Add(time.Duration(i)*5*time.Minute)) ||
+			bucket["probes"] != want[i].probes || bucket["uptime"] != want[i].uptime {
+			t.Errorf("bucket %d = %v, want %+v", i, bucket, want[i])
+		}
+	}
+}
+
+func TestAdminGateway_AvailabilityHistoryValidatesWindow(t *testing.T) {
+	t.Parallel()
+	f := newFullAdminFixture(t)
+	const path = "/api/admin/v1/gateway/history"
+	for _, query := range []string{
+		"since=2026-08-11T11:00:00",
+		"since=" + instantParam(testNow.Add(-49*time.Hour)),
+		"until=" + instantParam(testNow.Add(time.Second)),
+		"step_seconds=59",
+	} {
+		if rec := f.do(http.MethodGet, path+"?"+query, ""); rec.Code != http.StatusBadRequest {
+			t.Errorf("invalid history window %s returned %d, want 400", query, rec.Code)
+		}
 	}
 }
 

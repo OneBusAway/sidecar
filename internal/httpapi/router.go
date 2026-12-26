@@ -656,6 +656,7 @@ func adminRoutes(deps Deps) []adminRoute {
 		gatewayAdmin := &adminGatewayHandler{deps: deps}
 		routes = append(routes,
 			adminRoute{"GET /api/admin/v1/gateway", gatewayAdmin.get, anyCredential, scopeNone},
+			adminRoute{"GET /api/admin/v1/gateway/history", gatewayAdmin.history, anyCredential, scopeNone},
 		)
 	}
 
