@@ -610,6 +610,7 @@ var tenancyFixtures = map[string]tenancySpec{
 	// the collection-empty shape or the default zero value.
 	"GET /api/admin/v1/regions/{regionId}/ghost_bus_reports":            {wantEmptyList: true},
 	"GET /api/admin/v1/regions/{regionId}/ghost_bus_reports.csv":        {wantEmptyCSV: true},
+	"GET /api/admin/v1/regions/{regionId}/ghost_bus_trip_counts":        {wantEmptyList: true},
 	"GET /api/admin/v1/regions/{regionId}/ghost_bus_reports/{publicId}": {},
 
 	// Alarms are read-only, like responses and ghost bus reports above: no
