@@ -317,6 +317,11 @@ the same rows, newest created first: `id`, `route_short_name`,
 `trip_headsign`, `stop_id`, `last_pushed_at` (null until the first push),
 `consecutive_failures`, `apns_sandbox`, `expires_at`, `created_at`. Neither
 the ActivityKit push token nor the activity id is ever included.
+Use `state=stale` or `state=failing` to list devices in that summary
+category. `apns_environment=sandbox` or `apns_environment=production`
+filters the registration flag in the same way as the summary. Filters apply
+before pagination. `X-Total-Count` counts the matching rows and the
+summary continues to describe all unexpired Live Activities in the region.
 
 **Registration activity.** `GET .../push_registrations/count?include=activity`
 adds counts of devices last seen up to 7 days, over 7 through 30 days,

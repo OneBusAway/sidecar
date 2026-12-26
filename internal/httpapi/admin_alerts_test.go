@@ -1849,8 +1849,8 @@ func (scopedRegions) Get(_ context.Context, id int64) (regions.Region, error) {
 // rider-facing and updater methods are never reached by the sweep.
 type failingLiveActivities struct{ liveactivities.Repository }
 
-func (failingLiveActivities) SnapshotWithActive(context.Context, int64, time.Time, time.Time, int, int) (liveactivities.Snapshot, []liveactivities.LiveActivity, error) {
-	return liveactivities.Snapshot{}, nil, errStoreBroken
+func (failingLiveActivities) SnapshotWithActive(context.Context, int64, time.Time, time.Time, liveactivities.ActivePageRequest) (liveactivities.ActivePage, error) {
+	return liveactivities.ActivePage{}, errStoreBroken
 }
 
 // failingGateway fails every read.

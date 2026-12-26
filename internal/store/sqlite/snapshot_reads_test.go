@@ -221,9 +221,9 @@ func TestSnapshotPairedMethods(t *testing.T) {
 	}, base); err != nil {
 		t.Fatal(err)
 	}
-	snap, active, err := la.SnapshotWithActive(ctx, 1, base, base.Add(-time.Minute), 10, 0)
-	if err != nil || snap.Active != 1 || len(active) != 1 {
-		t.Fatalf("SnapshotWithActive = (%+v, %d, %v)", snap, len(active), err)
+	page, err := la.SnapshotWithActive(ctx, 1, base, base.Add(-time.Minute), liveactivities.ActivePageRequest{Limit: 10})
+	if err != nil || page.Snapshot.Active != 1 || len(page.Activities) != 1 {
+		t.Fatalf("SnapshotWithActive = (%+v, %v)", page, err)
 	}
 
 	// Alarms
