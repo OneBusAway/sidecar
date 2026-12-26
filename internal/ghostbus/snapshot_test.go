@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -354,11 +356,77 @@ func TestSnapshotSchedulerPassesReportIdentity(t *testing.T) {
 	want := obaapi.TripDetailsQuery{
 		TripID:      rep.TripIdentifier,
 		ServiceDate: rep.ServiceDate,
+		VehicleID:   rep.VehicleIdentifier,
 		RouteID:     rep.RouteIdentifier,
 		StopID:      rep.StopIdentifier,
 	}
 	if got != want {
 		t.Errorf("query = %+v; want %+v", got, want)
+	}
+}
+
+type snapshotTransport func(*http.Request) (*http.Response, error)
+
+func (f snapshotTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestSnapshotSchedulerKeepsReportedVehicleIdentity(t *testing.T) {
+	t.Parallel()
+	const reported = "2_coach_42"
+	const other = "1_coach_42"
+	for _, tc := range []struct {
+		name, reportVehicleID string
+		upstreamIgnoresFilter bool
+		wantVehicleID         string
+	}{
+		{name: "two vehicles on the same trip", reportVehicleID: reported, wantVehicleID: reported},
+		{name: "upstream ignores vehicle filter", reportVehicleID: reported, upstreamIgnoresFilter: true},
+		{name: "report does not identify a vehicle", wantVehicleID: other},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			report := snapFixture(42, snapTestRegionID)
+			report.VehicleIdentifier = tc.reportVehicleID
+			repo := &fakeSnapRepo{reports: []Report{report}}
+			region := snapTestRegion
+			region.OBABaseURL = "https://oba.example/"
+			client := &http.Client{Transport: snapshotTransport(func(req *http.Request) (*http.Response, error) {
+				filter := req.URL.Query().Get("vehicleId")
+				if filter != tc.reportVehicleID {
+					t.Errorf("vehicleId = %q, want %q", filter, tc.reportVehicleID)
+				}
+				vehicle := other
+				if filter == reported && !tc.upstreamIgnoresFilter {
+					vehicle = reported
+				}
+				body := fmt.Sprintf(`{"code":200,"currentTime":1700000000000,"data":{"entry":{"tripId":%q,
+					"status":{"vehicleId":%q,"position":{"lat":47,"lon":-122}}}}}`, report.TripIdentifier, vehicle)
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})}
+			logger := slog.New(slog.DiscardHandler)
+			s := SnapshotScheduler{
+				Repo: repo, Regions: &fakeSnapRegions{fn: func(context.Context, int64) (regions.Region, error) { return region, nil }},
+				OBA: obaapi.New("test-key", client, logger), Logger: logger, Now: func() time.Time { return snapBase },
+			}
+
+			s.CheckAll(t.Context())
+			captured := repo.callsOf("captured")
+			if len(captured) != 1 {
+				t.Fatalf("captured %d snapshots, want 1", len(captured))
+			}
+			var snapshot struct {
+				Status map[string]any `json:"status"`
+			}
+			if err := json.Unmarshal([]byte(captured[0].snapshotJSON), &snapshot); err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantVehicleID == "" {
+				if len(snapshot.Status) != 0 {
+					t.Errorf("status = %v, want no details for a different vehicle", snapshot.Status)
+				}
+			} else if got := snapshot.Status["vehicleId"]; got != tc.wantVehicleID {
+				t.Errorf("captured vehicle = %v, want %q", got, tc.wantVehicleID)
+			}
+		})
 	}
 }
 

@@ -126,6 +126,7 @@ func (s *SnapshotScheduler) capture(ctx context.Context, rep Report, region *reg
 	snap, err := s.lookupObservation(ctx, observations, *region, rep.VehicleIdentifier, obaapi.TripDetailsQuery{
 		TripID:      rep.TripIdentifier,
 		ServiceDate: rep.ServiceDate,
+		VehicleID:   rep.VehicleIdentifier,
 		RouteID:     rep.RouteIdentifier,
 		StopID:      rep.StopIdentifier,
 	})

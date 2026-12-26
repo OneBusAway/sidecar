@@ -111,11 +111,12 @@ type StopArrival struct {
 	PredictedDepartureTime int64
 }
 
-// TripDetailsQuery identifies the trip instance a ghost bus report named,
-// plus the report's own route/stop ids used to resolve display names.
+// TripDetailsQuery identifies the trip instance a ghost bus report named.
+// VehicleID filters status, while RouteID and StopID resolve display names.
 type TripDetailsQuery struct {
 	TripID      string
 	ServiceDate int64  // epoch ms
+	VehicleID   string // report's vehicle_identifier; "" = no explicit vehicle filter
 	RouteID     string // report's route_identifier; "" = fall back to the trip reference's routeId
 	StopID      string // report's stop_identifier; "" = no stop display block
 }
@@ -597,9 +598,14 @@ func (c *client) TripDetails(ctx context.Context, region regions.Region, q TripD
 	// includeSchedule stays at the server default (true) deliberately: the
 	// schedule block is what pulls the queried stop into references.stops;
 	// disabling it silently blanks the CSV's stop columns (design §2.7).
+	var opts []option.RequestOption
+	if q.VehicleID != "" {
+		// The pinned SDK has no typed field for this trip-details parameter.
+		opts = append(opts, option.WithQuery("vehicleId", q.VehicleID))
+	}
 	resp, err := sdk.TripDetails.Get(ctx, q.TripID, oba.TripDetailGetParams{
 		ServiceDate: oba.F(q.ServiceDate),
-	})
+	}, opts...)
 	if err != nil {
 		// Mirrors ArrivalAndDeparture: only a 404 is the upstream's
 		// definitive "no such trip" signal. isClientError's broader 4xx
@@ -644,7 +650,11 @@ func pruneTripSnapshot(raw []byte, q TripDetailsQuery) (json.RawMessage, error) 
 		return nil, ErrNotFound // 200-with-null-entry, same as ArrivalAndDeparture
 	}
 	status := map[string]any{}
-	if entryStatus, ok := doc.Data.Entry["status"].(map[string]any); ok {
+	// Preserve the trip and stop reference data even if the reported
+	// vehicle cannot be found. A server that ignores the filter can return
+	// someone else's location, which would make the exported distance wrong.
+	if entryStatus, ok := doc.Data.Entry["status"].(map[string]any); ok &&
+		(q.VehicleID == "" || entryStatus["vehicleId"] == q.VehicleID) {
 		for _, k := range tripStatusKeys {
 			if v, present := entryStatus[k]; present {
 				status[k] = v
