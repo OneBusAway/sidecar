@@ -158,18 +158,19 @@ type LiveActivity struct {
 }
 
 type PushDelivery struct {
-	ID           int64
-	RegionID     int64
-	Kind         string
-	Platform     string
-	Status       string
-	ErrorMessage string
-	NotifID      sql.NullString
-	AlertPushID  sql.NullInt64
-	TokenSuffix  string
-	TokenSha256  string
-	CreatedAt    int64
-	UpdatedAt    int64
+	ID              int64
+	RegionID        int64
+	Kind            string
+	Platform        string
+	Status          string
+	ErrorMessage    string
+	NotifID         sql.NullString
+	AlertPushID     sql.NullInt64
+	TokenSuffix     string
+	TokenSha256     string
+	CreatedAt       int64
+	UpdatedAt       int64
+	ApnsEnvironment string
 }
 
 type PushRegistration struct {

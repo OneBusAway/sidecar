@@ -56,6 +56,11 @@ type op struct {
 // same queue -- so the insert is always applied first. A nil *Recorder is a
 // no-op.
 type Recorder struct {
+	// DefaultAPNSEnvironment is the gateway's route for an iOS notification
+	// with no explicit sandbox flag. Empty means unknown. Configure it
+	// before using the recorder.
+	DefaultAPNSEnvironment APNSEnvironment
+
 	repo   Repository
 	now    func() time.Time
 	logger *slog.Logger
@@ -91,6 +96,20 @@ func NewRecorderWithBuffer(repo Repository, now func() time.Time, logger *slog.L
 		repo: repo, now: now, logger: logger,
 		ch: make(chan op, buffer), done: make(chan struct{}), finished: make(chan struct{}),
 	}
+}
+
+// APNSEnvironmentFor returns the APNs route known when sending an attempt.
+func (r *Recorder) APNSEnvironmentFor(platform Platform, sandbox bool) APNSEnvironment {
+	if platform != PlatformIOS {
+		return ""
+	}
+	if sandbox {
+		return APNSSandbox
+	}
+	if r == nil {
+		return ""
+	}
+	return r.DefaultAPNSEnvironment
 }
 
 // Start launches the writer goroutine. Calling it again does nothing.

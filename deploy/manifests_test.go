@@ -121,3 +121,21 @@ func TestRuntimeUserHasLoginShell(t *testing.T) {
 		t.Fatal("Dockerfile must run as the sidecar user")
 	}
 }
+
+func TestAPNSReportingMatchesGatewayDefault(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		file    string
+		sidecar string
+		gateway string
+	}{
+		{"compose.yaml", "SIDECAR_GORUSH_DEFAULT_APNS_ENVIRONMENT: production", `GORUSH_IOS_PRODUCTION: "true"`},
+		{"render.yaml", "- key: SIDECAR_GORUSH_DEFAULT_APNS_ENVIRONMENT\n        value: production", "- key: GORUSH_IOS_PRODUCTION\n        value: \"true\""},
+		{"render.staging.yaml", "- key: SIDECAR_GORUSH_DEFAULT_APNS_ENVIRONMENT\n        value: sandbox", "- key: GORUSH_IOS_PRODUCTION\n        value: \"false\""},
+	} {
+		s := read(t, tc.file)
+		if !strings.Contains(s, tc.sidecar) || !strings.Contains(s, tc.gateway) {
+			t.Errorf("%s does not configure matching Sidecar and gateway APNs defaults", tc.file)
+		}
+	}
+}

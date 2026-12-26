@@ -260,9 +260,10 @@ func (s *Scheduler) check(ctx context.Context, alarm Alarm, region regions.Regio
 // recorded as failed with its reason. The returned error is exactly the
 // send's; recording only ever enqueues (deliveries.Recorder).
 func (s *Scheduler) send(ctx context.Context, alarm Alarm, n push.Notification) error {
+	platform := deliveries.PlatformFor(alarm.OperatingSystem)
 	attempt := s.Deliveries.Begin(deliveries.Delivery{
 		RegionID: alarm.RegionID, Kind: deliveries.KindAlarm,
-		Platform:    deliveries.PlatformFor(alarm.OperatingSystem),
+		Platform: platform, APNSEnvironment: s.Deliveries.APNSEnvironmentFor(platform, n.Sandbox),
 		TokenSuffix: deliveries.TokenSuffix(alarm.UserPushID),
 	})
 	n.NotifID = attempt.NotifID()

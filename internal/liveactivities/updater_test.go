@@ -590,7 +590,9 @@ func TestPushesRecordDeliveries(t *testing.T) {
 	t.Run("update submitted", func(t *testing.T) {
 		mem := &deliveriestest.Memory{}
 		s := &fakeSender{}
-		h := newHarness(t, s, activity(1, "1_570"))
+		la := activity(1, "1_570")
+		la.APNSSandbox = false
+		h := newHarness(t, s, la)
 		h.u.Deliveries = mem.Recorder(t)
 		h.cycle()
 		rows := mem.Rows()
@@ -604,6 +606,9 @@ func TestPushesRecordDeliveries(t *testing.T) {
 		}
 		if p := s.pushes(); len(p) != 1 || r.NotifID == "" || p[0].NotifID != r.NotifID {
 			t.Errorf("row notif_id %q vs pushed %+v", r.NotifID, p)
+		}
+		if r.APNSEnvironment != "" {
+			t.Errorf("delivery environment = %q, want unknown when the gateway default is unconfigured", r.APNSEnvironment)
 		}
 	})
 	t.Run("update errored", func(t *testing.T) {
@@ -619,10 +624,12 @@ func TestPushesRecordDeliveries(t *testing.T) {
 		mem := &deliveriestest.Memory{}
 		la := activity(1, "1_570")
 		la.ExpiresAt = base
+		la.APNSSandbox = true
 		h := newHarness(t, &fakeSender{}, la)
 		h.u.Deliveries = mem.Recorder(t)
 		h.cycle()
-		if rows := mem.Rows(); len(rows) != 1 || rows[0].Kind != deliveries.KindLiveActivityEnd || rows[0].Status != deliveries.StatusSubmitted {
+		if rows := mem.Rows(); len(rows) != 1 || rows[0].Kind != deliveries.KindLiveActivityEnd ||
+			rows[0].Status != deliveries.StatusSubmitted || rows[0].APNSEnvironment != deliveries.APNSSandbox {
 			t.Fatalf("rows = %+v, want one submitted end", rows)
 		}
 	})

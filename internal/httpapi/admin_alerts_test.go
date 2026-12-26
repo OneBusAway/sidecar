@@ -1936,7 +1936,7 @@ func (failingGateway) Uptime(context.Context, time.Time, time.Time) (int64, int6
 // failingDeliveries fails every console read.
 type failingDeliveries struct{ deliveries.Repository }
 
-func (failingDeliveries) SummaryInputs(context.Context, int64, time.Time, time.Time, time.Duration, int) (deliveries.SummaryInputs, error) {
+func (failingDeliveries) SummaryInputs(context.Context, int64, time.Time, time.Time, time.Duration, int, deliveries.APNSEnvironment) (deliveries.SummaryInputs, error) {
 	return deliveries.SummaryInputs{}, errStoreBroken
 }
 func (failingDeliveries) ListWithCount(context.Context, deliveries.Filter, int, int) ([]deliveries.Row, int64, error) {

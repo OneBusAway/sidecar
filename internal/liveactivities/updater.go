@@ -210,7 +210,8 @@ func (u *Updater) check(ctx context.Context, la LiveActivity, region regions.Reg
 func (u *Updater) send(ctx context.Context, la LiveActivity, kind deliveries.Kind, p push.LiveActivityPush) error {
 	attempt := u.Deliveries.Begin(deliveries.Delivery{
 		RegionID: la.RegionID, Kind: kind, Platform: deliveries.PlatformIOS,
-		TokenSuffix: deliveries.TokenSuffix(la.PushToken),
+		TokenSuffix:     deliveries.TokenSuffix(la.PushToken),
+		APNSEnvironment: u.Deliveries.APNSEnvironmentFor(deliveries.PlatformIOS, p.Sandbox),
 	})
 	p.NotifID = attempt.NotifID()
 	err := u.Sender.SendLiveActivity(ctx, p)
