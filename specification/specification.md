@@ -312,8 +312,10 @@ Request fields:
 **Locale normalization.** If you localize alert pushes, map the reported tag onto your
 translation catalog at registration time: exact case-insensitive match, then known
 aliases (`zh-CN`/`zh-SG`→`zh-Hans`, `zh-TW`/`zh-HK`→`zh-Hant`, `fil`→`tl`,
-`pt-BR`→`pt`), then bare primary subtag (`es-MX`→`es`), else null (which means English
-copy).
+`pt-BR`→`pt`), then retry exact and alias matches on successively shorter tags. For example,
+`zh-Hant-TW` can select `zh-Hant`, `fil-PH` can select `tl` via `fil`, and `es-MX` can
+select `es`. Remove an extension singleton when its last subtag is removed. If no
+candidate matches, use English copy.
 
 **Opt-out.** `DELETE` with the token (query or body parameter) removes the registration:
 `204`, or `404` if unknown. Possession of the token is the ownership proof.

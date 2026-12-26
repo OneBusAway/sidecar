@@ -110,6 +110,8 @@ func TestDispatcherGroupsByPlatformLocaleAndSandbox(t *testing.T) {
 	f := newFixture(t)
 	a := f.alert(t, true, false)
 	f.translate(t, a, "es", alerts.FieldHeader, "Título")
+	f.translate(t, a, "zh-Hant", alerts.FieldHeader, "改道")
+	f.registerFull(t, "ios-zh-hant-tw", pushreg.OSIOS, "zh-Hant-TW", false, false)
 	f.registerFull(t, "ios-en-prod", pushreg.OSIOS, "en-US", false, false)
 	f.registerFull(t, "ios-en-sandbox", pushreg.OSIOS, "", true, false)
 	f.registerFull(t, "ios-es-mx", pushreg.OSIOS, "es-MX", false, false) // bare-subtag match → es
@@ -128,7 +130,7 @@ func TestDispatcherGroupsByPlatformLocaleAndSandbox(t *testing.T) {
 	d := newDispatcher(f, sender, &now)
 	d.RunOnce(context.Background())
 
-	// Expect exactly five groups; the order of the groups within a page is
+	// Expect exactly six groups; the order of the groups within a page is
 	// not contractual, so match by content. Token order within a group is:
 	// ListAudience pages ascending by registration id.
 	type key struct {
@@ -152,6 +154,7 @@ func TestDispatcherGroupsByPlatformLocaleAndSandbox(t *testing.T) {
 	// Only the header is translated, so every group's body is the alert's
 	// English description.
 	want := map[key][]string{
+		{push.PlatformIOS, false, "改道", "Desc"}:         {"ios-zh-hant-tw"},
 		{push.PlatformIOS, false, "Hdr", "Desc"}:        {"ios-en-prod"},
 		{push.PlatformIOS, true, "Hdr", "Desc"}:         {"ios-en-sandbox"},
 		{push.PlatformIOS, false, "Título", "Desc"}:     {"ios-es-mx"},
@@ -167,7 +170,7 @@ func TestDispatcherGroupsByPlatformLocaleAndSandbox(t *testing.T) {
 		}
 	}
 	final, _ := f.store.AlertPushes().Get(context.Background(), p.ID)
-	if final.Status != alertpush.StatusSent || final.DeviceCount != 6 || final.SubmittedCount != 6 || final.FailedCount != 0 {
+	if final.Status != alertpush.StatusSent || final.DeviceCount != 7 || final.SubmittedCount != 7 || final.FailedCount != 0 {
 		t.Errorf("final push = %+v", final)
 	}
 	if final.CompletedAt == nil || !final.CompletedAt.Equal(now) {
