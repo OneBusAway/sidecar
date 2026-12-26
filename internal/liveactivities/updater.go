@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sync"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -68,13 +67,6 @@ func (u *Updater) newStopCache() *cache.Cache[[]obaapi.StopArrival] {
 	return cache.New[[]obaapi.StopArrival](StopCacheTTL, stopCacheEntries, StopFetchBudget, u.Now)
 }
 
-// regionLookup is one cycle's cached resolution of a region (see
-// alarms.Scheduler for why the error is kept alongside the region).
-type regionLookup struct {
-	region *regions.Region
-	err    error
-}
-
 // CheckAll runs one cycle over every subscription. Exported so tests and
 // the loop wiring drive cycles without a ticker.
 func (u *Updater) CheckAll(ctx context.Context) {
@@ -94,39 +86,7 @@ func (u *Updater) CheckAll(ctx context.Context) {
 	// would push a keepalive built from minute-old arrivals. Starting every
 	// cycle with a fresh cache makes the TTL a bound, not the mechanism.
 	u.stops = u.newStopCache()
-	// One region fetch per region per cycle, not per subscription. The
-	// failure is cached alongside the region: check has to tell "this region
-	// is gone" (count/reap the subscription) apart from "the store
-	// hiccuped" (leave it alone), so a nil region on its own is not enough
-	// information (mirrors alarms.Scheduler.CheckAll).
-	regionCache := make(map[int64]regionLookup)
-	var mu sync.Mutex
-	regionFor := func(id int64) regionLookup {
-		if ctx.Err() != nil {
-			return regionLookup{err: ctx.Err()}
-		}
-		mu.Lock()
-		r, ok := regionCache[id]
-		mu.Unlock()
-		if ok {
-			return r
-		}
-		// Fetched with the lock released: checkConcurrency goroutines share
-		// this cache, and holding mu across the store round trip would make
-		// the first touch of two different regions serialize on the database
-		// instead of overlapping. A simultaneous first touch of the same
-		// region can now fetch twice, which is far cheaper than serializing
-		// every miss -- and both writers store the same value.
-		region, err := u.Regions.Get(ctx, id)
-		resolved := regionLookup{err: err}
-		if err == nil {
-			resolved.region = &region
-		}
-		mu.Lock()
-		regionCache[id] = resolved
-		mu.Unlock()
-		return resolved
-	}
+	regionFor := regions.SweepLookup(ctx, u.Regions)
 
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(checkConcurrency)
@@ -136,7 +96,8 @@ func (u *Updater) CheckAll(ctx context.Context) {
 				//nolint:nilerr // cancellation short-circuits queued items; nothing to propagate, not a failure
 				return nil
 			}
-			u.check(gctx, la, regionFor(la.RegionID))
+			region, regionErr := regionFor(la.RegionID)
+			u.check(gctx, la, region, regionErr)
 			return nil
 		})
 	}
@@ -146,7 +107,7 @@ func (u *Updater) CheckAll(ctx context.Context) {
 	u.Logger.Info("liveactivities: cycle", "activities", len(rows), "ms", u.Now().Sub(started).Milliseconds())
 }
 
-func (u *Updater) check(ctx context.Context, la LiveActivity, lookup regionLookup) {
+func (u *Updater) check(ctx context.Context, la LiveActivity, region regions.Region, regionErr error) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -154,17 +115,17 @@ func (u *Updater) check(ctx context.Context, la LiveActivity, lookup regionLooku
 		u.end(ctx, la, "expired")
 		return
 	}
-	if lookup.region == nil {
-		if !errors.Is(lookup.err, regions.ErrNotFound) {
+	if regionErr != nil {
+		if !errors.Is(regionErr, regions.ErrNotFound) {
 			// A store hiccup is a fact about the database, not this row.
-			u.Logger.Warn("liveactivities: resolve region", "region_id", la.RegionID, "err", lookup.err)
+			u.Logger.Warn("liveactivities: resolve region", "region_id", la.RegionID, "err", regionErr)
 			return
 		}
 		u.countFailure(ctx, la, "region not found")
 		return
 	}
 
-	entries, err := u.fetch(ctx, *lookup.region, la.StopID)
+	entries, err := u.fetch(ctx, region, la.StopID)
 	if errreport.IsCancel(ctx, err) {
 		u.Logger.Warn("liveactivities: fetch canceled", "region_id", la.RegionID, "stop_id", la.StopID, "err", err)
 		return

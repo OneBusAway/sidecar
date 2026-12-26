@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -548,6 +549,36 @@ func TestOneFetchPerStopPerCycleAtTheStopCap(t *testing.T) {
 	h.cycle()
 	if got := h.oba.count(); got != stops {
 		t.Fatalf("upstream fetches = %d for %d rows on %d stops; want %d", got, len(rows), stops, stops)
+	}
+}
+
+type delayedRegionReads struct {
+	fakeRegions
+	calls atomic.Int64
+}
+
+func (r *delayedRegionReads) Get(ctx context.Context, id int64) (regions.Region, error) {
+	r.calls.Add(1)
+	// Model a database read that overlaps the other checks in this sweep.
+	time.Sleep(20 * time.Millisecond)
+	return r.fakeRegions.Get(ctx, id)
+}
+
+func TestConcurrentSubscriptionsShareRegionLookup(t *testing.T) {
+	var rows []liveactivities.LiveActivity
+	for id := int64(1); id <= 16; id++ {
+		rows = append(rows, activity(id, "1_570"))
+	}
+	h := newHarness(t, nil, rows...)
+	reads := &delayedRegionReads{fakeRegions: fakeRegions{regions: map[int64]regions.Region{1: {ID: 1}}}}
+	h.u.Regions = reads
+	h.cycle()
+	if got := reads.calls.Load(); got != 1 {
+		t.Errorf("region reads in first sweep = %d, want 1", got)
+	}
+	h.cycle()
+	if got := reads.calls.Load(); got != 2 {
+		t.Errorf("region reads across two sweeps = %d, want 2", got)
 	}
 }
 
