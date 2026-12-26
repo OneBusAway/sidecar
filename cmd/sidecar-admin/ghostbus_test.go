@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/csv"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -98,6 +99,37 @@ func TestGhostBusExportCSV(t *testing.T) {
 	// Unknown region: run() must return an error mentioning the region.
 	if _, _, err := cli(t, dbPath, "ghostbus", "export", "--region", "999"); err == nil || !strings.Contains(err.Error(), "region") {
 		t.Errorf("unknown region err = %v, want an error mentioning region", err)
+	}
+}
+
+func TestGhostBusExportCountsTripReportsAcrossPages(t *testing.T) {
+	t.Parallel()
+	dbPath, store := newDB(t)
+	seedGhostBusRegion(t, store.Regions(), 1, "America/Los_Angeles")
+	created := time.Date(2026, 8, 10, 9, 0, 0, 0, time.UTC)
+	const reports = exportPageSize + 1
+	for i := range reports {
+		id := fmt.Sprintf("report-%d", i)
+		if _, err := store.GhostBus().Create(context.Background(), ghostbus.NewReport{
+			RegionID: 1, PublicID: id, UserIdentifier: id, TripIdentifier: "trip-common",
+			ServiceDate: created.UnixMilli(), WaitDurationMinutes: 10,
+		}, created); err != nil {
+			t.Fatalf("create report %d: %v", i, err)
+		}
+	}
+
+	stdout, _, err := cli(t, dbPath, "ghostbus", "export", "--region", "1")
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	rows, err := csv.NewReader(strings.NewReader(stdout)).ReadAll()
+	if err != nil || len(rows) != reports+1 {
+		t.Fatalf("exported %d rows, want %d: %v", len(rows), reports+1, err)
+	}
+	for i, row := range rows[1:] {
+		if row[0] != fmt.Sprintf("report-%d", i) || row[8] != fmt.Sprint(reports) {
+			t.Fatalf("row %d: id=%q count=%q, want report-%d with %d reports", i, row[0], row[8], i, reports)
+		}
 	}
 }
 

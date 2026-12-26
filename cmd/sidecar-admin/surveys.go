@@ -305,7 +305,7 @@ func surveyDelete(ctx context.Context, store *sqlite.Store, args []string) error
 }
 
 // surveyResponses writes the survey's responses as long-format CSV (one row
-// per answer; see surveys.WriteResponsesCSV for the format itself, so the
+// per answer; see surveys.StreamResponsesCSV for the format itself, so the
 // admin CSV route can share it).
 func surveyResponses(ctx context.Context, stdout io.Writer, store *sqlite.Store, args []string) error {
 	id, err := parseSingleIDArg("survey responses", "survey", args)
@@ -316,9 +316,13 @@ func surveyResponses(ctx context.Context, stdout io.Writer, store *sqlite.Store,
 	if err != nil {
 		return wrapSurveyErr("survey responses", id, err)
 	}
-	list, err := store.Surveys().ListResponses(ctx, id)
+	err = store.Surveys().ExportResponsesSnapshot(ctx, id, func(nextPage func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error {
+		return surveys.StreamResponsesCSV(stdout, s, func(yield func([]surveys.Response) error) error {
+			return exportPages(nextPage, surveys.CursorAfter, yield)
+		})
+	})
 	if err != nil {
 		return fmt.Errorf("survey responses %d: %w", id, err)
 	}
-	return surveys.WriteResponsesCSV(stdout, s, list)
+	return nil
 }
