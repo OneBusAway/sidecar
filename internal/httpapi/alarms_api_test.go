@@ -780,6 +780,46 @@ func TestDelete_StoreErrorSanitizesToken(t *testing.T) {
 	}
 }
 
+// TestCreateV2_DeviceAtCapSkipsOBA verifies that a device already at
+// MaxAlarmsPerDevice is rejected before composeMessage makes an upstream
+// OBA request. The repository's transactional limit check remains the
+// authoritative safeguard against concurrent requests exceeding the cap.
+func TestCreateV2_DeviceAtCapSkipsOBA(t *testing.T) {
+	t.Parallel()
+
+	oba := &fakeAlarmsOBA{}
+	h, alarmRepo, _, regionRepo := newAlarmsTestServer(t, oba)
+	putRegionWithBaseURL(t, regionRepo, 1, "https://sidecar.example.org")
+
+	// Seed the device at its maximum alarm count.
+	for i := range httpapi.MaxAlarmsPerDevice {
+		_, err := alarmRepo.Create(context.Background(), alarms.NewAlarm{
+			RegionID:        1,
+			Token:           fmt.Sprintf("seed-token-%d", i),
+			APIVersion:      2,
+			UserPushID:      "push1",
+			OperatingSystem: "ios",
+			SecondsBefore:   600,
+			Message:         "The bus leaves in 10 minutes",
+		}, base)
+		if err != nil {
+			t.Fatalf("seed alarm %d: %v", i, err)
+		}
+	}
+
+	body := "user_push_id=push1&operating_system=ios&stop_id=1_100&trip_id=1_200&service_date=1767225600000&seconds_before=600"
+	rec := alarmRequest(t, h, http.MethodPost,
+		"/api/v2/regions/1/alarms", formCT, body)
+
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want 429; body = %s", rec.Code, rec.Body.String())
+	}
+
+	if got := oba.calls.Load(); got != 0 {
+		t.Errorf("OBA calls = %d, want 0 for a device already at the alarm limit", got)
+	}
+}
+
 // TestCreateV2_SideEffectErrorSanitizesUserPushID covers the V2
 // side-effect warn log path: a failed push-registration upsert's error can
 // embed user_push_id (pushreg.Upsert.Token on this call), and it must not

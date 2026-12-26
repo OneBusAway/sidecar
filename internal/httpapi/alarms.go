@@ -96,6 +96,14 @@ func (h *alarmsHandler) create(version int) http.HandlerFunc {
 			}
 		}
 
+		if full, capErr := h.deviceAtCap(r.Context(), userPushID); capErr != nil {
+			writeServerError(r.Context(), w, h.deps.Logger, region.ID, "count device alarms", sanitizeToken(capErr, userPushID))
+			return
+		} else if full {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+
 		message := h.composeMessage(r.Context(), region, stopID, tripID, serviceDate, vehicleID, stopSeq, secondsBefore)
 
 		token, err := securetoken.New()
@@ -207,6 +215,17 @@ func (h *alarmsHandler) respondExistingV1(w http.ResponseWriter, r *http.Request
 		writeServerError(r.Context(), w, h.deps.Logger, region.ID, "find v1 alarm", sanitizeToken(err, key.UserPushID))
 		return true
 	}
+}
+
+// deviceAtCap reports whether the device has reached MaxAlarmsPerDevice.
+// This is a fast-path check to avoid unnecessary OBA calls. The authoritative
+// limit check is performed transactionally by CreateWithDeviceLimit.
+func (h *alarmsHandler) deviceAtCap(ctx context.Context, userPushID string) (bool, error) {
+	n, err := h.deps.Alarms.CountByUserPushID(ctx, userPushID)
+	if err != nil {
+		return false, err
+	}
+	return n >= MaxAlarmsPerDevice, nil
 }
 
 // composeMessage resolves the arrival at creation time (spec §5.2). Any

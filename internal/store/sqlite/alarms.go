@@ -128,7 +128,7 @@ func (r *alarmRepo) CreateWithDeviceLimit(ctx context.Context, in alarms.NewAlar
 	if err != nil {
 		return alarms.Alarm{}, fmt.Errorf("sqlite: create alarm: begin tx: %w", err)
 	}
-	//nolint:errcheck // rollback after a successful commit is a documented no-op
+	//nolint:errcheck // rollback after a successful commit is a documented no-op; the error is expected and safe to ignore
 	defer func() { _ = tx.Rollback() }()
 
 	q := r.q.WithTx(tx)
