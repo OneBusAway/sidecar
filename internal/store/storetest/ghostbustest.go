@@ -30,7 +30,8 @@ func RunGhostBusRepository(t *testing.T, newStore func(*testing.T) (ghostbus.Rep
 	t.Run("CaptureRoundTrip", func(t *testing.T) { testGhostBusCaptureRoundTrip(t, newStore) })
 	t.Run("ExportSinceFilter", func(t *testing.T) { testGhostBusExportSince(t, newStore) })
 	t.Run("ExportPage", func(t *testing.T) { testGhostBusExportPage(t, newStore) })
-	t.Run("ExportSnapshot", func(t *testing.T) { testGhostBusExportSnapshot(t, newStore) })
+	t.Run("ExportWindowSnapshot", func(t *testing.T) { testGhostBusExportSnapshot(t, newStore) })
+	t.Run("ExportWindowBounds", func(t *testing.T) { testGhostBusExportWindowBounds(t, newStore) })
 	t.Run("GetByPublicIDIsRegionScoped", func(t *testing.T) { testGhostBusGetByPublicID(t, newStore) })
 }
 
@@ -304,7 +305,7 @@ func testGhostBusExportPage(t *testing.T, newStore newGhostBusStoreFunc) {
 	}
 }
 
-// testGhostBusExportSnapshot pins ExportSnapshot's counts, bounded cursor
+// testGhostBusExportSnapshot pins ExportWindowSnapshot's counts, bounded cursor
 // paging, and snapshot isolation against writes executed via a separate repo
 // call while the snapshot callback is active.
 func testGhostBusExportSnapshot(t *testing.T, newStore newGhostBusStoreFunc) {
@@ -328,7 +329,7 @@ func testGhostBusExportSnapshot(t *testing.T, newStore newGhostBusStoreFunc) {
 	wantCounts := map[ghostbus.TripKey]int{{TripIdentifier: "trip-x", ServiceDate: 1000}: 2, {TripIdentifier: "trip-y", ServiceDate: 1000}: 1}
 
 	var p1, p2 []ghostbus.Report
-	err := repo.ExportSnapshot(ctx, regionID, since, func(counts map[ghostbus.TripKey]int, nextPage func(int64, int) ([]ghostbus.Report, error)) error {
+	err := repo.ExportWindowSnapshot(ctx, regionID, ghostbus.ExportWindow{Since: since}, func(counts map[ghostbus.TripKey]int, nextPage func(int64, int) ([]ghostbus.Report, error)) error {
 		if len(counts) != len(wantCounts) {
 			return fmt.Errorf("counts = %v, want %v", counts, wantCounts)
 		}
@@ -359,7 +360,7 @@ func testGhostBusExportSnapshot(t *testing.T, newStore newGhostBusStoreFunc) {
 		return nil
 	})
 	if err != nil {
-		t.Fatalf("ExportSnapshot: %v", err)
+		t.Fatalf("ExportWindowSnapshot: %v", err)
 	}
 	if len(p1) != 2 || p1[0].ID != ids[0] || p1[1].ID != ids[1] {
 		t.Fatalf("first page = %+v; want ids %v", p1, ids[:2])

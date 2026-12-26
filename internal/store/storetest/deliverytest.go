@@ -35,6 +35,7 @@ func RunDeliveryRepository(t *testing.T, newStore newDeliveryStoreFunc) {
 	t.Run("PruneBatch", func(t *testing.T) { testDeliveryPrune(t, newStore) })
 	t.Run("RecordHonorsAt", func(t *testing.T) { testDeliveryRecordHonorsAt(t, newStore) })
 	t.Run("BucketsAndReasons", func(t *testing.T) { testDeliveryBucketsAndReasons(t, newStore) })
+	t.Run("APNSEnvironmentFilter", func(t *testing.T) { testDeliveryAPNSEnvironmentFilter(t, newStore) })
 }
 
 func deliveryIDs(rows []deliveries.Row) []int64 {

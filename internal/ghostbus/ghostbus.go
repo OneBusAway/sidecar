@@ -120,16 +120,14 @@ type Repository interface {
 	ListForExport(ctx context.Context, regionID int64, window ExportWindow) ([]Report, error)
 	// ListForExportPage is one bounded page of ListForExport (SC-21): at
 	// most limit reports with id > afterID, in id order. The admin JSON list
-	// endpoint uses this directly; the CSV export pages through ExportSnapshot
-	// so counts and pages share a single read snapshot.
+	// endpoint uses this directly; the CSV export pages through
+	// ExportWindowSnapshot so counts and pages share a single read snapshot.
 	ListForExportPage(ctx context.Context, regionID int64, window ExportWindow, afterID int64, limit int) ([]Report, error)
-	// ExportWindowSnapshot runs fn inside a single read snapshot, using the
-	// same export window for trip counts and each page.
+	// ExportWindowSnapshot runs fn inside a single read snapshot so per-trip
+	// report counts and every bounded page fetched through nextPage (inside
+	// window, id > afterID in id order) observe the same committed state and
+	// the same window.
 	ExportWindowSnapshot(ctx context.Context, regionID int64, window ExportWindow, fn func(counts map[TripKey]int, nextPage func(afterID int64, limit int) ([]Report, error)) error) error
-	// ExportSnapshot runs fn inside a single read snapshot so per-trip report
-	// counts and every bounded page fetched through nextPage (created_at >=
-	// sinceUnix, id > afterID in id order) observe the same committed state.
-	ExportSnapshot(ctx context.Context, regionID, sinceUnix int64, fn func(counts map[TripKey]int, nextPage func(afterID int64, limit int) ([]Report, error)) error) error
 	// GetByPublicID resolves one report within a region. The region is a
 	// query condition: a report in another region is ErrNotFound, never a
 	// row the caller has to remember to check.
