@@ -46,6 +46,7 @@
 	 * and the server agreeing without throwing away unsaved work.
 	 */
 	let savedRevision = $state(0);
+	let detailsForm = $state<ReturnType<typeof AlertForm>>();
 
 	function message(err: unknown, fallback: string): string {
 		if (err instanceof ApiError) return err.message;
@@ -72,6 +73,30 @@
 			await reload();
 		} catch (err) {
 			actionError = message(err, 'could not change published state');
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function copyAsDraft() {
+		if (
+			detailsForm?.hasUnsavedChanges() &&
+			!confirm('Copy the saved alert and discard your unsaved changes?')
+		) {
+			return;
+		}
+		busy = true;
+		actionError = '';
+		try {
+			const copy = await api.post<Alert>(`${alertPath}/copy`);
+			await goto(
+				resolve('/regions/[region]/alerts/[id]', {
+					region: String(copy.region_id),
+					id: String(copy.id),
+				}),
+			);
+		} catch (err) {
+			actionError = message(err, 'could not copy alert as a draft');
 		} finally {
 			busy = false;
 		}
@@ -361,6 +386,9 @@
 	>
 		{alert.published ? 'Unpublish' : 'Publish'}
 	</button>
+	<button type="button" disabled={busy} onclick={copyAsDraft}>
+		Copy as draft
+	</button>
 	<button type="button" class="danger" disabled={busy} onclick={remove}>
 		Delete
 	</button>
@@ -516,6 +544,7 @@
 -->
 {#key `${alert.id}:${savedRevision}`}
 	<AlertForm
+		bind:this={detailsForm}
 		region={data.region}
 		initial={alert}
 		submitLabel="Save changes"
