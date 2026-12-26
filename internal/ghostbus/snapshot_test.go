@@ -466,3 +466,61 @@ func TestCanceledContextUnrelatedLookupResultWritesNothing(t *testing.T) {
 		}
 	})
 }
+
+func TestSnapshotSchedulerSharesFreshTripLookupsWithinOneSweep(t *testing.T) {
+	first := snapFixture(1, snapTestRegionID)
+	first.VehicleIdentifier = "bus-1"
+	second, nextStop, nextVehicle := first, first, first
+	second.ID, nextStop.ID, nextVehicle.ID = 2, 3, 4
+	second.UserIdentifier = "another-rider"
+	nextStop.StopIdentifier = "another-stop"
+	nextVehicle.VehicleIdentifier = "bus-2"
+	repo := &fakeSnapRepo{reports: []Report{first, second, nextStop, nextVehicle}}
+	oba := &fakeTripDetailsSource{}
+	oba.fn = func(context.Context, regions.Region, obaapi.TripDetailsQuery) (json.RawMessage, error) {
+		return json.RawMessage(fmt.Sprintf(`{"current_time":%d}`, len(oba.queries))), nil
+	}
+	s := newSnapScheduler(repo, singleRegionFake(), oba)
+	s.CheckAll(t.Context())
+	if len(oba.queries) != 3 {
+		t.Errorf("OBA queries = %d, want 3 for distinct lookups", len(oba.queries))
+	}
+	captured := repo.callsOf("captured")
+	if len(captured) != 4 {
+		t.Fatalf("captured %d reports, want 4", len(captured))
+	}
+	if captured[0].snapshotJSON != captured[1].snapshotJSON || captured[1].snapshotJSON == captured[2].snapshotJSON || captured[2].snapshotJSON == captured[3].snapshotJSON {
+		t.Errorf("captures = %+v; only the two reports of the same visit should share an observation", captured)
+	}
+	repo.reports = []Report{first}
+	s.CheckAll(t.Context())
+	if len(oba.queries) != 4 {
+		t.Errorf("queries after second sweep = %d, want 4", len(oba.queries))
+	}
+}
+
+func TestObservationRetainsCaptureTimeAndExpiresWithinSlowSweep(t *testing.T) {
+	now := snapBase
+	oba := &fakeTripDetailsSource{fn: func(context.Context, regions.Region, obaapi.TripDetailsQuery) (json.RawMessage, error) {
+		return json.RawMessage(`{}`), nil
+	}}
+	s := &SnapshotScheduler{OBA: oba, Now: func() time.Time { return now }}
+	cache := make(map[snapshotRequest]observation)
+	lookup := func() observation {
+		t.Helper()
+		seen, err := s.lookupObservation(t.Context(), cache, snapTestRegion, "vehicle", obaapi.TripDetailsQuery{TripID: "trip"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return seen
+	}
+	first := lookup()
+	now = now.Add(SnapshotInterval / 2)
+	if second := lookup(); second.at != first.at {
+		t.Fatal("shared observation got a new capture time")
+	}
+	now = snapBase.Add(SnapshotInterval)
+	if fresh := lookup(); fresh.at != now || len(oba.queries) != 2 {
+		t.Errorf("fresh capture time = %v, calls = %d; want %v, 2", fresh.at, len(oba.queries), now)
+	}
+}
