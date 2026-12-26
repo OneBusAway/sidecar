@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"sort"
 	"strconv"
@@ -36,16 +37,15 @@ const (
 // prompt, `region set`'s --oba-api-key-stdin, and the document for `survey
 // create/edit --file -` and `import --file -`; every other command ignores it.
 //
-// Database commands run against a freshly migrated schema. `backup check`
-// inspects replication without opening the database. `migrate up` is still
-// useful on its own for scripted, explicit use (e.g. a deploy step) even
-// though it is redundant here.
+// Database commands run against a freshly migrated schema. `migrate status`
+// reports the existing schema. `backup check` and `region inspect` can run
+// without opening the database.
 func run(stdin io.Reader, stdout, stderr io.Writer, args []string) error {
 	fs := flag.NewFlagSet("sidecar-admin", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 
 	dbPath := fs.String("db", envOrDefault("SIDECAR_DB", defaultDB), "path to the sqlite database file")
-	regionsURL := fs.String("regions-url", envOrDefault("SIDECAR_REGIONS_URL", defaultRegionsURL), "URL of the regions directory document, used by 'region sync'")
+	regionsURL := fs.String("regions-url", envOrDefault("SIDECAR_REGIONS_URL", defaultRegionsURL), "URL of the regions directory document, used by 'region sync' and 'region inspect'")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -64,6 +64,10 @@ func run(stdin io.Reader, stdout, stderr io.Writer, args []string) error {
 	ctx := context.Background()
 	if cmd == "backup" {
 		return writeSubcommandHelp(stdout, backupCommand(ctx, stdout, *dbPath, cmdArgs))
+	}
+
+	if cmd == "region" && len(cmdArgs) > 0 && cmdArgs[0] == "inspect" {
+		return writeSubcommandHelp(stdout, regionInspect(ctx, stdout, *regionsURL, cmdArgs[1:]))
 	}
 
 	store, err := sqlite.Open(*dbPath)
@@ -312,7 +316,7 @@ func formatInZone(t time.Time, tz string) string {
 
 func runRegion(ctx context.Context, stdin io.Reader, stdout io.Writer, store *sqlite.Store, regionsURL string, now time.Time, args []string) error {
 	if len(args) == 0 {
-		return errors.New("region requires a subcommand: list, set, sync")
+		return errors.New("region requires a subcommand: list, set, sync, inspect")
 	}
 	switch args[0] {
 	case "list":
@@ -328,7 +332,7 @@ func runRegion(ctx context.Context, stdin io.Reader, stdout io.Writer, store *sq
 		}
 		return regionSync(ctx, store.Regions(), regionsURL, now)
 	default:
-		return fmt.Errorf("unknown region subcommand %q; expected list, set, or sync", args[0])
+		return fmt.Errorf("unknown region subcommand %q; expected list, set, sync, or inspect", args[0])
 	}
 }
 
@@ -455,6 +459,63 @@ func readRegionKey(stdin io.Reader) (string, error) {
 		return "", errors.New("region set: --oba-api-key-stdin read an empty key; use --oba-api-key \"\" to clear it")
 	}
 	return key, nil
+}
+
+func regionInspect(ctx context.Context, stdout io.Writer, directoryURL string, args []string) error {
+	fs := flag.NewFlagSet("region inspect", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	expectedRegion := fs.Int64("expect-region", 0, "require a region with this ID in the directory")
+	expectedHost := fs.String("expect-sidecar-host", "", "require this hostname for the expected region's Sidecar URL")
+	if err := parseSubcommandFlags(fs, args); err != nil {
+		return err
+	}
+	seen := visitedFlags(fs)
+	host := strings.TrimSpace(*expectedHost)
+	if *expectedRegion < 0 {
+		return errors.New("region inspect: --expect-region must be non-negative")
+	}
+	if seen["expect-sidecar-host"] && (!seen["expect-region"] || host == "") {
+		return errors.New("region inspect: --expect-sidecar-host requires a hostname and --expect-region")
+	}
+
+	directory, err := regions.NewClient(directoryURL, regions.DefaultClientOptions()).Fetch(ctx)
+	if err != nil {
+		return fmt.Errorf("region inspect: %w", err)
+	}
+	if seen["expect-region"] {
+		if err := checkDirectoryRegion(directory, *expectedRegion, host); err != nil {
+			return err
+		}
+	}
+	sort.Slice(directory, func(i, j int) bool { return directory[i].ID < directory[j].ID })
+	for _, r := range directory {
+		if _, err := fmt.Fprintf(stdout, "%d\t%s\tactive=%t\toba=%s\tsidecar=%s\n",
+			r.ID, r.Name, r.Active, directoryHostname(r.OBABaseURL), directoryHostname(r.SidecarBaseURL)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkDirectoryRegion(directory []regions.Region, id int64, expectedHost string) error {
+	for _, r := range directory {
+		if r.ID != id {
+			continue
+		}
+		if host := directoryHostname(r.SidecarBaseURL); expectedHost != "" && !strings.EqualFold(expectedHost, host) {
+			return fmt.Errorf("region inspect: region %d has Sidecar host %q, expected Sidecar host %q", id, host, expectedHost)
+		}
+		return nil
+	}
+	return fmt.Errorf("region inspect: region %d is missing from the directory", id)
+}
+
+func directoryHostname(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
 }
 
 func regionSync(ctx context.Context, repo regions.Repository, url string, now time.Time) error {

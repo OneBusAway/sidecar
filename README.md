@@ -97,6 +97,7 @@ sidecar-admin region  list
                        set --id N [--agency-id ID] [--timezone TZ] [--oba-api-key-stdin | --oba-api-key KEY]
                                        # a synced region has no timezone until --timezone sets one
                        sync
+                       inspect [--expect-region N [--expect-sidecar-host HOST]]
 sidecar-admin alert   create --region N --header TEXT --start RFC3339
                               [--description TEXT] [--url URL] [--end RFC3339]
                               [--agency-id ID] [--cause C] [--effect E]
@@ -1572,8 +1573,19 @@ line rather than leaning on the image's `SIDECAR_DB`, and on staging
 `SIDECAR_REGIONS_URL` from its own environment, and a non-interactive
 `ssh host command` is not guaranteed to inherit the service's, so a bare
 `region sync` there can quietly pull the production directory over the
-staging one. `--regions-url` is a flag on `sidecar-admin` itself, not on
-`region sync`, so it has to come before the subcommand:
+staging one. `--regions-url` is a flag on `sidecar-admin` itself, so it
+has to come before the subcommand. Preview the selected directory first.
+
+```sh
+render ssh sidecar-staging -- sidecar-admin --regions-url https://regions-staging.example/regions-v3.json \
+  region inspect --expect-region 1 --expect-sidecar-host sidecar-staging.example
+```
+
+`region inspect` lists the region IDs, names, active flags, and hostnames
+that pass the sync's directory validation. The optional checks exit
+nonzero when the region is missing or its Sidecar hostname differs. The
+command never opens the local database. Run the sync after confirming the
+directory.
 
 ```sh
 render ssh sidecar-staging -- sidecar-admin --db /data/sidecar.db --regions-url https://<staging directory>/regions-v3.json region sync

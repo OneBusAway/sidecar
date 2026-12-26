@@ -5,6 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -1247,6 +1250,7 @@ func TestSubcommandsRejectTrailingPositionalArgs(t *testing.T) {
 	}{
 		{"region list", []string{"region", "list", "extra"}, `unexpected argument "extra"`},
 		{"region sync", []string{"region", "sync", "extra"}, `unexpected argument "extra"`},
+		{"region inspect", []string{"region", "inspect", "extra"}, `unexpected argument "extra"`},
 		{"region set", []string{"region", "set", "--id", "1", "extra"}, `unexpected argument "extra"`},
 		{"alert create", []string{"alert", "create", "--region", "1", "--header", "H", "--start", "2026-08-15T14:00:00Z", "test"}, `unexpected argument "test"`},
 		{"alert list", []string{"alert", "list", "--all", "extra"}, `unexpected argument "extra"`},
@@ -1346,6 +1350,7 @@ func TestSubcommandsSupportHelp(t *testing.T) {
 		{"survey delete after id", []string{"survey", "delete", "1", "--help"}, "survey delete", "-force"},
 		{"ghostbus export", []string{"ghostbus", "export", "--help"}, "ghostbus export", "-since"},
 		{"import", []string{"import", "--help"}, "import", "-dry-run"},
+		{"region inspect", []string{"region", "inspect", "--help"}, "region inspect", "-expect-region"},
 		{"sequence show", []string{"sequence", "show", "-h"}, "sequence show", ""},
 		{"sequence bump", []string{"sequence", "bump", "--help"}, "sequence bump", "-min"},
 		{"user create", []string{"user", "create", "--help"}, "user create", "-password-stdin"},
@@ -1449,5 +1454,50 @@ func TestRegionSet_ConcurrentDisjointPreservesAllFields(t *testing.T) {
 			t.Fatalf("round %d lost update: got=(agency=%q tz=%q key=%q), want=(%q %q %q)",
 				round, got.DefaultAgencyID, got.Timezone, got.OBAAPIKey, wantAgency, wantTZ, wantKey)
 		}
+	}
+}
+
+func TestRegionInspectChecksDirectoryWithoutOpeningDatabase(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, err := fmt.Fprint(w, `{"code":200,"data":{"list":[
+			{"id":7,"regionName":"Other","obaBaseUrl":"https://oba.example","active":false},
+			{"id":0,"regionName":"Tampa Stage","obaBaseUrl":"https://oba-stage.example",
+			 "sidecarBaseUrl":"https://stage-sidecar.example/api?fixture=value","active":true}
+		]}}`)
+		if err != nil {
+			t.Error(err)
+		}
+	}))
+	defer srv.Close()
+	dbPath := filepath.Join(t.TempDir(), "sidecar.db")
+	var stdout, stderr bytes.Buffer
+	cmd := []string{"--db", dbPath, "--regions-url", srv.URL, "region", "inspect", "--expect-region", "0"}
+	err := run(strings.NewReader(""), &stdout, &stderr, append(slices.Clone(cmd), "--expect-sidecar-host", "stage-sidecar.example"))
+	if err != nil {
+		t.Errorf("inspect: %v", err)
+	}
+	if got := stdout.String(); !strings.HasPrefix(got, "0\tTampa Stage") ||
+		!strings.Contains(got, "oba=oba-stage.example") || !strings.Contains(got, "sidecar=stage-sidecar.example") ||
+		strings.Contains(got, "fixture=value") {
+		t.Errorf("unexpected directory summary: %q", got)
+	}
+	stdout.Reset()
+	err = run(strings.NewReader(""), &stdout, &stderr, append(slices.Clone(cmd), "--expect-sidecar-host", "production-sidecar.example"))
+	if err == nil || !strings.Contains(err.Error(), `expected Sidecar host "production-sidecar.example"`) {
+		t.Errorf("inspect with production host returned %v, want mismatch", err)
+	}
+	err = run(strings.NewReader(""), &stdout, &stderr, []string{
+		"--db", dbPath, "--regions-url", srv.URL, "region", "inspect", "--expect-region", "5",
+	})
+	if err == nil || !strings.Contains(err.Error(), "region 5 is missing") {
+		t.Errorf("inspect with absent region returned %v, want missing region", err)
+	}
+	if got := stdout.String(); got != "" {
+		t.Errorf("failed inspection printed a directory: %q", got)
+	}
+	if _, err := os.Stat(dbPath); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("inspect opened the local database: %v", err)
 	}
 }
