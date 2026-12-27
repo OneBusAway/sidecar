@@ -96,6 +96,10 @@ func (s *Scheduler) CheckAll(ctx context.Context) {
 	}
 
 	regionFor := regions.SweepLookup(ctx, s.Regions)
+	departures := &sweepDepartures{
+		source: s.OBA,
+		lookup: make(map[departureKey]func() (obaapi.Departure, error)),
+	}
 
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(checkConcurrency)
@@ -106,7 +110,7 @@ func (s *Scheduler) CheckAll(ctx context.Context) {
 				return nil
 			}
 			region, regionErr := regionFor(alarm.RegionID)
-			s.check(gctx, alarm, region, regionErr)
+			s.check(gctx, alarm, region, regionErr, departures)
 			return nil
 		})
 	}
@@ -118,7 +122,7 @@ func (s *Scheduler) CheckAll(ctx context.Context) {
 	s.Logger.Info("alarms: cycle", "alarms", len(pending), "ms", s.Now().Sub(started).Milliseconds())
 }
 
-func (s *Scheduler) check(ctx context.Context, alarm Alarm, region regions.Region, regionErr error) {
+func (s *Scheduler) check(ctx context.Context, alarm Alarm, region regions.Region, regionErr error, departures DepartureSource) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -162,7 +166,7 @@ func (s *Scheduler) check(ctx context.Context, alarm Alarm, region regions.Regio
 		s.countFailure(ctx, alarm)
 		return
 	}
-	dep, err := s.OBA.ArrivalAndDeparture(ctx, region, obaapi.DepartureQuery{
+	dep, err := departures.ArrivalAndDeparture(ctx, region, obaapi.DepartureQuery{
 		StopID: alarm.StopID, TripID: alarm.TripID, ServiceDate: alarm.ServiceDate,
 		VehicleID: alarm.VehicleID, StopSequence: alarm.StopSequence,
 	})
