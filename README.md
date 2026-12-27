@@ -241,6 +241,7 @@ GET    /api/admin/v1/regions/{regionId}/studies                     studies: als
 GET    /api/admin/v1/regions/{regionId}/surveys                     surveys: also POST, GET/PUT/DELETE .../{id}
 GET    /api/admin/v1/regions/{regionId}/surveys/{id}/responses      survey responses, JSON (also .../responses.csv); one by public id at regions/{regionId}/survey_responses/{publicId}
 GET    /api/admin/v1/regions/{regionId}/ghost_bus_reports           ghost bus reports, JSON (also .../ghost_bus_reports.csv, .../{publicId})
+GET    /api/admin/v1/regions/{regionId}/ghost_bus_trip_counts       rank trip instances by number of ghost bus reports
 GET    /api/admin/v1/regions/{regionId}/alarms                      alarms, read-only, also GET .../{id}
 GET    /api/admin/v1/regions/{regionId}/alarms/summary              departure alarm queue state
 GET    /api/admin/v1/regions/{regionId}/push_registrations/count    push registration audience counts, aggregate only
@@ -688,6 +689,15 @@ one of `pending`, `captured`, or `unavailable`. Enrichment never blocks or
 fails the rider's `201` -- a region with no resolvable OBA key, or a trip
 details lookup that never succeeds, just leaves the report's snapshot
 `unavailable`.
+
+For a regional operator or integration, `GET .../ghost_bus_trip_counts`
+returns `trip_identifier`, `service_date` (epoch milliseconds), and
+`report_count` for each reported trip instance. Counts rank highest first,
+then by newest service date and trip identifier. Use `since` (inclusive)
+and `before` (exclusive) with explicit RFC 3339 offsets to select the same
+window as the JSON list and CSV export.
+`limit` and `offset` page the results. `X-Total-Count` counts trip
+instances across the window.
 
 ### Exporting reports with `sidecar-admin`
 
