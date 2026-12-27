@@ -96,6 +96,16 @@ func TestGhostBusExportCSV(t *testing.T) {
 		t.Fatalf("--since rows = %v, want header + the later report only", rowsSince)
 	}
 
+	end := createdLate.Format(time.RFC3339)
+	stdoutBefore, _, err := cli(t, dbPath, "ghostbus", "export", "--region", "1", "--before", end)
+	if err != nil {
+		t.Fatalf("export --before: %v", err)
+	}
+	rowsBefore, err := csv.NewReader(strings.NewReader(stdoutBefore)).ReadAll()
+	if err != nil || len(rowsBefore) != 2 || rowsBefore[1][0] != r1.PublicID {
+		t.Fatalf("--before rows = %v, %v, want header + the earlier report only", rowsBefore, err)
+	}
+
 	// Unknown region: run() must return an error mentioning the region.
 	if _, _, err := cli(t, dbPath, "ghostbus", "export", "--region", "999"); err == nil || !strings.Contains(err.Error(), "region") {
 		t.Errorf("unknown region err = %v, want an error mentioning region", err)
@@ -157,7 +167,7 @@ func TestGhostBusExportMissingRegionFlag(t *testing.T) {
 	dbPath, store := newDB(t)
 	seedGhostBusRegion(t, store.Regions(), 1, "America/Los_Angeles")
 
-	const wantUsage = "usage: ghostbus export --region N [--since RFC3339]"
+	const wantUsage = "usage: ghostbus export --region N [--since RFC3339] [--before RFC3339]"
 
 	if _, _, err := cli(t, dbPath, "ghostbus", "export"); err == nil || err.Error() != wantUsage {
 		t.Errorf("no flags err = %v, want %q", err, wantUsage)

@@ -168,12 +168,14 @@ func reportRow(r Report, loc *time.Location, tripCounts map[[2]any]int) []string
 	}
 }
 
-// vehiclePosition resolves the vehicle's last known position:
-// lastKnownLocation falling back to position, matching the OBACloud
-// reference (status["lastKnownLocation"] || status["position"]).
+// vehiclePosition resolves the vehicle's last known position, preferring
+// lastKnownLocation and falling back to position.
 //
-// A usable position must contain both coordinates and lie within WGS84
-// bounds. Keep explicit zero coordinates; either axis is a real location.
+// Intentional deviation from OBACloud's status["lastKnownLocation"] ||
+// status["position"]: a candidate must have both lat and lon present and
+// within WGS84 bounds, so a partial or out-of-range lastKnownLocation falls
+// back to position rather than shadowing it (returning nil, nil if neither is
+// valid). Explicit zero coordinates are kept; either axis is a real location.
 func vehiclePosition(snap csvSnapshot) (lat, lon *float64) {
 	for _, p := range []*csvLatLon{snap.Status.LastKnownLocation, snap.Status.Position} {
 		if p != nil && p.Lat != nil && p.Lon != nil && validWGS84(*p.Lat, *p.Lon) {

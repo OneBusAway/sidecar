@@ -557,6 +557,7 @@ var tenancyFixtures = map[string]tenancySpec{
 
 	"POST /api/admin/v1/regions/{regionId}/alerts/{id}/publish":   {},
 	"POST /api/admin/v1/regions/{regionId}/alerts/{id}/unpublish": {},
+	"POST /api/admin/v1/regions/{regionId}/alerts/{id}/copy":      {},
 
 	"PUT /api/admin/v1/regions/{regionId}/alerts/{id}/translations/{lang}":    {bodyFor: func(tenancyFixtureIDs) string { return `{"header":"x"}` }},
 	"DELETE /api/admin/v1/regions/{regionId}/alerts/{id}/translations/{lang}": {},

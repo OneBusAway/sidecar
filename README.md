@@ -116,10 +116,10 @@ sidecar-admin study   create --region N --name S [--description S]
 sidecar-admin survey  create --study N --file <path|->
                        list --region N
                        show ID
-                       edit ID --file <path|->
+                       edit ID --file <path|-> [--dry-run]
                        delete ID
                        responses ID        # long-format CSV, one row per answer
-sidecar-admin ghostbus export --region N [--since RFC3339]   # CSV, one row per report
+sidecar-admin ghostbus export --region N [--since RFC3339] [--before RFC3339]   # CSV, one row per report
 sidecar-admin key     create --region N --name S [--scope push]  # prints the raw key once
                        list   --region N | --minted-by-principal N
                        revoke --region N --id N
@@ -195,6 +195,10 @@ cancels one and answers `204`; `GET …/push_audience` answers `200` with the
 a test alert. Add `?include=messages` to preview the default push copy from
 the saved alert, including the current translations and length limits. The
 admin push card shows this preview before an alert is published or sent.
+Add `?include=languages` for `by_language` with aggregate `all` and `test`
+counts by the default message language each device would receive. The counts
+apply the same locale aliases and fallback to English as the dispatcher.
+Combine both previews with `?include=messages&include=languages`.
 `POST` may carry `messages` in the same per-language
 `{"en": {"title","body"}, …}` shape the response emits; when present it is
 stored as the push's copy snapshot verbatim instead of being derived from the
@@ -252,6 +256,11 @@ GET    /api/admin/v1/regions/{regionId}/api_keys                    region API k
 Studies and surveys are the CRUD family behind `sidecar-admin study`/`survey`
 below, gated on `Deps.Surveys` (feature `"surveys"`, covering both). Survey
 responses are read-only, reachable through the survey's own routes above.
+Add `?view=coverage` to the survey response list for a report with submission
+totals plus `answered` and
+`unanswered` for each current `question_id`, in question order.
+Answers consisting only of spaces, tabs or newlines count as unanswered.
+The report exposes counts without answer text, rider identifiers or locations.
 Ghost bus reports are read-only -- reports are rider-submitted, so there is
 no admin write route -- gated on `Deps.GhostBus` (feature
 `"ghost_bus_reports"`). Alarms are read-only and omit `token` and
@@ -288,6 +297,13 @@ rows there are (a ghost bus export's `trip_report_count` is counted across
 the whole export in SQL first). A consumer that must see every row of a
 very large region follows the cursor until the header is absent.
 
+**Upstream cache diagnostics.** Operators can call `GET /api/admin/v1/cache`
+to inspect the configured weather, vehicle fleet and vehicle search caches.
+The response reports live values, remembered failures, expired entries and
+capacity. It also reports direct cache hits and completed shared loads
+since this process started. Results are process-local and contain no cache
+keys, query strings or upstream credentials.
+
 **Capability strings.** Some admin-parity behaviour cannot be detected from
 the data alone (an older sidecar also answers `"translations": []`), so
 `GET /api/admin/v1/regions/{regionId}` lists it in `"features"`:
@@ -320,6 +336,17 @@ the same rows, newest created first: `id`, `route_short_name`,
 `trip_headsign`, `stop_id`, `last_pushed_at` (null until the first push),
 `consecutive_failures`, `apns_sandbox`, `expires_at`, `created_at`. Neither
 the ActivityKit push token nor the activity id is ever included.
+Use `state=stale` or `state=failing` to list devices in that summary
+category. `apns_environment=sandbox` or `apns_environment=production`
+filters the registration flag in the same way as the summary. Filters apply
+before pagination. `X-Total-Count` counts the matching rows and the
+summary continues to describe all unexpired Live Activities in the region.
+
+**Registration activity.** `GET .../push_registrations/count?include=activity`
+adds counts of devices last seen up to 7 days, over 7 through 30 days,
+over 30 through 90 days, and over 90 days ago. Each group includes its
+test-device subset. The aggregate includes registrations still held in
+Sidecar and uses one read for the activity groups and audience totals.
 
 **Test devices.** `GET .../push_registrations?test_device=true` lists `id`,
 `platform`, `description`, `locale`, `apns_sandbox`, `last_seen_at`,
@@ -363,9 +390,23 @@ is the failure log, newest first, with `X-Total-Count`: `id`, `kind`,
 `platform`, `status`, `error_message`, `token_suffix`, `alert_push_id`,
 `created_at`. `status=undelivered` is failed + errored; `q` is a
 case-insensitive substring of the error or the token suffix.
+
 Use `GET .../push_deliveries.csv` with the same status, platform, kind,
 search, and time filters to download all matching rows in newest-first
-order. The CSV uses the same columns and shows only the token suffix.
+order.
+
+The summary, failure log, and CSV export accept
+`apns_environment=production` or `apns_environment=sandbox`. These filters
+count only attempts whose APNs environment was recorded. The JSON log
+includes that environment on known iOS attempts. The unfiltered views
+cover all recorded attempts.
+
+Set `SIDECAR_GORUSH_DEFAULT_APNS_ENVIRONMENT` or
+`--gorush-default-apns-environment` to the gateway's APNs default
+(`production` or `sandbox`). The shipped manifests match their gateway.
+With the setting omitted, Sidecar records the environment for attempts
+that explicitly select the sandbox. This setting affects delivery
+reporting.
 
 **Gateway health.** With a gorush URL configured, the server probes gorush
 once a minute (`/healthz` for `up`, `/api/stat/app` for the rest), keeps 48
@@ -377,6 +418,13 @@ probe is more than five minutes old, which means the prober stopped. The
 totals are gorush's process-wide counters across every region this server
 serves, so only an operator or the service principal sees them; a region
 key gets `"totals": null`.
+
+**Rider feed preview.** The alert editor can preview the agency, effective
+active period, and translations of a saved alert before publication. Admin
+API clients can pass `?include=feed_preview` on a single alert GET to
+receive `feed_preview`, a GTFS-Realtime protobuf JSON document with that
+alert as its only entity. It uses the same renderer as the public feed,
+including the default duration and omission of stale translations.
 
 **Alerts with translations.** `GET .../alerts?include=translations` fills each
 alert's `translations` exactly as `GET .../alerts/{id}` does, from one bulk
@@ -436,11 +484,13 @@ once, so a deploy mid-send resumes in seconds.) The stuck clock is also what pac
 retries: a transport error leaves the push `sending` with its attempt counted and
 its cursor where it was, and after five *consecutive* failures the push is marked
 `failed`. A page that succeeds resets the counter, so a long send is not killed
-by five scattered errors over its lifetime. Store read errors are not counted as
-attempts; they say nothing about the transport. A store *write* failure after a
-page has gone out — the cursor commit that records it — does count, because
-otherwise a store that never accepts that write would re-send the same page on
-every reclaim forever.
+by five scattered errors over its lifetime. Store read failures when loading the
+alert or its audience also count as attempts, even though they are not transport
+failures, so a persistently unreadable alert or audience cannot retry forever
+(context cancellations are not counted, and a deleted alert still cancels the
+push). A store *write* failure — recording the audience count or committing a
+page's cursor — counts too, because otherwise a store that never accepts that
+write would restart or re-send the same page on every reclaim forever.
 
 Canceling a `queued` push stops it before it starts. Canceling one mid-send stops
 it at the next page boundary — batches already handed to gorush are on their way
@@ -541,15 +591,20 @@ refused (`422`) before any row is touched, as is any question id on a create —
 `survey show 3 | survey create --file -` errors on the ids it carries, while
 `survey show 3 | survey edit 3 --file -` round-trips.
 
+Run `sidecar-admin survey edit 3 --file revised.json --dry-run` to validate a
+proposed edit and see the retained and removed question IDs and the number
+of questions that would receive new IDs. The preview opens the existing database
+read-only and leaves the schema, survey, and responses untouched.
+
 ```text
 sidecar-admin study   create    --region N --name S [--description S]
                       list      --region N
 sidecar-admin survey  create    --study N --file <path|->
                       list      --region N
                       show      <id>
-                      edit      <id> --file <path|->
+                      edit      <id> --file <path|-> [--dry-run]
                       delete    <id>
-                      responses <id>        # long-format CSV, one row per answer
+                      responses <id> [--format csv|jsonl]
 ```
 
 `survey responses` writes rider-sourced cells (identifiers, question type/label,
@@ -558,6 +613,12 @@ spreadsheet formula character (`=`, `+`, `-`, `@`, a tab, or a carriage return, 
 the full-width/small-form `=`, `+`, `-`, `@`) -- looking past any leading
 whitespace, control, or invisible format characters, as spreadsheets do -- so
 opening the export can't execute a formula a rider embedded in their answer.
+
+Both formats stream a consistent snapshot. CSV is the default and has one
+row per answer. Use `survey responses <id> --format jsonl` to preserve
+each submission as one JSON object per line, including the whole answers
+array, exact answer text, and submissions with no answers. The JSON objects
+use the same fields as the admin response API.
 
 ## Ghost bus reports
 
@@ -623,14 +684,17 @@ details lookup that never succeeds, just leaves the report's snapshot
 
 ```sh
 ./bin/sidecar-admin --db ./sidecar.db ghostbus export --region 1 \
-  --since 2026-09-01T00:00:00-07:00 > reports.csv
+  --since 2026-09-01T00:00:00-07:00 --before 2026-10-01T00:00:00-07:00 > reports.csv
 ```
 
 `ghostbus export` writes CSV to stdout, one row per report, with columns for
 the report itself, its trip/route/stop display fields, and the snapshot
 (vehicle position, distance from stop, trip phase, and the raw snapshot
-JSON). `--since` is optional and, like every other CLI instant in this repo,
-requires an explicit UTC offset. Rider-sourced and GTFS-derived cells go
+JSON). Use optional `--since` and `--before` bounds to export reports created
+at or after the start and strictly before the end. Supply RFC 3339 timestamps
+with explicit UTC offsets. The admin JSON and CSV routes accept the same
+bounds as `since` and `before` query parameters. CSV per-trip counts reflect
+the selected window. Rider-sourced and GTFS-derived cells go
 through the same formula-injection guard as `survey responses`: a leading
 apostrophe when a cell would otherwise open with `=`, `+`, `-`, `@`, a tab,
 or a carriage return (or a full-width/small-form variant, after any leading
@@ -707,6 +771,10 @@ its live vehicle ids.
   the weather UI" and have been tested against `403` specifically, so these must
   never be "improved" to a 5xx. An unknown `{regionId}` is still a plain `404`, and a
   failure reading the region from the sidecar's own store is a `500`.
+  Successful forecasts include an `ETag` for the complete response. A client can
+  send it in `If-None-Match` to receive a bodyless `304` when the forecast and
+  region metadata are unchanged. A private cache may store the response and
+  revalidates it before reuse.
 - `GET /api/v1/regions/{regionId}/vehicles?query=` (also `vehicles.json`, which Rails
   served and its redirect preserves) — substring search over the
   region's live vehicle ids. `query` must be between 3 and 64 characters (runes, not
@@ -714,7 +782,8 @@ its live vehicle ids.
   query is lowercased before matching -- vehicle ids are compared raw -- so a fleet
   with uppercase ids is effectively case-sensitive; this replicates the reference
   implementation's behavior and is a deliberate compatibility quirk, not a bug.
-  Results are capped at 250. An upstream failure is a `502`, not an empty `200`: an
+  Add `agency_id` to search within one agency ID exactly as the fleet reports it.
+  Results are capped at 250 after applying the agency filter. An upstream failure is a `502`, not an empty `200`: an
   empty list is indistinguishable from "no such vehicle", so a rider searching for a
   bus that exists would otherwise be told, confidently, that it doesn't. After a
   failed fleet fetch the sidecar answers `502` for that region for 30 seconds without
@@ -862,6 +931,14 @@ or a deep link always has a region to put in the API path. There is no
 compatibility shim for the old shape -- a bookmark to `/admin/alerts/42`
 from before this change shows the SPA's ordinary not-found page rather than
 redirecting.
+
+On an alert, **Copy as draft** reuses its content and current translations
+for another service change. The new draft retains the region, agency, and
+test flag, starts at the current time, and leaves the end time open for
+editing. It starts unpublished and has its own push history. Admin API
+clients can use `POST /api/admin/v1/regions/{regionId}/alerts/{id}/copy`
+without a body. The response is `201 Created` with the new alert and its
+`Location` header.
 
 ### Admin API hardening
 
@@ -1270,8 +1347,10 @@ translations, surveys, or questions to unrelated content -- and nothing
 from the document is written. Imported alerts, studies, and surveys record
 when they were imported (`imported_at`); a row imported by a binary older
 than that column is recognized by the `created_at` the export carries
-verbatim and stamped on the next run. `--dry-run` runs the same checks, including that the
-region exists, without writing. The region itself must already be present
+verbatim and stamped on the next run. `--dry-run` executes the full import
+inside a rolled-back transaction — exercising document validation, region
+existence, existing-row conflicts, and database constraints against the current
+database state without committing. The region itself must already be present
 (`sidecar-admin region sync`); alarms and Live Activities are deliberately
 not part of the document -- OBACloud keeps firing the ones it owns until
 they expire.
@@ -1353,8 +1432,26 @@ The entrypoint fills in `SIDECAR_BACKUP_PATH=sidecar`,
 unset; export the same three before running `litestream restore` from a
 shell, since `deploy/litestream.yml` expands them.
 
-Check the replica from the Sidecar container using the same database path
-and Litestream configuration as the running replicator:
+When `SIDECAR_BACKUP_BUCKET` is set, Sidecar automatically runs the same
+read-only replica lag check in the background (first check immediately on
+acquiring its lease, then every 20 minutes by default; override with
+`SIDECAR_BACKUP_CHECK_INTERVAL` / `--backup-check-interval`). The monitor uses
+the default maximum lag of 5 Litestream transaction IDs (log segments) and a
+20-second per-check timeout. Failure escalation is tracked in memory: the
+first consecutive failure logs at `Warn`, the second and subsequent consecutive
+failures log at `Error` (`backup: replica check failed`), and a healthy check
+after a confirmed incident resets the counter and logs recovery once at `Info`
+(`backup: replica check recovered`). Because `errreport` forwards error-level
+log lines to Sentry when `SIDECAR_SENTRY_DSN` is set, confirmed failures are
+reported to Sentry without exposing replica credentials; operators must still
+configure Sentry alert and notification rules in their Sentry project, since
+sending an error event does not by itself trigger notifications. The monitor
+leaves `/healthz` untouched as a pure liveness endpoint and stops whenever
+Sidecar itself stops (with in-memory failure counts reset on restart).
+
+You can also run the same read-only check on demand from the Sidecar container
+using the same database path and Litestream configuration as the running
+replicator:
 
 ```sh
 sidecar-admin --db /data/sidecar.db backup check --max-lag 5
@@ -1367,11 +1464,12 @@ when the difference exceeds `--max-lag`, no position is available, or a
 read fails. `--config` defaults to `/etc/litestream.yml` and `--timeout`
 defaults to 20 seconds. It runs `/usr/local/bin/litestream` from the Sidecar
 image. Pass `--litestream` with an absolute executable path for another
-installation. The command performs read-only checks and leaves
-`/healthz` as the server's liveness endpoint.
+installation.
 
-Rehearse a restore on staging to verify the saved data. Render's daily
-disk snapshots provide a separate line of defence.
+Replication lag monitoring checks that Litestream is uploading recent
+transactions; it does not prove that backups are fully recoverable and does
+not replace periodic restore rehearsals on staging. Render's daily disk
+snapshots provide a separate line of defence.
 
 #### Feed caching
 

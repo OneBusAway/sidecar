@@ -187,11 +187,16 @@ type Repository interface {
 	// Paging on the monotonic id (not last_seen_at) is what makes the alert
 	// push cursor stable across a long send (design spec §2.3).
 	ListAudience(ctx context.Context, regionID int64, testOnly bool, afterID int64, limit int) ([]Registration, error)
+	// Activity reports age bands and audience totals as of the supplied time.
+	Activity(ctx context.Context, regionID int64, now time.Time) (Activity, error)
 	// CountAudience is the size of the same set, split by platform.
 	CountAudience(ctx context.Context, regionID int64, testOnly bool) (AudienceCount, error)
 	// CountAudiences returns both full and test-device counts from a single
 	// consistent read snapshot.
 	CountAudiences(ctx context.Context, regionID int64) (AudienceCounts, error)
+	// CountAudienceLocaleGroups returns counts by stored locale, platform,
+	// and test-device membership in one read, without fetching device rows.
+	CountAudienceLocaleGroups(ctx context.Context, regionID int64) ([]AudienceLocaleGroup, error)
 	// ListTestDevicesWithCount returns one offset page of a region's test
 	// devices, most recently seen first, paired with the total test-device
 	// count from a single consistent read snapshot.
@@ -203,4 +208,13 @@ type Repository interface {
 type AudienceCounts struct {
 	All  AudienceCount
 	Test AudienceCount
+}
+
+// AudienceLocaleGroup counts registrations that share a reported locale,
+// platform and test-device flag. Locale has not been matched to a translation.
+type AudienceLocaleGroup struct {
+	Locale     string
+	Platform   string
+	TestDevice bool
+	Count      int64
 }

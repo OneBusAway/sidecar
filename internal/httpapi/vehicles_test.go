@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -208,6 +210,51 @@ func TestVehiclesSuccessShape(t *testing.T) {
 	}
 	for k := range wantKeys {
 		t.Errorf("missing JSON key %q", k)
+	}
+}
+
+func TestVehiclesAgencyFilterRunsBeforeCap(t *testing.T) {
+	t.Parallel()
+	regs := newTestRegions(t, regions.Region{ID: 1, Name: "R", OBABaseURL: "https://x/", OBAAPIKey: "k", Active: true})
+	const agency = "Rapid+Transit_1"
+	fleet := make([]obaapi.Vehicle, 0, vehicles.MaxResults+1)
+	for i := range vehicles.MaxResults {
+		fleet = append(fleet, obaapi.Vehicle{
+			AgencyID: "Metro", AgencyName: "Metro", VehicleID: fmt.Sprintf("Metro_999_%03d", i),
+		})
+	}
+	fleet = append(fleet, obaapi.Vehicle{AgencyID: agency, AgencyName: "Rapid Transit", VehicleID: "Rapid_999_bus"})
+	oba := &fakeOBA{fleet: fleet}
+	server := newVehiclesTestServer(t, oba, regs)
+	search := func(agencyID string) []vehicles.Match {
+		t.Helper()
+		query := url.Values{"query": {"999"}, "agency_id": {agencyID}}
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/regions/1/vehicles?"+query.Encode(), nil)
+		rec := httptest.NewRecorder()
+		server.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d, want 200", query.Encode(), rec.Code)
+		}
+		var out []vehicles.Match
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if got := search(""); len(got) != vehicles.MaxResults || got[0].ID != "Metro" {
+		t.Fatalf("unfiltered results = %d, want %d Metro vehicles", len(got), vehicles.MaxResults)
+	}
+	if got := search(agency); len(got) != 1 || got[0].ID != agency || got[0].VehicleID != "Rapid_999_bus" {
+		t.Errorf("filtered results = %d, want the one matching Rapid Transit vehicle", len(got))
+	}
+	if got := search(strings.ToLower(agency)); got == nil || len(got) != 0 {
+		t.Errorf("different-case agency ID returned %d results, want an empty array", len(got))
+	}
+	if got := search(""); len(got) != vehicles.MaxResults {
+		t.Errorf("agency filter changed the cached regional search: %d results", len(got))
+	}
+	if got := oba.calls.Load(); got != 1 {
+		t.Errorf("vehicle searches made %d fleet requests, want a shared cache hit", got)
 	}
 }
 

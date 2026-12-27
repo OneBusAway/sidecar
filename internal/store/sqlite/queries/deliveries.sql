@@ -4,11 +4,11 @@
 -- name: InsertPushDelivery :exec
 INSERT INTO push_deliveries (
   region_id, kind, platform, status, error_message, notif_id, alert_push_id,
-  token_suffix, token_sha256, created_at, updated_at
+  token_suffix, token_sha256, created_at, updated_at, apns_environment
 ) VALUES (
   sqlc.arg(region_id), CAST(sqlc.arg(kind) AS TEXT), CAST(sqlc.arg(platform) AS TEXT), sqlc.arg(status), sqlc.arg(error_message),
   sqlc.arg(notif_id), sqlc.arg(alert_push_id), sqlc.arg(token_suffix), sqlc.arg(token_sha256),
-  sqlc.arg(created_at), sqlc.arg(created_at)
+  sqlc.arg(created_at), sqlc.arg(created_at), sqlc.arg(apns_environment)
 );
 
 -- name: MarkPushDeliveryByNotifID :execrows
@@ -39,6 +39,7 @@ DELETE FROM push_deliveries WHERE id IN (
 SELECT CAST(created_at / sqlc.arg(step) AS INTEGER) AS bucket, platform, kind, status, COUNT(*) AS n
 FROM push_deliveries
 WHERE region_id = sqlc.arg(region_id) AND created_at >= sqlc.arg(since) AND created_at <= sqlc.arg(until)
+  AND (length(CAST(sqlc.arg(apns_environment) AS TEXT)) = 0 OR apns_environment = CAST(sqlc.arg(apns_environment) AS TEXT))
 GROUP BY bucket, platform, kind, status
 ORDER BY bucket, platform, kind, status;
 
@@ -46,6 +47,7 @@ ORDER BY bucket, platform, kind, status;
 SELECT CAST(COALESCE(NULLIF(error_message, ''), status) AS TEXT) AS reason, COUNT(*) AS n
 FROM push_deliveries
 WHERE region_id = sqlc.arg(region_id) AND created_at >= sqlc.arg(since) AND created_at <= sqlc.arg(until)
+  AND (length(CAST(sqlc.arg(apns_environment) AS TEXT)) = 0 OR apns_environment = CAST(sqlc.arg(apns_environment) AS TEXT))
   AND (status = 'failed' OR status = 'errored')
   AND (NOT CAST(sqlc.arg(live_only) AS BOOLEAN) OR kind = 'live_activity_update' OR kind = 'live_activity_end')
 GROUP BY reason
@@ -61,6 +63,7 @@ WHERE region_id = sqlc.arg(region_id)
   AND (length(CAST(sqlc.arg(status_filter) AS TEXT)) = 0 OR status = CAST(sqlc.arg(status_filter) AS TEXT)
        OR (CAST(sqlc.arg(status_filter) AS TEXT) = 'undelivered' AND (status = 'failed' OR status = 'errored')))
   AND (length(CAST(sqlc.arg(platform) AS TEXT)) = 0 OR platform = CAST(sqlc.arg(platform) AS TEXT))
+  AND (length(CAST(sqlc.arg(apns_environment) AS TEXT)) = 0 OR apns_environment = CAST(sqlc.arg(apns_environment) AS TEXT))
   AND (length(CAST(sqlc.arg(kind) AS TEXT)) = 0 OR kind = CAST(sqlc.arg(kind) AS TEXT))
   AND (length(CAST(sqlc.arg(q) AS TEXT)) = 0 OR instr(lower(error_message), lower(CAST(sqlc.arg(q) AS TEXT))) > 0
        OR instr(lower(token_suffix), lower(CAST(sqlc.arg(q) AS TEXT))) > 0)
@@ -75,6 +78,7 @@ WHERE region_id = sqlc.arg(region_id)
   AND (length(CAST(sqlc.arg(status_filter) AS TEXT)) = 0 OR status = CAST(sqlc.arg(status_filter) AS TEXT)
        OR (CAST(sqlc.arg(status_filter) AS TEXT) = 'undelivered' AND (status = 'failed' OR status = 'errored')))
   AND (length(CAST(sqlc.arg(platform) AS TEXT)) = 0 OR platform = CAST(sqlc.arg(platform) AS TEXT))
+  AND (length(CAST(sqlc.arg(apns_environment) AS TEXT)) = 0 OR apns_environment = CAST(sqlc.arg(apns_environment) AS TEXT))
   AND (length(CAST(sqlc.arg(kind) AS TEXT)) = 0 OR kind = CAST(sqlc.arg(kind) AS TEXT))
   AND (length(CAST(sqlc.arg(q) AS TEXT)) = 0 OR instr(lower(error_message), lower(CAST(sqlc.arg(q) AS TEXT))) > 0
        OR instr(lower(token_suffix), lower(CAST(sqlc.arg(q) AS TEXT))) > 0)

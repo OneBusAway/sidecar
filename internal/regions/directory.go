@@ -128,6 +128,19 @@ type directoryBound struct {
 	LonSpan float64 `json:"lonSpan"`
 }
 
+// UnmarshalJSON leaves an absent or null center coordinate outside the WGS84
+// domain. The centroid calculation already ignores noncontributing rectangles
+// and rejects invalid contributing centers without discarding the region.
+func (b *directoryBound) UnmarshalJSON(data []byte) error {
+	type wireBound directoryBound
+	decoded := wireBound{Lat: math.NaN(), Lon: math.NaN()}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*b = directoryBound(decoded)
+	return nil
+}
+
 // Fetch downloads and parses the directory document, returning the entries
 // that pass validation. An individual malformed entry is skipped rather than
 // failing the whole fetch, so one bad row from upstream cannot block a

@@ -60,6 +60,8 @@ services:
       # first apply while APNs credentials are still empty.
       - key: SIDECAR_GORUSH_URL
         value: gorush:8088
+      - key: SIDECAR_GORUSH_DEFAULT_APNS_ENVIRONMENT
+        value: production
       - key: SIDECAR_APNS_TOPIC
         sync: false
       - key: SIDECAR_OBA_API_KEY

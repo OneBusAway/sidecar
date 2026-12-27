@@ -98,8 +98,6 @@ func runSurvey(ctx context.Context, stdin io.Reader, stdout io.Writer, store *sq
 		return surveyList(ctx, stdout, store, rest)
 	case "show":
 		return surveyShow(ctx, stdout, store, rest)
-	case "edit":
-		return surveyEdit(ctx, stdin, store, now, rest)
 	case "delete":
 		return surveyDelete(ctx, store, rest)
 	case "responses":
@@ -246,37 +244,66 @@ func surveyShow(ctx context.Context, stdout io.Writer, store *sqlite.Store, args
 	return err
 }
 
-func surveyEdit(ctx context.Context, stdin io.Reader, store *sqlite.Store, now time.Time, args []string) error {
+type surveyEditOptions struct {
+	id     int64
+	file   string
+	dryRun bool
+}
+
+func parseSurveyEdit(args []string) (surveyEditOptions, error) {
 	fs := flag.NewFlagSet("survey edit", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	file := fs.String("file", "", "survey document path, or - for stdin (required)")
+	dryRun := fs.Bool("dry-run", false, "validate the edit and preview question ID changes without writing")
 	id, err := parseIDAndFlags("survey edit", "survey", fs, args)
 	if err != nil {
-		return err
+		return surveyEditOptions{}, err
 	}
 	if !visitedFlags(fs)["file"] {
-		return errors.New("survey edit requires --file")
+		return surveyEditOptions{}, errors.New("survey edit requires --file")
 	}
+	return surveyEditOptions{id: id, file: *file, dryRun: *dryRun}, nil
+}
+
+func surveyEditDefinition(ctx context.Context, stdin io.Reader, store *sqlite.Store, options surveyEditOptions) (surveys.Survey, surveys.Definition, error) {
+	id := options.id
 	current, err := store.Surveys().GetSurvey(ctx, id)
 	if err != nil {
-		return wrapSurveyErr("survey edit", id, err)
+		return surveys.Survey{}, surveys.Definition{}, wrapSurveyErr("survey edit", id, err)
 	}
 	reg, err := regionForStudy(ctx, store, current.StudyID)
 	if err != nil {
-		return fmt.Errorf("survey edit %d: %w", id, err)
+		return surveys.Survey{}, surveys.Definition{}, fmt.Errorf("survey edit %d: %w", id, err)
 	}
-	doc, err := readDocument(stdin, *file)
+	doc, err := readDocument(stdin, options.file)
 	if err != nil {
-		return fmt.Errorf("survey edit %d: %w", id, err)
+		return surveys.Survey{}, surveys.Definition{}, fmt.Errorf("survey edit %d: %w", id, err)
 	}
 	def, err := definitionFromDocument(doc, reg)
 	if err != nil {
-		return fmt.Errorf("survey edit %d: %w", id, err)
+		return surveys.Survey{}, surveys.Definition{}, fmt.Errorf("survey edit %d: %w", id, err)
 	}
-	if _, err = store.Surveys().UpdateSurvey(ctx, id, def, now); err != nil {
-		return wrapSurveyErr("survey edit", id, err)
+	return current, def, nil
+}
+
+func surveyEdit(ctx context.Context, stdin io.Reader, stdout io.Writer, store *sqlite.Store, now time.Time, options surveyEditOptions) error {
+	current, def, err := surveyEditDefinition(ctx, stdin, store, options)
+	if err != nil {
+		return err
 	}
-	return nil
+	if !options.dryRun {
+		if _, err = store.Surveys().UpdateSurvey(ctx, options.id, def, now); err != nil {
+			return wrapSurveyErr("survey edit", options.id, err)
+		}
+		return nil
+	}
+	plan, err := surveys.PlanQuestionEdit(current.Questions, def.Questions)
+	if err != nil {
+		return wrapSurveyErr("survey edit", options.id, err)
+	}
+	_, err = fmt.Fprintf(stdout, "dry run: survey %d is valid (no changes saved)\nretained question IDs: %v\nremoved question IDs: %v\nnew questions: %d\n",
+		options.id, plan.RetainedIDs, plan.RemovedIDs, plan.NewQuestions)
+	return err
 }
 
 func surveyDelete(ctx context.Context, store *sqlite.Store, args []string) error {
@@ -304,22 +331,33 @@ func surveyDelete(ctx context.Context, store *sqlite.Store, args []string) error
 	return nil
 }
 
-// surveyResponses writes the survey's responses as long-format CSV (one row
-// per answer; see surveys.StreamResponsesCSV for the format itself, so the
-// admin CSV route can share it).
+// surveyResponses streams the survey's responses as long-format CSV or
+// JSON Lines from a single snapshot.
 func surveyResponses(ctx context.Context, stdout io.Writer, store *sqlite.Store, args []string) error {
-	id, err := parseSingleIDArg("survey responses", "survey", args)
+	const op = "survey responses"
+	fs := flag.NewFlagSet(op, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	format := fs.String("format", "csv", "response export format: csv or jsonl")
+	id, err := parseIDAndFlags(op, "survey", fs, args)
 	if err != nil {
 		return err
 	}
-	s, err := store.Surveys().GetSurvey(ctx, id)
-	if err != nil {
-		return wrapSurveyErr("survey responses", id, err)
+	if *format != "csv" && *format != "jsonl" {
+		return errors.New("survey responses: --format must be csv or jsonl")
 	}
-	err = store.Surveys().ExportResponsesSnapshot(ctx, id, func(nextPage func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error {
-		return surveys.StreamResponsesCSV(stdout, s, func(yield func([]surveys.Response) error) error {
+	repo := store.Surveys()
+	s, err := repo.GetSurvey(ctx, id)
+	if err != nil {
+		return wrapSurveyErr(op, id, err)
+	}
+	err = repo.ExportResponsesSnapshot(ctx, id, func(nextPage func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error {
+		pages := func(yield func([]surveys.Response) error) error {
 			return exportPages(nextPage, surveys.CursorAfter, yield)
-		})
+		}
+		if *format == "jsonl" {
+			return surveys.StreamResponsesJSONL(stdout, pages)
+		}
+		return surveys.StreamResponsesCSV(stdout, s, pages)
 	})
 	if err != nil {
 		return fmt.Errorf("survey responses %d: %w", id, err)

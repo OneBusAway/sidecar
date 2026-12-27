@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -106,7 +107,7 @@ func (r *fakeRepo) RecordPush(_ context.Context, id, revision int64, state livea
 func (r *fakeRepo) Usage(context.Context, int64, string, string, string, time.Time) (liveactivities.Usage, error) {
 	return liveactivities.Usage{}, nil
 }
-func (r *fakeRepo) SnapshotWithActive(context.Context, int64, time.Time, time.Time, int, int) (liveactivities.Snapshot, []liveactivities.LiveActivity, error) {
+func (r *fakeRepo) SnapshotWithActive(context.Context, int64, time.Time, time.Time, liveactivities.ActivePageRequest) (liveactivities.ActivePage, error) {
 	panic("not used by the updater")
 }
 func (r *fakeRepo) get(id int64) (liveactivities.LiveActivity, bool) {
@@ -551,6 +552,36 @@ func TestOneFetchPerStopPerCycleAtTheStopCap(t *testing.T) {
 	}
 }
 
+type delayedRegionReads struct {
+	fakeRegions
+	calls atomic.Int64
+}
+
+func (r *delayedRegionReads) Get(ctx context.Context, id int64) (regions.Region, error) {
+	r.calls.Add(1)
+	// Model a database read that overlaps the other checks in this sweep.
+	time.Sleep(20 * time.Millisecond)
+	return r.fakeRegions.Get(ctx, id)
+}
+
+func TestConcurrentSubscriptionsShareRegionLookup(t *testing.T) {
+	var rows []liveactivities.LiveActivity
+	for id := int64(1); id <= 16; id++ {
+		rows = append(rows, activity(id, "1_570"))
+	}
+	h := newHarness(t, nil, rows...)
+	reads := &delayedRegionReads{fakeRegions: fakeRegions{regions: map[int64]regions.Region{1: {ID: 1}}}}
+	h.u.Regions = reads
+	h.cycle()
+	if got := reads.calls.Load(); got != 1 {
+		t.Errorf("region reads in first sweep = %d, want 1", got)
+	}
+	h.cycle()
+	if got := reads.calls.Load(); got != 2 {
+		t.Errorf("region reads across two sweeps = %d, want 2", got)
+	}
+}
+
 // TestPushesRecordDeliveries: every update and end push records one row --
 // submitted with the notif_id it carried and the push token's suffix, or
 // errored with the transport's error -- and recording failures change
@@ -559,7 +590,9 @@ func TestPushesRecordDeliveries(t *testing.T) {
 	t.Run("update submitted", func(t *testing.T) {
 		mem := &deliveriestest.Memory{}
 		s := &fakeSender{}
-		h := newHarness(t, s, activity(1, "1_570"))
+		la := activity(1, "1_570")
+		la.APNSSandbox = false
+		h := newHarness(t, s, la)
 		h.u.Deliveries = mem.Recorder(t)
 		h.cycle()
 		rows := mem.Rows()
@@ -573,6 +606,9 @@ func TestPushesRecordDeliveries(t *testing.T) {
 		}
 		if p := s.pushes(); len(p) != 1 || r.NotifID == "" || p[0].NotifID != r.NotifID {
 			t.Errorf("row notif_id %q vs pushed %+v", r.NotifID, p)
+		}
+		if r.APNSEnvironment != "" {
+			t.Errorf("delivery environment = %q, want unknown when the gateway default is unconfigured", r.APNSEnvironment)
 		}
 	})
 	t.Run("update errored", func(t *testing.T) {
@@ -588,10 +624,12 @@ func TestPushesRecordDeliveries(t *testing.T) {
 		mem := &deliveriestest.Memory{}
 		la := activity(1, "1_570")
 		la.ExpiresAt = base
+		la.APNSSandbox = true
 		h := newHarness(t, &fakeSender{}, la)
 		h.u.Deliveries = mem.Recorder(t)
 		h.cycle()
-		if rows := mem.Rows(); len(rows) != 1 || rows[0].Kind != deliveries.KindLiveActivityEnd || rows[0].Status != deliveries.StatusSubmitted {
+		if rows := mem.Rows(); len(rows) != 1 || rows[0].Kind != deliveries.KindLiveActivityEnd ||
+			rows[0].Status != deliveries.StatusSubmitted || rows[0].APNSEnvironment != deliveries.APNSSandbox {
 			t.Fatalf("rows = %+v, want one submitted end", rows)
 		}
 	})

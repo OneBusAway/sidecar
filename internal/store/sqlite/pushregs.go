@@ -239,6 +239,20 @@ func (r *pushRegRepo) CountAudiences(ctx context.Context, regionID int64) (pushr
 	})
 }
 
+func (r *pushRegRepo) CountAudienceLocaleGroups(ctx context.Context, regionID int64) ([]pushreg.AudienceLocaleGroup, error) {
+	rows, err := r.q.CountPushAudienceLocaleGroups(ctx, regionID)
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: count push audience languages (region %d): %w", regionID, err)
+	}
+	groups := make([]pushreg.AudienceLocaleGroup, 0, len(rows))
+	for _, row := range rows {
+		groups = append(groups, pushreg.AudienceLocaleGroup{
+			Locale: row.Locale, Platform: row.OperatingSystem, TestDevice: row.TestDevice, Count: row.N,
+		})
+	}
+	return groups, nil
+}
+
 func listTestDevicesWith(ctx context.Context, q *gen.Queries, regionID int64, limit, offset int) ([]pushreg.Registration, error) {
 	rows, err := q.ListTestDevices(ctx, gen.ListTestDevicesParams{
 		RegionID: regionID, MaxRows: int64(limit), SkipRows: int64(offset),

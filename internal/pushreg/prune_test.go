@@ -78,6 +78,10 @@ func (r *fakePruneRepo) CountAudiences(context.Context, int64) (pushreg.Audience
 	panic("Prune must not call CountAudiences")
 }
 
+func (r *fakePruneRepo) CountAudienceLocaleGroups(context.Context, int64) ([]pushreg.AudienceLocaleGroup, error) {
+	panic("Prune must not call CountAudienceLocaleGroups")
+}
+
 func (r *fakePruneRepo) ListTestDevicesWithCount(context.Context, int64, int, int) ([]pushreg.Registration, int64, error) {
 	panic("Prune must not call ListTestDevicesWithCount")
 }
@@ -141,4 +145,8 @@ func (b *syncBuffer) Contains(substr string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return strings.Contains(string(b.buf), substr)
+}
+
+func (r *fakePruneRepo) Activity(context.Context, int64, time.Time) (pushreg.Activity, error) {
+	panic("Prune must not call Activity")
 }
