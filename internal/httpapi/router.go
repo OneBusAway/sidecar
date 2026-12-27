@@ -639,6 +639,7 @@ func adminRoutes(deps Deps) []adminRoute {
 		alarmsAdmin := &adminAlarmsHandler{deps: deps}
 		routes = append(routes,
 			adminRoute{"GET /api/admin/v1/regions/{regionId}/alarms", alarmsAdmin.list, operatorOrKey, scopeRegion},
+			adminRoute{"GET /api/admin/v1/regions/{regionId}/alarms/summary", alarmsAdmin.summary, operatorOrKey, scopeRegion},
 			adminRoute{"GET /api/admin/v1/regions/{regionId}/alarms/{id}", alarmsAdmin.get, operatorOrKey, scopeRegion},
 		)
 	}

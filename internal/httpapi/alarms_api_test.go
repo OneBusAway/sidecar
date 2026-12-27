@@ -652,13 +652,7 @@ type erroringAlarmsRepo struct {
 	lastCreateToken *string
 }
 
-func (r erroringAlarmsRepo) Create(_ context.Context, in alarms.NewAlarm, _ time.Time) (alarms.Alarm, error) {
-	if r.lastCreateToken != nil {
-		*r.lastCreateToken = in.Token
-	}
-	return alarms.Alarm{}, fmt.Errorf("constraint failed: token=%s user_push_id=%s", in.Token, in.UserPushID)
-}
-func (r erroringAlarmsRepo) CreateWithDeviceLimit(_ context.Context, in alarms.NewAlarm, _ int64, _ time.Time) (alarms.Alarm, error) {
+func (r erroringAlarmsRepo) Create(_ context.Context, in alarms.NewAlarm, _ int64, _ time.Time) (alarms.Alarm, error) {
 	if r.lastCreateToken != nil {
 		*r.lastCreateToken = in.Token
 	}
@@ -699,6 +693,9 @@ func (erroringAlarmsRepo) ListByRegionPageWithCount(context.Context, int64, int6
 }
 func (erroringAlarmsRepo) ListByRegionOffsetWithCount(context.Context, int64, int, int, bool) ([]alarms.Alarm, int64, error) {
 	panic("erroringAlarmsRepo.ListByRegionOffsetWithCount: unused by these tests")
+}
+func (erroringAlarmsRepo) QueueSummary(context.Context, int64, time.Time) (alarms.QueueSummary, error) {
+	panic("not used by these tests")
 }
 func (erroringAlarmsRepo) GetInRegion(context.Context, int64, int64) (alarms.Alarm, error) {
 	panic("erroringAlarmsRepo.GetInRegion: unused by these tests")
@@ -801,7 +798,7 @@ func TestCreateV2_DeviceAtCapSkipsOBA(t *testing.T) {
 			OperatingSystem: "ios",
 			SecondsBefore:   600,
 			Message:         "The bus leaves in 10 minutes",
-		}, base)
+		}, httpapi.MaxAlarmsPerDevice, base)
 		if err != nil {
 			t.Fatalf("seed alarm %d: %v", i, err)
 		}

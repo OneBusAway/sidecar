@@ -97,6 +97,7 @@ sidecar-admin region  list
                        set --id N [--agency-id ID] [--timezone TZ] [--oba-api-key-stdin | --oba-api-key KEY]
                                        # a synced region has no timezone until --timezone sets one
                        sync
+                       inspect [--expect-region N [--expect-sidecar-host HOST]]
 sidecar-admin alert   create --region N --header TEXT --start RFC3339
                               [--description TEXT] [--url URL] [--end RFC3339]
                               [--agency-id ID] [--cause C] [--effect E]
@@ -240,7 +241,8 @@ GET    /api/admin/v1/regions/{regionId}/studies                     studies: als
 GET    /api/admin/v1/regions/{regionId}/surveys                     surveys: also POST, GET/PUT/DELETE .../{id}
 GET    /api/admin/v1/regions/{regionId}/surveys/{id}/responses      survey responses, JSON (also .../responses.csv); one by public id at regions/{regionId}/survey_responses/{publicId}
 GET    /api/admin/v1/regions/{regionId}/ghost_bus_reports           ghost bus reports, JSON (also .../ghost_bus_reports.csv, .../{publicId})
-GET    /api/admin/v1/regions/{regionId}/alarms                      alarms, read-only: also GET .../{id}
+GET    /api/admin/v1/regions/{regionId}/alarms                      alarms, read-only, also GET .../{id}
+GET    /api/admin/v1/regions/{regionId}/alarms/summary              departure alarm queue state
 GET    /api/admin/v1/regions/{regionId}/push_registrations/count    push registration audience counts, aggregate only
 GET    /api/admin/v1/regions/{regionId}/push_registrations?test_device=true   test devices, most recently seen first (token_suffix only)
 GET    /api/admin/v1/regions/{regionId}/live_activities             Live Activity snapshot: summary + items (never a push token)
@@ -271,6 +273,15 @@ are aggregate only, never a token listing, gated on `Deps.PushRegs` (feature
 below, gated on `Deps.APIKeys` (feature `"api_keys"`, which also gates
 bearer authentication itself).
 
+The alarm summary reports `total`, `due` for the next scheduler sweep,
+`deferred` until a later check, and `failing` with unresolved departure
+lookup failures. `next_deferred_check_at` is the earliest deferred check
+in RFC 3339 UTC, or `null` when no alarms are deferred. Add
+`?include=schedule` to the alarm list or detail to see each alarm's
+`schedule.due` and `schedule.check_after`. A never-deferred alarm has
+a `null` check time and is due. These fields describe scheduler eligibility.
+Push delivery outcomes are available from the push delivery endpoints.
+
 **Bounded lists.** The three JSON lists over rider rows -- alarms, a
 survey's responses, ghost bus reports -- return at most 10,000 rows per
 request (`Deps.AdminListCap`). A caller that sends no paging parameters
@@ -287,6 +298,14 @@ they stream in pages of the same size, so memory is one page however many
 rows there are (a ghost bus export's `trip_report_count` is counted across
 the whole export in SQL first). A consumer that must see every row of a
 very large region follows the cursor until the header is absent.
+
+**Directory freshness.** `GET /api/admin/v1/regions?include=directory` adds
+the last recorded `directory_synced_at` for each region and identifies which
+rows belong to the latest refresh that wrote region data. A region absent
+from that refresh remains available and keeps its earlier timestamp, even
+after a local configuration edit. The single-region GET accepts the same
+option and returns the timestamp for its own region. The Regions page shows
+these values beside each region.
 
 **Upstream cache diagnostics.** Operators can call `GET /api/admin/v1/cache`
 to inspect the configured weather, vehicle fleet and vehicle search caches.
@@ -930,6 +949,12 @@ or a deep link always has a region to put in the API path. There is no
 compatibility shim for the old shape -- a bookmark to `/admin/alerts/42`
 from before this change shows the SPA's ordinary not-found page rather than
 redirecting.
+
+The alerts list can search English headers and descriptions and filter by
+draft or published status and rider or test audience. The URL keeps the
+filters on reload. Admin API clients can pass `q`, `status=draft` or
+`status=published`, and `test=true` or `test=false` when listing region
+alerts. Combine any of these filters with `include=translations`.
 
 On an alert, **Copy as draft** reuses its content and current translations
 for another service change. The new draft retains the region, agency, and
@@ -1679,8 +1704,19 @@ line rather than leaning on the image's `SIDECAR_DB`, and on staging
 `SIDECAR_REGIONS_URL` from its own environment, and a non-interactive
 `ssh host command` is not guaranteed to inherit the service's, so a bare
 `region sync` there can quietly pull the production directory over the
-staging one. `--regions-url` is a flag on `sidecar-admin` itself, not on
-`region sync`, so it has to come before the subcommand:
+staging one. `--regions-url` is a flag on `sidecar-admin` itself, so it
+has to come before the subcommand. Preview the selected directory first.
+
+```sh
+render ssh sidecar-staging -- sidecar-admin --regions-url https://regions-staging.example/regions-v3.json \
+  region inspect --expect-region 1 --expect-sidecar-host sidecar-staging.example
+```
+
+`region inspect` lists the region IDs, names, active flags, and hostnames
+that pass the sync's directory validation. The optional checks exit
+nonzero when the region is missing or its Sidecar hostname differs. The
+command never opens the local database. Run the sync after confirming the
+directory.
 
 ```sh
 render ssh sidecar-staging -- sidecar-admin --db /data/sidecar.db --regions-url https://<staging directory>/regions-v3.json region sync

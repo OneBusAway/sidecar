@@ -267,7 +267,7 @@ func TestAdminAlarms_OffsetTotalAndOrder(t *testing.T) {
 		a, err := f.store.Alarms().Create(context.Background(), alarms.NewAlarm{
 			RegionID: regionPuget, Token: fmt.Sprintf("order-%d", i), APIVersion: 2, UserPushID: "push",
 			OperatingSystem: "ios", StopID: "1_570", TripID: "1_1", SecondsBefore: 600, Message: "m",
-		}, testNow.Add(time.Duration(i)*time.Minute))
+		}, 0, testNow.Add(time.Duration(i)*time.Minute))
 		if err != nil {
 			t.Fatal(err)
 		}

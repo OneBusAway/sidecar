@@ -99,12 +99,11 @@ func (e *Enqueuer) Enqueue(ctx context.Context, alertID int64, audience Audience
 	newPush := NewPush{
 		AlertID: a.ID, RegionID: a.RegionID, Audience: audience, Messages: messages,
 	}
-	var push Push
+	var limit int64
 	if audience == AudienceAll && e.RegionHourlyLimit > 0 {
-		push, err = e.Repo.CreateWithRegionalLimit(ctx, newPush, int64(e.RegionHourlyLimit), now)
-	} else {
-		push, err = e.Repo.Create(ctx, newPush, now)
+		limit = int64(e.RegionHourlyLimit)
 	}
+	push, err := e.Repo.Create(ctx, newPush, limit, now)
 	if errors.Is(err, ErrCooldown) {
 		n, countErr := e.Repo.CountReachingAllSince(ctx, a.RegionID, now.Add(-time.Hour))
 		if countErr != nil {
