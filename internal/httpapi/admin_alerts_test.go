@@ -2060,7 +2060,7 @@ func (failingSurveys) ListResponsesPageWithCount(context.Context, int64, surveys
 func (failingSurveys) ListResponsesOffsetWithCount(context.Context, int64, int, int) ([]surveys.Response, int64, error) {
 	return nil, 0, errStoreBroken
 }
-func (failingSurveys) ExportResponsesSnapshot(context.Context, int64, func(func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error) error {
+func (failingSurveys) ExportResponsesSnapshot(context.Context, int64, surveys.ResponseExportWindow, func(func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error) error {
 	return errStoreBroken
 }
 func (failingSurveys) GetResponseInRegion(context.Context, int64, string) (surveys.Response, error) {

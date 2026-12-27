@@ -1335,7 +1335,7 @@ func testExportResponsesSnapshot(t *testing.T, newStore newSurveyStoreFunc) {
 	b := mustCreateResponse(t, repo, s.ID, "b")
 
 	var p1, p2 []surveys.Response
-	err = repo.ExportResponsesSnapshot(ctx, s.ID, func(nextPage func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error {
+	err = repo.ExportResponsesSnapshot(ctx, s.ID, surveys.ResponseExportWindow{}, func(nextPage func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error {
 		var pageErr error
 		p1, pageErr = nextPage(surveys.ResponseCursor{}, 2)
 		if pageErr != nil {
@@ -1364,6 +1364,22 @@ func testExportResponsesSnapshot(t *testing.T, newStore newSurveyStoreFunc) {
 	if len(p2) != 1 || p2[0].ID != later.ID {
 		t.Fatalf("second page = %+v; want only [later] without post-snapshot write", p2)
 	}
+	before := base.Add(2 * time.Hour).Unix()
+	window := surveys.ResponseExportWindow{Since: base.Add(time.Hour).Unix(), Before: &before}
+	err = repo.ExportResponsesSnapshot(ctx, s.ID, window, func(nextPage func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error {
+		page, pageErr := nextPage(surveys.ResponseCursor{}, 10)
+		if pageErr != nil {
+			return pageErr
+		}
+		if len(page) != 1 || page[0].ID != later.ID {
+			t.Errorf("bounded export = %+v, want only [later]", page)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("bounded ExportResponsesSnapshot: %v", err)
+	}
+
 	_, total, err := repo.ListResponsesPageWithCount(ctx, s.ID, surveys.ResponseCursor{}, 10)
 	if err != nil || total != 4 {
 		t.Fatalf("post-snapshot total = (%d, %v); want 4", total, err)

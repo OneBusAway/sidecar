@@ -613,7 +613,7 @@ sidecar-admin survey  create    --study N --file <path|->
                       show      <id>
                       edit      <id> --file <path|-> [--dry-run]
                       delete    <id>
-                      responses <id> [--format csv|jsonl]
+                      responses <id> [--format csv|jsonl] [--since RFC3339] [--before RFC3339]
 ```
 
 `survey responses` writes rider-sourced cells (identifiers, question type/label,
@@ -628,6 +628,11 @@ row per answer. Use `survey responses <id> --format jsonl` to preserve
 each submission as one JSON object per line, including the whole answers
 array, exact answer text, and submissions with no answers. The JSON objects
 use the same fields as the admin response API.
+
+Both CLI formats accept `--since` (inclusive) and `--before` (exclusive)
+to select a window by response creation time. Supply RFC 3339 timestamps
+with explicit UTC offsets. The admin CSV export accepts the same bounds
+as `since` and `before` query parameters.
 
 ## Ghost bus reports
 

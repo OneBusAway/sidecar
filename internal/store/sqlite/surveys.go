@@ -849,14 +849,19 @@ func decodeSurveyResponses(op string, surveyID int64, rows []gen.SurveyResponse)
 	return out, nil
 }
 
-func listResponsesPageWith(ctx context.Context, q *gen.Queries, surveyID int64, after surveys.ResponseCursor, limit int) ([]surveys.Response, error) {
+func listResponsesPageWith(ctx context.Context, q *gen.Queries, surveyID int64, window surveys.ResponseExportWindow, after surveys.ResponseCursor, limit int) ([]surveys.Response, error) {
 	afterCreated := after.CreatedAtUnix
 	if !after.Started() {
 		// created_at is epoch seconds, never negative: -1 admits every row.
 		afterCreated = -1
 	}
+	var beforeCreated sql.NullInt64
+	if window.Before != nil {
+		beforeCreated = sql.NullInt64{Int64: *window.Before, Valid: true}
+	}
 	rows, err := q.ListResponsesBySurveyPage(ctx, gen.ListResponsesBySurveyPageParams{
 		SurveyID: surveyID, AfterCreatedAt: afterCreated, AfterID: after.ID, MaxRows: int64(limit),
+		SinceCreated: window.Since, BeforeCreated: beforeCreated,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: list responses page for survey %d: %w", surveyID, err)
@@ -868,7 +873,7 @@ func listResponsesPageWith(ctx context.Context, q *gen.Queries, surveyID int64, 
 // paired with the survey's total response count from one read transaction.
 func (r *surveyRepo) ListResponsesPageWithCount(ctx context.Context, surveyID int64, after surveys.ResponseCursor, limit int) ([]surveys.Response, int64, error) {
 	return r.listResponsesWithCount(ctx, surveyID, func(q *gen.Queries) ([]surveys.Response, error) {
-		return listResponsesPageWith(ctx, q, surveyID, after, limit)
+		return listResponsesPageWith(ctx, q, surveyID, surveys.ResponseExportWindow{}, after, limit)
 	})
 }
 
@@ -945,10 +950,10 @@ func (r *surveyRepo) ResponseCoverage(ctx context.Context, regionID, surveyID in
 	})
 }
 
-func (r *surveyRepo) ExportResponsesSnapshot(ctx context.Context, surveyID int64, fn func(nextPage func(after surveys.ResponseCursor, limit int) ([]surveys.Response, error)) error) error {
+func (r *surveyRepo) ExportResponsesSnapshot(ctx context.Context, surveyID int64, window surveys.ResponseExportWindow, fn func(nextPage func(after surveys.ResponseCursor, limit int) ([]surveys.Response, error)) error) error {
 	return readTxErr(ctx, r.db, r.q, fmt.Sprintf("export responses for survey %d", surveyID), func(q *gen.Queries) error {
 		return fn(func(after surveys.ResponseCursor, limit int) ([]surveys.Response, error) {
-			return listResponsesPageWith(ctx, q, surveyID, after, limit)
+			return listResponsesPageWith(ctx, q, surveyID, window, after, limit)
 		})
 	})
 }

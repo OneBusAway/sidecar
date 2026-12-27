@@ -279,8 +279,9 @@ type Repository interface {
 	// consistent read snapshot.
 	ListResponsesOffsetWithCount(ctx context.Context, surveyID int64, limit, offset int) ([]Response, int64, error)
 	// ExportResponsesSnapshot runs fn inside a single read snapshot so every
-	// bounded page fetched through nextPage observes the same committed state.
-	ExportResponsesSnapshot(ctx context.Context, surveyID int64, fn func(nextPage func(after ResponseCursor, limit int) ([]Response, error)) error) error
+	// bounded page fetched through nextPage sees the same committed state
+	// and creation-time window.
+	ExportResponsesSnapshot(ctx context.Context, surveyID int64, window ResponseExportWindow, fn func(nextPage func(after ResponseCursor, limit int) ([]Response, error)) error) error
 	// GetResponseInRegion resolves one response through its survey's study's
 	// region, in a single query.
 	GetResponseInRegion(ctx context.Context, regionID int64, publicID string) (Response, error)

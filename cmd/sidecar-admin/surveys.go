@@ -338,6 +338,8 @@ func surveyResponses(ctx context.Context, stdout io.Writer, store *sqlite.Store,
 	fs := flag.NewFlagSet(op, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	format := fs.String("format", "csv", "response export format: csv or jsonl")
+	since := fs.String("since", "", "include responses created at or after this RFC 3339 instant")
+	before := fs.String("before", "", "include responses created before this RFC 3339 instant")
 	id, err := parseIDAndFlags(op, "survey", fs, args)
 	if err != nil {
 		return err
@@ -345,12 +347,16 @@ func surveyResponses(ctx context.Context, stdout io.Writer, store *sqlite.Store,
 	if *format != "csv" && *format != "jsonl" {
 		return errors.New("survey responses: --format must be csv or jsonl")
 	}
+	window, err := surveys.ParseResponseExportWindow(*since, *before)
+	if err != nil {
+		return fmt.Errorf("%s: %w", op, err)
+	}
 	repo := store.Surveys()
 	s, err := repo.GetSurvey(ctx, id)
 	if err != nil {
 		return wrapSurveyErr(op, id, err)
 	}
-	err = repo.ExportResponsesSnapshot(ctx, id, func(nextPage func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error {
+	err = repo.ExportResponsesSnapshot(ctx, id, window, func(nextPage func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error {
 		pages := func(yield func([]surveys.Response) error) error {
 			return exportPages(nextPage, surveys.CursorAfter, yield)
 		}

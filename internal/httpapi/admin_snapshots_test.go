@@ -85,8 +85,8 @@ type midExportSurveys struct {
 	hook func()
 }
 
-func (s *midExportSurveys) ExportResponsesSnapshot(ctx context.Context, surveyID int64, fn func(func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error) error {
-	return s.Repository.ExportResponsesSnapshot(ctx, surveyID, func(nextPage func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error {
+func (s *midExportSurveys) ExportResponsesSnapshot(ctx context.Context, surveyID int64, window surveys.ResponseExportWindow, fn func(func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error) error {
+	return s.Repository.ExportResponsesSnapshot(ctx, surveyID, window, func(nextPage func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error {
 		return fn(func(after surveys.ResponseCursor, limit int) ([]surveys.Response, error) {
 			if after.Started() && s.hook != nil {
 				s.once.Do(s.hook)

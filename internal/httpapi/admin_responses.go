@@ -83,12 +83,18 @@ func (h *adminResponsesHandler) responsesCSV(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
+	query := r.URL.Query()
+	window, err := surveys.ParseResponseExportWindow(query.Get("since"), query.Get("before"))
+	if err != nil {
+		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
+		return
+	}
 	// The first page is read before any header is written, so a store
 	// failure up front is still a clean 500. All pages read inside one read
 	// snapshot and stream bounded memory (SC-21).
 	pageSize := h.deps.adminListCap()
 	var headersSent bool
-	err := h.deps.Surveys.ExportResponsesSnapshot(r.Context(), s.ID, func(nextPage func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error {
+	err = h.deps.Surveys.ExportResponsesSnapshot(r.Context(), s.ID, window, func(nextPage func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error {
 		first, pageErr := nextPage(surveys.ResponseCursor{}, pageSize)
 		if pageErr != nil {
 			return pageErr

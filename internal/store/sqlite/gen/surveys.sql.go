@@ -667,13 +667,18 @@ const listResponsesBySurveyPage = `-- name: ListResponsesBySurveyPage :many
 
 SELECT id, survey_id, public_id, user_identifier, stop_identifier, stop_latitude, stop_longitude, answers, created_at, updated_at FROM survey_responses
 WHERE survey_id = ?1
-  AND (created_at > ?2 OR (created_at = ?2 AND id > ?3))
+  AND created_at >= ?2
+  AND (CAST(?3 AS INTEGER) IS NULL OR created_at < ?3)
+  AND (created_at > ?4
+       OR (created_at = ?4 AND id > ?5))
 ORDER BY created_at ASC, id ASC
-LIMIT ?4
+LIMIT ?6
 `
 
 type ListResponsesBySurveyPageParams struct {
 	SurveyID       int64
+	SinceCreated   int64
+	BeforeCreated  sql.NullInt64
 	AfterCreatedAt int64
 	AfterID        int64
 	MaxRows        int64
@@ -685,6 +690,8 @@ type ListResponsesBySurveyPageParams struct {
 func (q *Queries) ListResponsesBySurveyPage(ctx context.Context, arg ListResponsesBySurveyPageParams) ([]SurveyResponse, error) {
 	rows, err := q.db.QueryContext(ctx, listResponsesBySurveyPage,
 		arg.SurveyID,
+		arg.SinceCreated,
+		arg.BeforeCreated,
 		arg.AfterCreatedAt,
 		arg.AfterID,
 		arg.MaxRows,

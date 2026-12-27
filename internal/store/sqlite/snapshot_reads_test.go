@@ -149,7 +149,7 @@ func TestSurveyExportResponsesSnapshot_IgnoresConcurrentInserts(t *testing.T) {
 	}
 
 	var exported []string
-	err = sr.ExportResponsesSnapshot(ctx, sv.ID, func(nextPage func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error {
+	err = sr.ExportResponsesSnapshot(ctx, sv.ID, surveys.ResponseExportWindow{}, func(nextPage func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error {
 		first, pageErr := nextPage(surveys.ResponseCursor{}, 1)
 		if pageErr != nil {
 			return pageErr

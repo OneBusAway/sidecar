@@ -135,10 +135,13 @@ WHERE survey_id = @survey_id AND user_identifier = @user_identifier;
 
 -- name: ListResponsesBySurveyPage :many
 SELECT * FROM survey_responses
-WHERE survey_id = @survey_id
-  AND (created_at > @after_created_at OR (created_at = @after_created_at AND id > @after_id))
+WHERE survey_id = sqlc.arg(survey_id)
+  AND created_at >= sqlc.arg(since_created)
+  AND (CAST(sqlc.narg(before_created) AS INTEGER) IS NULL OR created_at < sqlc.narg(before_created))
+  AND (created_at > sqlc.arg(after_created_at)
+       OR (created_at = sqlc.arg(after_created_at) AND id > sqlc.arg(after_id)))
 ORDER BY created_at ASC, id ASC
-LIMIT @max_rows;
+LIMIT sqlc.arg(max_rows);
 
 -- name: SurveyIDInRegion :one
 SELECT surveys.id

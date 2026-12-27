@@ -2,10 +2,13 @@ package httpapi
 
 import (
 	"context"
+	"encoding/csv"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/OneBusAway/sidecar/internal/surveys"
 )
@@ -80,6 +83,32 @@ func TestAdminResponses_CSVContract(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), ",fine\n") && !strings.Contains(rec.Body.String(), ",fine\r\n") {
 		t.Errorf("benign answer missing or altered:\n%s", rec.Body.String())
 	}
+}
+
+func TestAdminResponses_CSVCreationWindow(t *testing.T) {
+	t.Parallel()
+	f := newFullAdminFixture(t)
+	surveyID := f.seedSurveyWithResponses(t, regionPuget, nil)
+	for i, id := range []string{"early", "first", "last", "late"} {
+		in := surveys.NewResponse{SurveyID: surveyID, PublicID: id, UserIdentifier: id}
+		if _, err := f.store.Surveys().CreateResponse(t.Context(), in, testNow.Add(time.Duration(i)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	target := fmt.Sprintf("/api/admin/v1/regions/1/surveys/%d/responses.csv", surveyID)
+	query := url.Values{
+		"since":  {testNow.Add(time.Nanosecond).Format(time.RFC3339Nano)},
+		"before": {testNow.Add(3 * time.Second).Format(time.RFC3339Nano)},
+	}
+	rec := f.do(http.MethodGet, target+"?"+query.Encode(), "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("window export returned %d, want 200: %s", rec.Code, rec.Body)
+	}
+	rows, err := csv.NewReader(rec.Body).ReadAll()
+	if err != nil || len(rows) != 3 || rows[1][0] != "first" || rows[2][0] != "last" {
+		t.Fatalf("window CSV = %v, %v; want header, first, and last", rows, err)
+	}
+	f.assertStatus(t, http.MethodGet, target+"?before=2026-12-27T14%3A30%3A00", "", http.StatusBadRequest, "naive before")
 }
 
 // TestAdminResponses_ReachedThroughAnotherRegionsSurveyIs404 is the case the
