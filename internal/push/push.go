@@ -2,6 +2,7 @@ package push
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 )
@@ -104,9 +105,13 @@ type LiveActivityPush struct {
 	NotifID string
 }
 
-// LiveActivitySender delivers Live Activity pushes. Send semantics match
-// Sender: nil means the transport accepted the push, not that the device
-// received it; terminal failures arrive via the feedback webhook (§6.5).
+// ErrLiveActivityTokenRejected means a synchronous APNs result rejected the
+// Live Activity token terminally. It contains no gateway response details.
+var ErrLiveActivityTokenRejected = errors.New("push: Live Activity token rejected by APNs")
+
+// LiveActivitySender delivers Live Activity pushes. A nil error means the
+// transport accepted the push. A terminal token rejection can come from the
+// synchronous response or, in async mode, the feedback webhook (§6.5).
 type LiveActivitySender interface {
 	SendLiveActivity(ctx context.Context, p LiveActivityPush) error
 }

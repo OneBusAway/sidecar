@@ -753,8 +753,9 @@ DELETE /api/v2/regions/{regionId}/live_activities/{token}  → 204 | 404
   every distinct stop costs one upstream call per minute for eight hours);
   DELETE is not.
 - Subscriptions end at 8 hours, after 3 consecutive empty/error cycles, on
-  client DELETE, or on terminal APNs feedback. The first two send a best-effort
-  `end` push (dismissal 15 minutes out); the last two do not.
+  client DELETE, or on terminal APNs rejection reported by Gorush in its
+  synchronous response or feedback webhook. Expiry and consecutive lookup
+  failures send a best-effort `end` push (dismissal 15 minutes out).
 - Without `SIDECAR_GORUSH_URL` the updater runs in store-only mode: rows expire
   and reap but nothing is pushed.
 

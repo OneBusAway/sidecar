@@ -274,7 +274,18 @@ func (g *Gorush) SendLiveActivity(ctx context.Context, p LiveActivityPush) error
 	if err != nil {
 		return err
 	}
-	return resp.acceptanceError()
+	if acceptanceErr := resp.acceptanceError(); acceptanceErr != nil {
+		return acceptanceErr
+	}
+	// A synchronous response can retain failed attempts from APNs retries
+	// that later succeeded. A terminal token rejection is never retried.
+	// The response belongs to our single target even when its token is masked.
+	for _, log := range resp.Logs {
+		if log.Type == gorushFailedPush && IsTerminal(log.Error) {
+			return ErrLiveActivityTokenRejected
+		}
+	}
+	return nil
 }
 
 // transportError is a failed request to gorush with the gateway's address

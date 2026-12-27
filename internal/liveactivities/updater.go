@@ -176,9 +176,10 @@ func (u *Updater) check(ctx context.Context, la LiveActivity, region regions.Reg
 		StaleDate: now.Add(StaleAfter),
 	})
 	if err != nil {
-		// Leave the row; next cycle retries. Not a §6.3 failure: the
-		// upstream is fine, our transport is not.
 		u.Logger.Log(ctx, errreport.CancelLevel(ctx, err), "liveactivities: update push failed", "region_id", la.RegionID, "err", err)
+		if errors.Is(err, push.ErrLiveActivityTokenRejected) {
+			u.deleteCurrent(ctx, la, "APNs rejected the token")
+		}
 		return
 	}
 	// Record the later of now and ts: when pushTimestamp bumped past now
@@ -204,9 +205,8 @@ func (u *Updater) check(ctx context.Context, la LiveActivity, region regions.Reg
 	}
 }
 
-// send pushes p and records the attempt under kind: queued as submitted
-// before the push goes out, moved to errored if the send fails. The
-// returned error is exactly the send's.
+// send records the attempt before dispatch and updates it on a transport
+// error or an inline terminal rejection.
 func (u *Updater) send(ctx context.Context, la LiveActivity, kind deliveries.Kind, p push.LiveActivityPush) error {
 	attempt := u.Deliveries.Begin(deliveries.Delivery{
 		RegionID: la.RegionID, Kind: kind, Platform: deliveries.PlatformIOS,
@@ -215,9 +215,12 @@ func (u *Updater) send(ctx context.Context, la LiveActivity, kind deliveries.Kin
 	})
 	p.NotifID = attempt.NotifID()
 	err := u.Sender.SendLiveActivity(ctx, p)
-	if err != nil {
+	switch {
+	case errors.Is(err, push.ErrLiveActivityTokenRejected):
+		attempt.Finish(deliveries.StatusFailed, err.Error())
+	case err != nil:
 		attempt.Finish(deliveries.StatusErrored, err.Error())
-	} else {
+	default:
 		attempt.Finish(deliveries.StatusSubmitted, "")
 	}
 	return err
@@ -305,10 +308,12 @@ func (u *Updater) end(ctx context.Context, la LiveActivity, reason string) {
 			u.Logger.Warn("liveactivities: best-effort end push failed", "region_id", la.RegionID, "err", err)
 		}
 	}
-	// Compare-and-delete on the revision this sweep listed: a token
-	// rotation that re-registered the row since then must survive, or the
-	// phone's new token never hears from us again. The end push above went
-	// to the old token, which is what the rotation retired -- harmless.
+	u.deleteCurrent(ctx, la, reason)
+}
+
+// deleteCurrent only removes the registration revision that this cycle
+// attempted. A token rotation arriving during the send survives.
+func (u *Updater) deleteCurrent(ctx context.Context, la LiveActivity, reason string) {
 	if ctx.Err() != nil {
 		return
 	}
