@@ -6,6 +6,7 @@
 	let { data }: PageProps = $props();
 
 	const regionParam = $derived(String(data.region.id));
+	const hasFilters = $derived(Object.values(data.filters).some(Boolean));
 </script>
 
 <div class="head">
@@ -18,7 +19,42 @@
 	</a>
 </div>
 
-{#if data.alerts.length === 0}
+<form
+	class="filters"
+	action={resolve('/regions/[region]/alerts', { region: regionParam })}
+	method="get"
+	aria-label="Filter alerts"
+>
+	<label>
+		Search alerts
+		<input type="search" name="q" value={data.filters.q} />
+	</label>
+	<label>
+		Status
+		<select name="status" value={data.filters.status}>
+			<option value="">Any status</option>
+			<option value="draft">Draft</option>
+			<option value="published">Published</option>
+		</select>
+	</label>
+	<label>
+		Audience
+		<select name="test" value={data.filters.test}>
+			<option value="">All alerts</option>
+			<option value="false">Rider alerts</option>
+			<option value="true">Test alerts</option>
+		</select>
+	</label>
+	<button type="submit">Apply filters</button>
+	{#if hasFilters}<a
+			href={resolve('/regions/[region]/alerts', { region: regionParam })}
+			>Clear filters</a
+		>{/if}
+</form>
+
+{#if data.alerts.length === 0 && hasFilters}
+	<p class="empty">No alerts match the filters.</p>
+{:else if data.alerts.length === 0}
 	<p class="empty">
 		No alerts yet.
 		<a href={resolve('/regions/[region]/alerts/new', { region: regionParam })}>
@@ -93,6 +129,19 @@
 		background: #14181c;
 		color: #f6f7f9;
 		text-decoration: none;
+	}
+
+	.filters {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		gap: 0.75rem;
+		margin: 0 0 1rem;
+	}
+
+	.filters label {
+		display: grid;
+		gap: 0.25rem;
 	}
 
 	table {

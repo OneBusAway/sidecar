@@ -1020,6 +1020,43 @@ func TestAdminAlerts_List(t *testing.T) {
 	})
 }
 
+func TestAdminAlerts_ListFilters(t *testing.T) {
+	t.Parallel()
+	f := newAdminFixture(t)
+	wanted := f.createAlertIn(t, regionPuget, `{
+		"header":"Weekend closure", "description":"Detour via Pine Street",
+		"start_time":"2026-08-15T14:00:00-07:00"
+	}`)
+	test := f.createAlertIn(t, regionPuget, `{
+		"header":"Pine street test", "is_test":true, "start_time":"2026-08-15T14:00:00-07:00"
+	}`)
+	f.createAlertIn(t, regionPuget, minimalAlertBody("Pine Street draft"))
+	other := f.createAlertIn(t, regionTampa, minimalAlertBody("Pine Street in another region"))
+	unrelated := f.createAlertIn(t, regionPuget, minimalAlertBody("Station elevator closure"))
+	for _, x := range []struct{ region, id int64 }{
+		{regionPuget, wanted}, {regionPuget, test}, {regionPuget, unrelated}, {regionTampa, other},
+	} {
+		object(t, f.do(http.MethodPost, alertPath(x.region, x.id, "/publish"), ""), http.StatusOK)
+	}
+	object(t, f.do(http.MethodPut, alertPath(regionPuget, wanted, "/translations/es"),
+		`{"header":"Cierre de fin de semana"}`), http.StatusOK)
+
+	path := "/api/admin/v1/regions/1/alerts"
+	response := f.do(http.MethodGet, path+"?q=PINE+STREET&status=published&test=false&include=translations", "")
+	items := array(t, response, http.StatusOK)
+	if len(items) != 1 || jsonID(t, items[0]) != wanted {
+		t.Fatalf("filtered alerts = %v, want only %d", items, wanted)
+	}
+	if len(translationsOf(t, items[0])) != 1 {
+		t.Errorf("alert %d lost its translation", wanted)
+	}
+	for _, query := range []string{"status=unknown", "test=unknown"} {
+		if rec := f.do(http.MethodGet, path+"?"+query, ""); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s returned %d, want 400", query, rec.Code)
+		}
+	}
+}
+
 // ---------------------------------------------------------------------------
 // GET /alerts/{id}
 // ---------------------------------------------------------------------------

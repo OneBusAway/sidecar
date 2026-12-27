@@ -931,6 +931,12 @@ compatibility shim for the old shape -- a bookmark to `/admin/alerts/42`
 from before this change shows the SPA's ordinary not-found page rather than
 redirecting.
 
+The alerts list can search English headers and descriptions and filter by
+draft or published status and rider or test audience. The URL keeps the
+filters on reload. Admin API clients can pass `q`, `status=draft` or
+`status=published`, and `test=true` or `test=false` when listing region
+alerts. Combine any of these filters with `include=translations`.
+
 On an alert, **Copy as draft** reuses its content and current translations
 for another service change. The new draft retains the region, agency, and
 test flag, starts at the current time, and leaves the end time open for
