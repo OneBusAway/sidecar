@@ -5,10 +5,11 @@
 // zoned/zoneless field switch). Without a DOM project, the
 // whole node suite stays green even if these branches are gutted.
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 
 import AlertForm from './AlertForm.svelte';
+import { buildCreatePayload, type CreateAlertPayload } from './alerts';
 import type { Region } from './types';
 
 function region(over: Partial<Region>): Region {
@@ -142,4 +143,38 @@ describe('AlertForm region rendering', () => {
 		expect(screen.queryByText(/no configured timezone/)).toBeNull();
 		expect(screen.queryByText(/configured yet/)).toBeNull();
 	});
+});
+
+it('lets an operator schedule an alert in the second occurrence of a repeated hour', async () => {
+	const user = userEvent.setup();
+	let payload: CreateAlertPayload | undefined;
+	render(AlertForm, {
+		region: region({ timezone: 'America/Los_Angeles' }),
+		submitLabel: 'Create alert',
+		onsubmit: async (values, zone) => {
+			payload = buildCreatePayload(values, zone);
+		},
+	});
+	await user.type(screen.getByLabelText('Header'), 'Overnight service change');
+	await fireEvent.input(startField(), {
+		target: { value: '2026-11-01T01:30' },
+	});
+	const occurrence = screen.getByLabelText('Occurrence for start time');
+	await user.selectOptions(occurrence, 'Second occurrence (UTC-08:00)');
+	await fireEvent.input(startField(), {
+		target: { value: '2026-11-01T01:45' },
+	});
+	await fireEvent.input(endField(), {
+		target: { value: '2026-11-01T01:50' },
+	});
+	await user.selectOptions(
+		screen.getByLabelText('Occurrence for end time'),
+		'Second occurrence (UTC-08:00)',
+	);
+	await fireEvent.input(endField(), {
+		target: { value: '2026-11-01T01:55' },
+	});
+	await user.click(screen.getByRole('button', { name: 'Create alert' }));
+	expect(payload?.start_time).toBe('2026-11-01T01:45:00-08:00');
+	expect(payload?.end_time).toBe('2026-11-01T01:55:00-08:00');
 });

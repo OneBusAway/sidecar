@@ -255,6 +255,24 @@ describe('buildPatchPayload', () => {
 		}
 	});
 
+	it('sends an edited occurrence even when the wall-clock fields are unchanged', () => {
+		const initial = formValuesFromAlert(
+			alert({
+				start_time: '2026-11-01T08:30:00Z',
+				end_time: '2026-11-01T10:00:00Z',
+			}),
+			LA,
+		);
+		expect(initial.startOffset).toBe(-420);
+		const payload = buildPatchPayload(
+			{ ...initial, startOffset: -480 },
+			LA,
+			initial,
+		);
+		expect(payload.start_time).toBe('2026-11-01T01:30:00-08:00');
+		expect(payload.end_time).toBeUndefined();
+	});
+
 	it('sends only the modified schedule field when initial is supplied', () => {
 		const initial = formValuesFromAlert(
 			alert({

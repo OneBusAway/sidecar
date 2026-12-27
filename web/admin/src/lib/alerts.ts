@@ -7,7 +7,12 @@
 // expensive, so they live out here where a test can reach them and the
 // components stay thin.
 
-import { localInputToRFC3339, instantToLocalInput } from './datetime';
+import {
+	instantToLocalInput,
+	localInputOffsets,
+	localInputToRFC3339,
+	offsetMinutes,
+} from './datetime';
 import { DEFAULT_CAUSE, DEFAULT_EFFECT, DEFAULT_SEVERITY } from './enums';
 import type { Alert } from './types';
 
@@ -57,10 +62,14 @@ export function alertBadges(a: Pick<Alert, 'published' | 'is_test'>): Badge[] {
  * An empty value also passes through, so the server's "must be RFC 3339"
  * message is what the operator sees rather than a TypeError from splitting it.
  */
-export function toInstant(value: string, timezone: string): string {
+export function toInstant(
+	value: string,
+	timezone: string,
+	offset?: number,
+): string {
 	const v = value.trim();
 	if (v === '' || timezone === '') return v;
-	return localInputToRFC3339(v, timezone);
+	return localInputToRFC3339(v, timezone, offset);
 }
 
 /**
@@ -90,7 +99,9 @@ export interface AlertFormValues {
 	severity: string;
 	/** Either a datetime-local value or a raw RFC 3339 string; see toInstant. */
 	start: string;
+	startOffset?: number;
 	end: string;
+	endOffset?: number;
 	/** Edit only: drop the end time and revert to the feed's fallback duration. */
 	clearEnd: boolean;
 	isTest: boolean;
@@ -112,7 +123,9 @@ export function blankFormValues(): AlertFormValues {
 		effect: DEFAULT_EFFECT,
 		severity: DEFAULT_SEVERITY,
 		start: '',
+		startOffset: undefined,
 		end: '',
+		endOffset: undefined,
 		clearEnd: false,
 		isTest: false,
 	};
@@ -129,6 +142,12 @@ export function formValuesFromAlert(
 	a: Alert,
 	timezone: string,
 ): AlertFormValues {
+	const start = fromInstant(a.start_time, timezone);
+	const end = a.end_time === null ? '' : fromInstant(a.end_time, timezone);
+	const savedOffset = (picker: string, iso: string | null) =>
+		iso && timezone && localInputOffsets(picker, timezone).length > 1
+			? offsetMinutes(new Date(iso), timezone)
+			: undefined;
 	return {
 		agencyId: a.agency_id,
 		header: a.header,
@@ -137,8 +156,10 @@ export function formValuesFromAlert(
 		cause: a.cause,
 		effect: a.effect,
 		severity: a.severity,
-		start: fromInstant(a.start_time, timezone),
-		end: a.end_time === null ? '' : fromInstant(a.end_time, timezone),
+		start,
+		startOffset: savedOffset(start, a.start_time),
+		end,
+		endOffset: savedOffset(end, a.end_time),
 		clearEnd: false,
 		isTest: a.is_test,
 	};
@@ -205,12 +226,12 @@ export function buildCreatePayload(
 		cause: v.cause,
 		effect: v.effect,
 		severity: v.severity,
-		start_time: toInstant(v.start, timezone),
+		start_time: toInstant(v.start, timezone, v.startOffset),
 		is_test: v.isTest,
 	};
 	// Absent, not null: the field means "no end time", and the API spells that
 	// by leaving it out.
-	const end = toInstant(v.end, timezone);
+	const end = toInstant(v.end, timezone, v.endOffset);
 	if (end !== '') payload.end_time = end;
 	return payload;
 }
@@ -242,11 +263,15 @@ export function buildPatchPayload(
 		severity: v.severity,
 		is_test: v.isTest,
 	};
-	if (v.start !== initial?.start) {
-		payload.start_time = toInstant(v.start, timezone);
+	if (v.start !== initial?.start || v.startOffset !== initial?.startOffset) {
+		payload.start_time = toInstant(v.start, timezone, v.startOffset);
 	}
-	if (v.clearEnd || v.end !== initial?.end) {
-		const end = v.clearEnd ? '' : toInstant(v.end, timezone);
+	if (
+		v.clearEnd ||
+		v.end !== initial?.end ||
+		v.endOffset !== initial?.endOffset
+	) {
+		const end = v.clearEnd ? '' : toInstant(v.end, timezone, v.endOffset);
 		if (end === '') payload.clear_end_time = true;
 		else payload.end_time = end;
 	}

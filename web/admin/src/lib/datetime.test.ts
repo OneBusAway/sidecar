@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	instantToLocalInput,
+	localInputOffsets,
 	localInputToRFC3339,
 	offsetMinutes,
 } from './datetime';
@@ -98,5 +99,23 @@ describe('round trip', () => {
 				iso.replace('Z', '.000Z'),
 			);
 		}
+	});
+});
+
+describe('localInputOffsets', () => {
+	it('orders the 30-minute Lord Howe repeat by occurrence', () => {
+		const zone = 'Australia/Lord_Howe';
+		const local = '2026-04-05T01:45';
+		expect(localInputOffsets(local, zone)).toEqual([660, 630]);
+		expect(localInputToRFC3339(local, zone, 630)).toBe(
+			'2026-04-05T01:45:00+10:30',
+		);
+	});
+
+	it('has no choices for a skipped local time', () => {
+		const local = '2026-03-08T02:30';
+		const zone = 'America/Los_Angeles';
+		expect(localInputOffsets(local, zone)).toEqual([]);
+		expect(() => localInputToRFC3339(local, zone)).toThrow('does not exist');
 	});
 });

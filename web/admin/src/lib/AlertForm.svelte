@@ -7,6 +7,7 @@
 		formValuesFromAlert,
 		type AlertFormValues,
 	} from '$lib/alerts';
+	import { formatOffset, localInputOffsets } from '$lib/datetime';
 	import { CAUSES, EFFECTS, SEVERITIES } from '$lib/enums';
 	import type { Alert, Region } from '$lib/types';
 
@@ -54,6 +55,19 @@
 	// sets a zone on the Regions screen. Any other value, UTC included, is a
 	// zone someone chose.
 	const zone = $derived(region.timezone);
+	const startOffsets = $derived(
+		zone ? localInputOffsets(values.start, zone) : [],
+	);
+	const endOffsets = $derived(
+		zone && !values.clearEnd ? localInputOffsets(values.end, zone) : [],
+	);
+
+	function offsetForEditedTime(value: string, previous: number | undefined) {
+		const offsets = localInputOffsets(value, zone);
+		return previous !== undefined && offsets.includes(previous)
+			? previous
+			: offsets[0];
+	}
 
 	export function hasUnsavedChanges(): boolean {
 		const fields = Object.keys(initialValues) as (keyof AlertFormValues)[];
@@ -172,16 +186,58 @@
 	{:else}
 		<label>
 			Start <span class="zone">({zone})</span>
-			<input type="datetime-local" bind:value={values.start} required />
+			<input
+				type="datetime-local"
+				bind:value={values.start}
+				oninput={(event) =>
+					(values.startOffset = offsetForEditedTime(
+						event.currentTarget.value,
+						values.startOffset,
+					))}
+				required
+			/>
 		</label>
+		{#if startOffsets.length > 1}
+			<label>
+				Occurrence for start time
+				<select bind:value={values.startOffset}>
+					{#each startOffsets as offset, i (offset)}
+						<option value={offset}>
+							{i === 0 ? 'First' : 'Second'} occurrence (UTC{formatOffset(
+								offset,
+							)})
+						</option>
+					{/each}
+				</select>
+			</label>
+		{/if}
 		<label>
 			End <span class="zone">({zone}, optional)</span>
 			<input
 				type="datetime-local"
 				bind:value={values.end}
+				oninput={(event) =>
+					(values.endOffset = offsetForEditedTime(
+						event.currentTarget.value,
+						values.endOffset,
+					))}
 				disabled={values.clearEnd}
 			/>
 		</label>
+		{#if endOffsets.length > 1}
+			<label>
+				Occurrence for end time
+				<select bind:value={values.endOffset}>
+					{#each endOffsets as offset, i (offset)}
+						<option value={offset}>
+							{i === 0 ? 'First' : 'Second'} occurrence (UTC{formatOffset(
+								offset,
+							)})
+						</option>
+					{/each}
+				</select>
+			</label>
+		{/if}
 	{/if}
 
 	{#if editing}

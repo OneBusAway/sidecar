@@ -32,44 +32,72 @@ export function offsetMinutes(instant: Date, timeZone: string): number {
 	return Math.round((asUTC - instant.getTime()) / 60_000);
 }
 
-/**
- * localInputToRFC3339 turns a naive `<input type="datetime-local">` value
- * ("2026-01-15T14:00") into RFC 3339 with the offset `timeZone` was on at that
- * WALL TIME -- not the offset in effect today. A January date entered in July
- * must carry January's offset, or the alert fires an hour off.
- */
-export function localInputToRFC3339(input: string, timeZone: string): string {
-	const s = input.trim();
-	// Split date/time on 'T'. A missing 'T' or time part is tolerated
-	// (midnight) rather than throwing; seconds are optional in the time
-	// part and are preserved, not clobbered by an unconditional ":00".
-	// The date may be followed by seconds/fraction and/or an explicit
-	// offset in the input; the API offset below is what matters.
-	const [d, t = ''] = s.split('T');
-	const [y, mo, da] = d.split('-').map(Number);
-	const timeMatch = /^(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?/.exec(t);
-	const hh = timeMatch ? Number(timeMatch[1]) : 0;
-	const mm = timeMatch ? Number(timeMatch[2]) : 0;
-	const ss = timeMatch && timeMatch[3] ? Number(timeMatch[3]) : 0;
-	const naiveUTC = Date.UTC(y, mo - 1, da, hh, mm, ss);
-	// The offset at the target wall time may differ from the offset at the
-	// naive instant, particularly on the day the clocks change.
-	let off = offsetMinutes(new Date(naiveUTC), timeZone);
-	off = offsetMinutes(new Date(naiveUTC - off * 60_000), timeZone);
-	// During a forward clock change neither offset maps back to the
-	// requested wall time. Sending either would schedule a different time.
-	if (offsetMinutes(new Date(naiveUTC - off * 60_000), timeZone) !== off) {
+function localInputParts(input: string) {
+	const [date, time = ''] = input.trim().split('T');
+	const [year, month, day] = date.split('-').map(Number);
+	const parts = /^(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?/.exec(time);
+	const hour = Number(parts?.[1] ?? 0);
+	const minute = Number(parts?.[2] ?? 0);
+	const second = Number(parts?.[3] ?? 0);
+	const pad = (value: number) => String(value).padStart(2, '0');
+	return {
+		date,
+		clock: `${pad(hour)}:${pad(minute)}:${pad(second)}`,
+		wallTime: Date.UTC(year, month - 1, day, hour, minute, second),
+	};
+}
+
+function offsetsAtWallTime(wallTime: number, timeZone: string): number[] {
+	if (!Number.isFinite(wallTime)) return [];
+	// Look on both sides of a clock change. An offset is usable only if its
+	// candidate instant has that same offset in the region.
+	const day = 24 * 60 * 60 * 1000;
+	const candidates = new Set(
+		[wallTime - day, wallTime, wallTime + day].map((instant) =>
+			offsetMinutes(new Date(instant), timeZone),
+		),
+	);
+	return [...candidates]
+		.filter(
+			(offset) =>
+				offsetMinutes(new Date(wallTime - offset * 60_000), timeZone) ===
+				offset,
+		)
+		.sort((a, b) => b - a);
+}
+
+/** List the offsets for the local time, in occurrence order. */
+export function localInputOffsets(input: string, timeZone: string): number[] {
+	if (!input.trim()) return [];
+	return offsetsAtWallTime(localInputParts(input).wallTime, timeZone);
+}
+
+export function formatOffset(offset: number): string {
+	const sign = offset < 0 ? '-' : '+';
+	const abs = Math.abs(offset);
+	const hours = String(Math.floor(abs / 60)).padStart(2, '0');
+	const minutes = String(abs % 60).padStart(2, '0');
+	return `${sign}${hours}:${minutes}`;
+}
+
+/** Convert a local picker value using its selected occurrence in the region. */
+export function localInputToRFC3339(
+	input: string,
+	timeZone: string,
+	selectedOffset?: number,
+): string {
+	const { date, clock, wallTime } = localInputParts(input);
+	const offsets = offsetsAtWallTime(wallTime, timeZone);
+	if (offsets.length === 0) {
 		throw new Error(
-			`The local time ${s} does not exist in ${timeZone}. Choose a time before or after the clock change.`,
+			`The local time ${input.trim()} does not exist in ${timeZone}. Choose a time before or after the clock change.`,
 		);
 	}
-	const sign = off < 0 ? '-' : '+';
-	const abs = Math.abs(off);
-	const oh = String(Math.floor(abs / 60)).padStart(2, '0');
-	const om = String(abs % 60).padStart(2, '0');
-	const pad = (n: number) => String(n).padStart(2, '0');
-	const time = `${pad(hh)}:${pad(mm)}:${pad(ss)}`;
-	return `${d}T${time}${sign}${oh}:${om}`;
+	const offset =
+		selectedOffset !== undefined && offsets.includes(selectedOffset)
+			? selectedOffset
+			: offsets[0];
+	return `${date}T${clock}${formatOffset(offset)}`;
 }
 
 /**
