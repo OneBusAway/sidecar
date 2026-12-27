@@ -47,9 +47,19 @@ type Provider interface {
 	Fetch(ctx context.Context, at regions.LatLon) (Snapshot, error)
 }
 
-// Service caches provider snapshots by coordinate. Two regions sharing a
-// centroid therefore share one upstream call, and a renamed region needs no
-// cache invalidation because the cached value holds no region identity.
+const (
+	// DefaultUnits is the imperial forecast used when the client omits units.
+	DefaultUnits = "us"
+	// MetricUnits requests the provider's SI forecast.
+	MetricUnits = "si"
+)
+
+type unitsProvider interface {
+	FetchWithUnits(ctx context.Context, at regions.LatLon, units string) (Snapshot, error)
+}
+
+// Service caches provider snapshots by coordinate and unit system. Regions
+// that share a centroid can reuse each other's forecast in the same units.
 type Service struct {
 	provider Provider
 	cache    *cache.Cache[Snapshot]
@@ -77,16 +87,32 @@ func (s *Service) CacheStats() (cache.Stats, bool) {
 // ErrNoProvider means the process has no weather provider key configured.
 var ErrNoProvider = errors.New("weather: no provider configured")
 
-// Snapshot returns cached conditions for a coordinate, fetching on a miss.
+// ErrUnsupportedUnits means the provider cannot produce the requested units.
+var ErrUnsupportedUnits = errors.New("weather: unit system unavailable")
+
+// Snapshot returns cached conditions in the default units.
 func (s *Service) Snapshot(ctx context.Context, at regions.LatLon) (Snapshot, error) {
+	return s.SnapshotWithUnits(ctx, at, DefaultUnits)
+}
+
+// SnapshotWithUnits returns cached conditions in the requested units.
+func (s *Service) SnapshotWithUnits(ctx context.Context, at regions.LatLon, units string) (Snapshot, error) {
 	if s.provider == nil {
 		return Snapshot{}, ErrNoProvider
 	}
-	// Four decimals is roughly 11 metres -- far finer than any weather
-	// gradient, and enough that two regions with the same centroid share a
-	// cache entry.
-	key := strconv.FormatFloat(at.Lat, 'f', 4, 64) + "," + strconv.FormatFloat(at.Lon, 'f', 4, 64)
+	fetch := s.provider.Fetch
+	if units != DefaultUnits {
+		provider, ok := s.provider.(unitsProvider)
+		if !ok || units != MetricUnits {
+			return Snapshot{}, ErrUnsupportedUnits
+		}
+		fetch = func(ctx context.Context, at regions.LatLon) (Snapshot, error) {
+			return provider.FetchWithUnits(ctx, at, units)
+		}
+	}
+	// Four decimal places share one forecast for nearby coordinates.
+	key := strconv.FormatFloat(at.Lat, 'f', 4, 64) + "," + strconv.FormatFloat(at.Lon, 'f', 4, 64) + "/" + units
 	return s.cache.Get(ctx, key, func(ctx context.Context) (Snapshot, error) {
-		return s.provider.Fetch(ctx, at)
+		return fetch(ctx, at)
 	})
 }

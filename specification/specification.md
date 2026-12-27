@@ -854,6 +854,10 @@ upstream is metered. On upstream failure return `403` (the body, if any, is igno
 shipped apps treat any non-200 as "hide the weather UI", and 403 is what they've been
 tested against.
 
+Forecasts use `us` units by default. Implementations that support metric
+forecasts accept `?units=si` and report the selected system in `units`. An
+unknown unit system returns `400` on implementations with this option.
+
 ---
 
 ## 10. Vehicle search

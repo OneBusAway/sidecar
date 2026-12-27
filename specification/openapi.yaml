@@ -269,6 +269,14 @@ paths:
         `/weather.json` form, which is served identically.
       parameters:
         - $ref: '#/components/parameters/RegionId'
+        - name: units
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [us, si]
+            default: us
+          description: Unit system for the forecast.
       responses:
         '200':
           description: Forecast.
@@ -276,6 +284,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/WeatherForecast'
+        '400':
+          description: Unsupported forecast unit system.
         '403':
           description: Upstream weather provider unavailable. Any body is ignored by clients.
         '404':

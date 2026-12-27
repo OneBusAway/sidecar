@@ -87,25 +87,22 @@ func (p piratePoint) conditions() (Conditions, bool) {
 	}, true
 }
 
-// requestedUnits is echoed into the response so the units field always
-// describes the numbers it accompanies. This is deliberately our own
-// constant, not the provider's echoed flags.units -- we always request "us",
-// so the two agree in practice, but reading Units from the response would
-// make Snapshot.Units describe what the provider claims to have sent rather
-// than what we asked for and mapped.
-const requestedUnits = "us"
+// Fetch returns a Pirate Weather forecast in the default units.
+func (w *pirateWeather) Fetch(ctx context.Context, at regions.LatLon) (Snapshot, error) {
+	return w.FetchWithUnits(ctx, at, DefaultUnits)
+}
 
-// Fetch calls the Pirate Weather forecast endpoint and maps its response into
+// FetchWithUnits calls the Pirate Weather forecast endpoint and maps its response into
 // the normalized Snapshot. Every error branch below builds its own message
 // from specific, non-URL-bearing fields rather than ever formatting the
 // transport error or the request itself with %s, %v, or %w: the API key is a
 // path segment, so both *url.Error and the request URL carry it, and
 // splicing either one into a returned error writes the secret wherever the
 // caller logs it.
-func (w *pirateWeather) Fetch(ctx context.Context, at regions.LatLon) (Snapshot, error) {
+func (w *pirateWeather) FetchWithUnits(ctx context.Context, at regions.LatLon, units string) (Snapshot, error) {
 	coord := strconv.FormatFloat(at.Lat, 'f', -1, 64) + "," + strconv.FormatFloat(at.Lon, 'f', -1, 64)
 	endpoint := w.base + "/forecast/" + url.PathEscape(w.key) + "/" + coord +
-		"?units=" + requestedUnits + "&exclude=minutely,alerts"
+		"?units=" + url.QueryEscape(units) + "&exclude=minutely,alerts"
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -146,7 +143,7 @@ func (w *pirateWeather) Fetch(ctx context.Context, at regions.LatLon) (Snapshot,
 	}
 
 	snap := Snapshot{
-		Units:       requestedUnits,
+		Units:       units,
 		Current:     current,
 		Hourly:      make([]Conditions, 0, len(out.Hourly.Data)),
 		RetrievedAt: w.now(),

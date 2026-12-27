@@ -46,6 +46,15 @@ func (h *weatherHandler) forecast(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	units := r.URL.Query().Get("units")
+	switch units {
+	case "", weather.DefaultUnits:
+		units = weather.DefaultUnits
+	case weather.MetricUnits:
+	default:
+		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, "units must be us or si")
+		return
+	}
 
 	// Warn, not Error, for the same reason ErrNoProvider below is: a region
 	// the directory supplies no usable bounds for has no centroid on every
@@ -58,7 +67,7 @@ func (h *weatherHandler) forecast(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	snap, err := h.deps.Weather.Snapshot(ctx, *region.Centroid)
+	snap, err := h.deps.Weather.SnapshotWithUnits(ctx, *region.Centroid, units)
 	if err != nil {
 		// ErrNoProvider gets its own message and stays at Warn: it fires on
 		// every request to an unconfigured deployment, and the boot-time
