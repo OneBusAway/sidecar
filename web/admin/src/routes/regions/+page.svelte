@@ -22,6 +22,8 @@
 	 */
 	interface Row {
 		region: Region;
+		directorySyncedAt?: string;
+		inLatestDirectoryRefresh?: boolean;
 		agencyID: string;
 		timezone: string;
 		obaAPIKey: string | undefined;
@@ -33,6 +35,8 @@
 	function toRow(region: Region): Row {
 		return {
 			region,
+			directorySyncedAt: region.directory_synced_at,
+			inLatestDirectoryRefresh: region.in_latest_directory_refresh,
 			agencyID: region.default_agency_id,
 			timezone: region.timezone,
 			obaAPIKey: undefined,
@@ -109,6 +113,7 @@
 			<th>Id</th>
 			<th>Name</th>
 			<th>Active</th>
+			<th>Last directory refresh</th>
 			<th>Default agency id</th>
 			<th>Timezone</th>
 			<th>Centroid</th>
@@ -122,6 +127,17 @@
 				<td>{row.region.id}</td>
 				<td>{row.region.name}</td>
 				<td>{row.region.active ? 'yes' : 'no'}</td>
+				<td>
+					{#if row.directorySyncedAt}
+						<time datetime={row.directorySyncedAt}>{row.directorySyncedAt}</time
+						>
+						{#if row.inLatestDirectoryRefresh === false}
+							<span class="unset">Retained from an earlier refresh</span>
+						{/if}
+					{:else}
+						<span class="unset">Unknown</span>
+					{/if}
+				</td>
 				<td>
 					<input
 						bind:value={row.agencyID}
@@ -168,7 +184,7 @@
 			</tr>
 			{#if row.error}
 				<tr class="errorrow">
-					<td colspan="8"><p class="error" role="alert">{row.error}</p></td>
+					<td colspan="9"><p class="error" role="alert">{row.error}</p></td>
 				</tr>
 			{/if}
 		{/each}

@@ -635,10 +635,7 @@ func TestNewRouter_AlertPushRoutesRequirePushRegs(t *testing.T) {
 // see the conditional routes at all.
 type failingAlertPushes struct{}
 
-func (failingAlertPushes) Create(context.Context, alertpush.NewPush, time.Time) (alertpush.Push, error) {
-	return alertpush.Push{}, errStoreBroken
-}
-func (failingAlertPushes) CreateWithRegionalLimit(context.Context, alertpush.NewPush, int64, time.Time) (alertpush.Push, error) {
+func (failingAlertPushes) Create(context.Context, alertpush.NewPush, int64, time.Time) (alertpush.Push, error) {
 	return alertpush.Push{}, errStoreBroken
 }
 func (failingAlertPushes) Get(context.Context, int64) (alertpush.Push, error) {

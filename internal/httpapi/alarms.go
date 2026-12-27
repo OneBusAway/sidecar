@@ -111,7 +111,7 @@ func (h *alarmsHandler) create(version int) http.HandlerFunc {
 			writeServerError(r.Context(), w, h.deps.Logger, region.ID, "mint alarm token", err)
 			return
 		}
-		created, err := h.deps.Alarms.CreateWithDeviceLimit(r.Context(), alarms.NewAlarm{
+		created, err := h.deps.Alarms.Create(r.Context(), alarms.NewAlarm{
 			RegionID: region.ID, Token: token, APIVersion: version,
 			UserPushID: userPushID, OperatingSystem: os, APNSSandbox: sandbox,
 			StopID: stopID, TripID: tripID, ServiceDate: serviceDate,
@@ -219,7 +219,7 @@ func (h *alarmsHandler) respondExistingV1(w http.ResponseWriter, r *http.Request
 
 // deviceAtCap reports whether the device has reached MaxAlarmsPerDevice.
 // This is a fast-path check to avoid unnecessary OBA calls. The authoritative
-// limit check is performed transactionally by CreateWithDeviceLimit.
+// limit check is performed transactionally by Repository.Create.
 func (h *alarmsHandler) deviceAtCap(ctx context.Context, userPushID string) (bool, error) {
 	n, err := h.deps.Alarms.CountByUserPushID(ctx, userPushID)
 	if err != nil {

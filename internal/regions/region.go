@@ -30,6 +30,10 @@ type Region struct {
 	Language       string
 	Active         bool
 
+	// DirectorySyncedAt is when the last refresh that included this region
+	// was applied. Local configuration edits leave it unchanged.
+	DirectorySyncedAt time.Time
+
 	// Centroid is the region's area-weighted center, computed from the
 	// directory's bounds rectangles. It is nil until a sync supplies usable
 	// bounds: 0,0 is a real coordinate in the Gulf of Guinea, so "unset" must
