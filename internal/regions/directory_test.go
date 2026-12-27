@@ -590,3 +590,29 @@ func TestFetch_IncompleteBoundsDoNotLocateRegionOnAnAxis(t *testing.T) {
 		t.Fatalf("explicit zero center = %+v, want (0,0)", c)
 	}
 }
+
+func TestSyncRequiresAnExplicitRegionID(t *testing.T) {
+	t.Parallel()
+
+	const body = `{"data":{"list":[
+		{"regionName":"Missing ID","obaBaseUrl":"https://missing.example.org/","active":true},
+		{"id":null,"regionName":"Null ID","obaBaseUrl":"https://null.example.org/","active":true},
+		{"id":0,"regionName":"Tampa Bay","obaBaseUrl":"https://tampa.example.org/","active":true}
+	]}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+
+	repo := newRegionStore(t)
+	if err := regions.Sync(context.Background(), regions.NewClient(srv.URL, testOptions()), repo, clockAt(base)); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	got, err := repo.Get(context.Background(), 0)
+	if err != nil {
+		t.Fatalf("Get region 0: %v", err)
+	}
+	if got.Name != "Tampa Bay" || got.OBABaseURL != "https://tampa.example.org/" {
+		t.Errorf("region 0 = %q, %q, want the explicitly identified Tampa Bay region", got.Name, got.OBABaseURL)
+	}
+}

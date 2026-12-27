@@ -109,7 +109,7 @@ type directoryResponse struct {
 // document carries no timezone, default agency id or OBA API key -- those are
 // locally managed, which is why they are absent here too.
 type directoryEntry struct {
-	ID             int64            `json:"id"`
+	ID             *int64           `json:"id"`
 	RegionName     string           `json:"regionName"`
 	OBABaseURL     string           `json:"obaBaseUrl"`
 	SidecarBaseURL string           `json:"sidecarBaseUrl"`
@@ -206,10 +206,11 @@ func (c *Client) Fetch(ctx context.Context) ([]Region, error) {
 		reg, ok := c.validate(e, seen)
 		if !ok {
 			skipped++
-			c.logger.DebugContext(ctx, "regions: skipped invalid directory entry",
-				slog.Int("index", i),
-				slog.Int64("id", e.ID),
-			)
+			var id slog.Attr
+			if e.ID != nil {
+				id = slog.Int64("id", *e.ID)
+			}
+			c.logger.DebugContext(ctx, "regions: skipped invalid directory entry", slog.Int("index", i), id)
 			continue
 		}
 		out = append(out, reg)
@@ -229,10 +230,12 @@ func (c *Client) Fetch(ctx context.Context) ([]Region, error) {
 // than erroring the whole fetch. On success, e.ID is recorded in seen so a
 // later duplicate in the same document is rejected.
 func (c *Client) validate(e directoryEntry, seen map[int64]bool) (Region, bool) {
-	if e.ID < 0 {
+	// Region 0 is Tampa Bay and must be explicitly identified by the directory.
+	if e.ID == nil || *e.ID < 0 {
 		return Region{}, false
 	}
-	if seen[e.ID] {
+	id := *e.ID
+	if seen[id] {
 		return Region{}, false
 	}
 
@@ -256,9 +259,9 @@ func (c *Client) validate(e directoryEntry, seen map[int64]bool) (Region, bool) 
 		return Region{}, false
 	}
 
-	seen[e.ID] = true
+	seen[id] = true
 	return Region{
-		ID:             e.ID,
+		ID:             id,
 		Name:           name,
 		OBABaseURL:     e.OBABaseURL,
 		SidecarBaseURL: e.SidecarBaseURL,
