@@ -2,6 +2,7 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import AlertForm from '$lib/AlertForm.svelte';
+	import RiderAlertPreview from '$lib/RiderAlertPreview.svelte';
 	import { api, ApiError, regionPath } from '$lib/api';
 	import {
 		alertBadges,
@@ -46,6 +47,7 @@
 	 * and the server agreeing without throwing away unsaved work.
 	 */
 	let savedRevision = $state(0);
+	let detailsForm = $state<ReturnType<typeof AlertForm>>();
 
 	function message(err: unknown, fallback: string): string {
 		if (err instanceof ApiError) return err.message;
@@ -77,6 +79,30 @@
 		}
 	}
 
+	async function copyAsDraft() {
+		if (
+			detailsForm?.hasUnsavedChanges() &&
+			!confirm('Copy the saved alert and discard your unsaved changes?')
+		) {
+			return;
+		}
+		busy = true;
+		actionError = '';
+		try {
+			const copy = await api.post<Alert>(`${alertPath}/copy`);
+			await goto(
+				resolve('/regions/[region]/alerts/[id]', {
+					region: String(copy.region_id),
+					id: String(copy.id),
+				}),
+			);
+		} catch (err) {
+			actionError = message(err, 'could not copy alert as a draft');
+		} finally {
+			busy = false;
+		}
+	}
+
 	async function remove() {
 		if (
 			!confirm(
@@ -103,45 +129,70 @@
 
 	// Thrown errors reach the form's own banner, which is where the server's
 	// wording belongs.
-	async function save(values: AlertFormValues, timezone: string) {
-		await api.patch<Alert>(alertPath, buildPatchPayload(values, timezone));
+	async function save(
+		values: AlertFormValues,
+		timezone: string,
+		initialValues: AlertFormValues,
+	) {
+		await api.patch<Alert>(
+			alertPath,
+			buildPatchPayload(values, timezone, initialValues),
+		);
 		await reload();
 		savedRevision += 1;
 	}
 
-	let tLanguage = $state('');
-	let tHeader = $state('');
-	let tDescription = $state('');
-	let tError = $state('');
-	let tBusy = $state(false);
+	function blankTranslation() {
+		return {
+			language: '',
+			header: '',
+			description: '',
+			error: '',
+			busy: false,
+		};
+	}
+	let translation = $state(blankTranslation());
 
 	function edit(t: Translation) {
-		tLanguage = t.language;
+		translation.language = t.language;
 		// null means "this field has no translation", which is not the same as
 		// a translation whose text is empty -- but a textarea can only hold a
 		// string, so both arrive as ''. buildTranslationPayload then omits an
 		// untouched empty field, leaving whatever the server has alone.
-		tHeader = t.header ?? '';
-		tDescription = t.description ?? '';
+		translation.header = t.header ?? '';
+		translation.description = t.description ?? '';
 	}
 
 	async function saveTranslation(event: SubmitEvent) {
 		event.preventDefault();
-		tBusy = true;
-		tError = '';
+		const submittedAlertPath = alertPath;
+		const draft = translation;
+		draft.busy = true;
+		draft.error = '';
+		const { language, header, description } = draft;
 		try {
 			await api.put(
-				`${alertPath}/translations/${encodeURIComponent(tLanguage.trim())}`,
-				buildTranslationPayload(tHeader, tDescription),
+				`${submittedAlertPath}/translations/${encodeURIComponent(language.trim())}`,
+				buildTranslationPayload(header, description),
 			);
+			// An operator can leave and return to this alert while the request
+			// is pending. Refresh its table and preserve the replacement draft.
+			if (submittedAlertPath !== alertPath) return;
 			await reload();
-			tLanguage = '';
-			tHeader = '';
-			tDescription = '';
+			if (
+				draft === translation &&
+				draft.language === language &&
+				draft.header === header &&
+				draft.description === description
+			) {
+				draft.language = '';
+				draft.header = '';
+				draft.description = '';
+			}
 		} catch (err) {
-			tError = message(err, 'could not save this translation');
+			draft.error = message(err, 'could not save this translation');
 		} finally {
-			tBusy = false;
+			draft.busy = false;
 		}
 	}
 
@@ -149,19 +200,21 @@
 		if (!confirm(`Delete the ${language} translation of alert #${alert.id}?`)) {
 			return;
 		}
-		tBusy = true;
-		tError = '';
+		const submittedAlertPath = alertPath;
+		const draft = translation;
+		draft.busy = true;
+		draft.error = '';
 		try {
 			await api.del(
-				`${alertPath}/translations/${encodeURIComponent(language)}`,
+				`${submittedAlertPath}/translations/${encodeURIComponent(language)}`,
 			);
 			// DELETE answers 204, so the alert has to be re-read to find out
 			// what is left.
-			await reload();
+			if (submittedAlertPath === alertPath) await reload();
 		} catch (err) {
-			tError = message(err, 'could not delete this translation');
+			draft.error = message(err, 'could not delete this translation');
 		} finally {
-			tBusy = false;
+			draft.busy = false;
 		}
 	}
 
@@ -206,10 +259,7 @@
 	$effect(() => {
 		void alertId; // re-run only when the id actually changes
 		actionError = '';
-		tLanguage = '';
-		tHeader = '';
-		tDescription = '';
-		tError = '';
+		translation = blankTranslation();
 		pushError = '';
 		pushAudience = null;
 	});
@@ -241,7 +291,18 @@
 	 */
 	$effect(() => {
 		if (!pushInFlight) return;
-		const timer = setInterval(() => void invalidateAll(), 3000);
+		let pending = false;
+		const timer = setInterval(async () => {
+			if (pending) return;
+			pending = true;
+			try {
+				await invalidateAll();
+			} catch {
+				// A background refresh can fail temporarily; retry on the next tick.
+			} finally {
+				pending = false;
+			}
+		}, 3000);
 		return () => clearInterval(timer);
 	});
 
@@ -316,6 +377,10 @@
 	<dd>{alert.updated_at}</dd>
 </dl>
 
+{#if alert.feed_preview}
+	<RiderAlertPreview feed={alert.feed_preview} timezone={zone} />
+{/if}
+
 {#if actionError}<p class="error" role="alert">{actionError}</p>{/if}
 
 <div class="actions">
@@ -325,6 +390,9 @@
 		onclick={() => setPublished(!alert.published)}
 	>
 		{alert.published ? 'Unpublish' : 'Publish'}
+	</button>
+	<button type="button" disabled={busy} onclick={copyAsDraft}>
+		Copy as draft
 	</button>
 	<button type="button" class="danger" disabled={busy} onclick={remove}>
 		Delete
@@ -347,6 +415,30 @@
 		</p>
 	{:else}
 		{#if pushError}<p class="error" role="alert">{pushError}</p>{/if}
+
+		{#if data.audience?.messages}
+			<details>
+				<summary>Preview notification</summary>
+				<table>
+					<thead>
+						<tr>
+							<th>Language</th>
+							<th>Title</th>
+							<th>Message</th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each Object.entries(data.audience.messages) as [language, message] (language)}
+							<tr>
+								<td>{language}</td>
+								<td>{message.title}</td>
+								<td>{message.body}</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</details>
+		{/if}
 
 		{#if !alert.published}
 			<p class="note">Publish the alert to send it as a push notification.</p>
@@ -457,6 +549,7 @@
 -->
 {#key `${alert.id}:${savedRevision}`}
 	<AlertForm
+		bind:this={detailsForm}
 		region={data.region}
 		initial={alert}
 		submitLabel="Save changes"
@@ -495,13 +588,17 @@
 					<td>{t.header ?? '—'}</td>
 					<td>{t.description ?? '—'}</td>
 					<td class="rowactions">
-						<button type="button" disabled={tBusy} onclick={() => edit(t)}>
+						<button
+							type="button"
+							disabled={translation.busy}
+							onclick={() => edit(t)}
+						>
 							Edit
 						</button>
 						<button
 							type="button"
 							class="danger"
-							disabled={tBusy}
+							disabled={translation.busy}
 							onclick={() => removeTranslation(t.language)}
 						>
 							Delete
@@ -514,25 +611,27 @@
 {/if}
 
 <form onsubmit={saveTranslation}>
-	{#if tError}<p class="error" role="alert">{tError}</p>{/if}
+	{#if translation.error}<p class="error" role="alert">
+			{translation.error}
+		</p>{/if}
 	<label>
 		Language
-		<input bind:value={tLanguage} placeholder="es" required />
+		<input bind:value={translation.language} placeholder="es" required />
 	</label>
 	<label>
 		Header
-		<textarea bind:value={tHeader} rows="2"></textarea>
+		<textarea bind:value={translation.header} rows="2"></textarea>
 	</label>
 	<label>
 		Description
-		<textarea bind:value={tDescription} rows="3"></textarea>
+		<textarea bind:value={translation.description} rows="3"></textarea>
 	</label>
 	<p class="note">
 		A field left blank is left alone rather than stored as an empty translation.
 		Leave both blank and the server will say so.
 	</p>
 	<div class="actions">
-		<button disabled={tBusy}>Save translation</button>
+		<button disabled={translation.busy}>Save translation</button>
 	</div>
 </form>
 

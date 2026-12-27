@@ -54,6 +54,17 @@ type SnapshotScheduler struct {
 	Logger  *slog.Logger
 }
 
+type snapshotRequest struct {
+	regionID  int64
+	vehicleID string
+	query     obaapi.TripDetailsQuery
+}
+
+type observation struct {
+	body string
+	at   time.Time
+}
+
 // CheckAll runs one polling cycle: claim up to snapshotBatchSize pending
 // reports and try to capture each. Sequential deliberately -- the batch is
 // small, the upstream deserves politeness, and nothing downstream waits on
@@ -76,6 +87,7 @@ func (s *SnapshotScheduler) CheckAll(ctx context.Context) {
 		err    error
 	}
 	cache := map[int64]lookup{}
+	observations := make(map[snapshotRequest]observation)
 	for _, rep := range pending {
 		if ctx.Err() != nil {
 			return
@@ -92,11 +104,11 @@ func (s *SnapshotScheduler) CheckAll(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		s.capture(ctx, rep, l.region, l.err)
+		s.capture(ctx, rep, l.region, l.err, observations)
 	}
 }
 
-func (s *SnapshotScheduler) capture(ctx context.Context, rep Report, region *regions.Region, regionErr error) {
+func (s *SnapshotScheduler) capture(ctx context.Context, rep Report, region *regions.Region, regionErr error, observations map[snapshotRequest]observation) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -111,9 +123,10 @@ func (s *SnapshotScheduler) capture(ctx context.Context, rep Report, region *reg
 		s.markUnavailable(ctx, rep, "region gone")
 		return
 	}
-	snap, err := s.OBA.TripDetails(ctx, *region, obaapi.TripDetailsQuery{
+	snap, err := s.lookupObservation(ctx, observations, *region, rep.VehicleIdentifier, obaapi.TripDetailsQuery{
 		TripID:      rep.TripIdentifier,
 		ServiceDate: rep.ServiceDate,
+		VehicleID:   rep.VehicleIdentifier,
 		RouteID:     rep.RouteIdentifier,
 		StopID:      rep.StopIdentifier,
 	})
@@ -140,9 +153,25 @@ func (s *SnapshotScheduler) capture(ctx context.Context, rep Report, region *reg
 		s.Logger.Warn("ghostbus: snapshot lookup failed", "region_id", rep.RegionID, "err", err)
 		return
 	}
-	if err := s.Repo.MarkSnapshotCaptured(ctx, rep.ID, string(snap), s.Now()); err != nil {
+	if err := s.Repo.MarkSnapshotCaptured(ctx, rep.ID, snap.body, snap.at); err != nil {
 		s.Logger.Log(ctx, errreport.CancelLevel(ctx, err), "ghostbus: mark snapshot captured", "region_id", rep.RegionID, "err", err)
 	}
+}
+
+// lookupObservation shares only successful lookups within this sweep. A slow
+// batch fetches a new observation once the previous one is a poll interval old.
+func (s *SnapshotScheduler) lookupObservation(ctx context.Context, cache map[snapshotRequest]observation, region regions.Region, vehicleID string, q obaapi.TripDetailsQuery) (observation, error) {
+	key := snapshotRequest{regionID: region.ID, vehicleID: vehicleID, query: q}
+	if seen, ok := cache[key]; ok && s.Now().Before(seen.at.Add(SnapshotInterval)) {
+		return seen, nil
+	}
+	raw, err := s.OBA.TripDetails(ctx, region, q)
+	if err != nil {
+		return observation{}, err
+	}
+	snap := observation{body: string(raw), at: s.Now()}
+	cache[key] = snap
+	return snap, nil
 }
 
 func (s *SnapshotScheduler) markUnavailable(ctx context.Context, rep Report, why string) {

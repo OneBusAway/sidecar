@@ -557,6 +557,7 @@ var tenancyFixtures = map[string]tenancySpec{
 
 	"POST /api/admin/v1/regions/{regionId}/alerts/{id}/publish":   {},
 	"POST /api/admin/v1/regions/{regionId}/alerts/{id}/unpublish": {},
+	"POST /api/admin/v1/regions/{regionId}/alerts/{id}/copy":      {},
 
 	"PUT /api/admin/v1/regions/{regionId}/alerts/{id}/translations/{lang}":    {bodyFor: func(tenancyFixtureIDs) string { return `{"header":"x"}` }},
 	"DELETE /api/admin/v1/regions/{regionId}/alerts/{id}/translations/{lang}": {},
@@ -633,6 +634,7 @@ var tenancyFixtures = map[string]tenancySpec{
 	"GET /api/admin/v1/regions/{regionId}/live_activities": {wantEmptyItems: true},
 	// Region B holds a delivery row (seedTenancyFixtures).
 	"GET /api/admin/v1/regions/{regionId}/push_deliveries":         {wantEmptyList: true},
+	"GET /api/admin/v1/regions/{regionId}/push_deliveries.csv":     {wantEmptyCSV: true},
 	"GET /api/admin/v1/regions/{regionId}/push_deliveries/summary": {wantZeroAttempts: true},
 }
 

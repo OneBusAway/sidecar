@@ -7,25 +7,41 @@
 // end time the server no longer had. Reverting that key leaves every node-
 // project test green, which is exactly why this file exists. The stale badge
 // in the translations table is markup too, so it is tested here as well.
-import { describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/svelte';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 
-const { patchMock, invalidateAllMock, postMock } = vi.hoisted(() => ({
+const {
+	gotoMock,
+	patchMock,
+	invalidateAllMock,
+	postMock,
+	putMock,
+	deleteMock,
+} = vi.hoisted(() => ({
+	gotoMock: vi.fn(),
 	patchMock: vi.fn(),
+	putMock: vi.fn(),
+	deleteMock: vi.fn(),
 	invalidateAllMock: vi.fn(),
 	postMock: vi.fn(),
 }));
 
 vi.mock('$app/navigation', () => ({
-	goto: vi.fn(),
+	goto: gotoMock,
 	invalidateAll: invalidateAllMock,
 }));
 vi.mock('$lib/api', async () => {
 	const actual = await vi.importActual<typeof import('$lib/api')>('$lib/api');
 	return {
 		...actual,
-		api: { ...actual.api, patch: patchMock, post: postMock },
+		api: {
+			...actual.api,
+			patch: patchMock,
+			post: postMock,
+			put: putMock,
+			del: deleteMock,
+		},
 	};
 });
 
@@ -94,7 +110,7 @@ function afterMutation(over: Partial<Alert> = {}): Alert {
  * do with the code -- the page would look correct while modelling a sequence
  * SvelteKit never produces.
  */
-function mount(initial: Alert) {
+function mount(initial: Alert, region: Region = REGION) {
 	// `user` and `sessionError` reach `data` from the root layout's load;
 	// `params` is a sibling prop from the route. PageProps carries all three,
 	// so the fixture supplies them rather than casting the shape away.
@@ -106,7 +122,7 @@ function mount(initial: Alert) {
 		data: {
 			...shell,
 			alert: a,
-			region: REGION,
+			region,
 			pushes: [],
 			audience: null,
 		},
@@ -135,6 +151,32 @@ const clearBox = () =>
 	detailsForm().getByLabelText(/Clear the end time/) as HTMLInputElement;
 
 describe('edit page: the form resynchronises with the server after a save', () => {
+	beforeEach(() => {
+		patchMock.mockClear();
+		invalidateAllMock.mockClear();
+	});
+
+	it('preserves unchanged alert times and seconds in the repeated fall-back hour', async () => {
+		const user = userEvent.setup();
+		const initial = alert({
+			start_time: '2026-11-01T09:10:12Z',
+			end_time: '2026-11-01T09:40:50Z',
+		});
+		patchMock.mockResolvedValue(initial);
+		mount(initial, { ...REGION, timezone: 'America/Los_Angeles' });
+		expect(endField().value).toBe('2026-11-01T01:40');
+
+		await user.type(headerField(), ' in both directions');
+		await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+		const [path, body] = patchMock.mock.calls[0];
+		expect(path).toBe('/regions/1/alerts/7');
+		expect(body.header).toBe('Bridge out in both directions');
+		expect(body).not.toHaveProperty('start_time');
+		expect(body).not.toHaveProperty('end_time');
+		expect(body).not.toHaveProperty('clear_end_time');
+	});
+
 	it('empties the end field and unticks the box once a cleared end time is saved', async () => {
 		const user = userEvent.setup();
 		patchMock.mockResolvedValue(afterMutation({ end_time: null }));
@@ -238,4 +280,149 @@ describe('edit page: per-alert transient state resets on navigation', () => {
 			'es',
 		);
 	});
+});
+
+describe('edit page: a delayed translation save', () => {
+	it.each([false, true])(
+		'keeps newer edits (navigate = %s)',
+		async (navigate) => {
+			const user = userEvent.setup();
+			const page = mount(alert({ id: 7 }));
+			let finish!: () => void;
+			const pending = new Promise<void>((resolve) => {
+				finish = resolve;
+			});
+			putMock.mockReturnValueOnce(pending);
+			const button = screen.getByRole('button', { name: 'Save translation' });
+			const form = within(button.closest('form')!);
+			await user.type(form.getByLabelText('Language'), 'es');
+			await user.type(form.getByLabelText('Header'), 'Puente');
+			await user.click(button);
+			expect(button).toBeDisabled();
+
+			if (navigate) {
+				page.serverWillReturn(alert({ id: 8 }));
+				await invalidateAllMock();
+			}
+			const field = form.getByLabelText('Header');
+			await user.clear(field);
+			await user.type(field, 'Pont');
+			const reloadsBeforeSave = invalidateAllMock.mock.calls.length;
+			finish();
+			await pending;
+			await vi.waitFor(() => expect(button).toBeEnabled());
+			expect(invalidateAllMock).toHaveBeenCalledTimes(
+				reloadsBeforeSave + (navigate ? 0 : 1),
+			);
+			expect(field).toHaveValue('Pont');
+		},
+	);
+});
+
+describe('edit page: returning to the alert with a pending translation mutation', () => {
+	it.each(['save', 'delete'] as const)(
+		'refreshes the translation table after %s without clearing the replacement draft',
+		async (mutation) => {
+			const user = userEvent.setup();
+			const spanish = {
+				language: 'es',
+				header: 'Puente',
+				description: null,
+				stale: false,
+			};
+			const initial = alert({
+				translations: mutation === 'delete' ? [spanish] : [],
+			});
+			const page = mount(initial);
+			let finish!: () => void;
+			const pending = new Promise<void>((resolve) => {
+				finish = resolve;
+			});
+			const save = screen.getByRole('button', { name: 'Save translation' });
+			const form = within(save.closest('form')!);
+
+			if (mutation === 'save') {
+				putMock.mockReturnValueOnce(pending);
+				await user.type(form.getByLabelText('Language'), spanish.language);
+				await user.type(form.getByLabelText('Header'), spanish.header);
+				await user.click(save);
+			} else {
+				deleteMock.mockReturnValueOnce(pending);
+				const row = screen.getByRole('row', { name: /Puente/ });
+				const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+				try {
+					await user.click(within(row).getByRole('button', { name: 'Delete' }));
+				} finally {
+					confirm.mockRestore();
+				}
+			}
+			expect(save).toBeDisabled();
+
+			page.serverWillReturn(alert({ id: 8 }));
+			await invalidateAllMock();
+			page.serverWillReturn(initial);
+			await invalidateAllMock();
+			await user.type(form.getByLabelText('Language'), 'fr');
+			await user.type(form.getByLabelText('Header'), 'Pont');
+			page.serverWillReturn(
+				afterMutation({ translations: mutation === 'save' ? [spanish] : [] }),
+			);
+
+			const reloadsBeforeMutation = invalidateAllMock.mock.calls.length;
+			finish();
+			await vi.waitFor(() => {
+				expect(invalidateAllMock).toHaveBeenCalledTimes(
+					reloadsBeforeMutation + 1,
+				);
+			});
+			if (mutation === 'save') {
+				expect(await screen.findByText(spanish.header)).toBeInTheDocument();
+			} else {
+				expect(
+					await screen.findByText('No translations yet.'),
+				).toBeInTheDocument();
+			}
+			expect(form.getByLabelText('Language')).toHaveValue('fr');
+			expect(form.getByLabelText('Header')).toHaveValue('Pont');
+		},
+	);
+});
+
+it('opens a new draft when the operator copies a saved alert', async () => {
+	const user = userEvent.setup();
+	postMock.mockClear();
+	gotoMock.mockClear();
+	postMock.mockResolvedValue(afterMutation({ id: 42, published: false }));
+	mount(alert({ published: true }));
+
+	await user.click(screen.getByRole('button', { name: 'Copy as draft' }));
+
+	expect(postMock).toHaveBeenCalledExactlyOnceWith('/regions/1/alerts/7/copy');
+	await waitFor(() =>
+		expect(gotoMock).toHaveBeenCalledExactlyOnceWith(
+			expect.stringMatching(/\/regions\/1\/alerts\/42$/),
+		),
+	);
+});
+
+it('keeps unsaved details when the operator declines to copy', async () => {
+	const user = userEvent.setup();
+	postMock.mockClear();
+	gotoMock.mockClear();
+	const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+	try {
+		mount(alert());
+		await user.clear(headerField());
+		await user.type(headerField(), 'Unsaved bridge update');
+		await user.click(screen.getByRole('button', { name: 'Copy as draft' }));
+
+		expect(confirm).toHaveBeenCalledExactlyOnceWith(
+			'Copy the saved alert and discard your unsaved changes?',
+		);
+		expect(postMock).not.toHaveBeenCalled();
+		expect(gotoMock).not.toHaveBeenCalled();
+		expect(headerField()).toHaveValue('Unsaved bridge update');
+	} finally {
+		confirm.mockRestore();
+	}
 });

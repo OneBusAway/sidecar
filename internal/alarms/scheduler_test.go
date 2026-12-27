@@ -48,6 +48,10 @@ func (r *fakeAlarmRepo) Create(context.Context, alarms.NewAlarm, time.Time) (ala
 	return alarms.Alarm{}, errors.New("not implemented")
 }
 
+func (r *fakeAlarmRepo) CreateWithDeviceLimit(context.Context, alarms.NewAlarm, int64, time.Time) (alarms.Alarm, error) {
+	return alarms.Alarm{}, errors.New("not implemented")
+}
+
 func (r *fakeAlarmRepo) FindV1(context.Context, alarms.V1Key) (alarms.Alarm, error) {
 	return alarms.Alarm{}, alarms.ErrNotFound
 }
@@ -929,7 +933,9 @@ func TestFireRecordsDelivery(t *testing.T) {
 		t.Parallel()
 		mem := &deliveriestest.Memory{}
 		sender := &fakeSender{}
-		s := newScheduler(newFakeAlarmRepo(testAlarm(1, 600)), fireNow(), sender)
+		alarm := testAlarm(1, 600)
+		alarm.APNSSandbox = true
+		s := newScheduler(newFakeAlarmRepo(alarm), fireNow(), sender)
 		s.Deliveries = mem.Recorder(t)
 		s.CheckAll(context.Background())
 		rows := mem.Rows()
@@ -946,6 +952,9 @@ func TestFireRecordsDelivery(t *testing.T) {
 		}
 		if r.NotifID == "" || sender.last().NotifID != r.NotifID {
 			t.Errorf("row notif_id %q, sent notif_id %q: want the same, non-empty", r.NotifID, sender.last().NotifID)
+		}
+		if r.APNSEnvironment != deliveries.APNSSandbox || !sender.last().Sandbox {
+			t.Errorf("delivery environment = %s, sent sandbox = %t", r.APNSEnvironment, sender.last().Sandbox)
 		}
 	})
 	t.Run("errored keeps the alarm", func(t *testing.T) {
@@ -1115,4 +1124,25 @@ func TestCanceledContextSkipsFailureWriteAndDelete(t *testing.T) {
 			t.Error("expired alarm deleted despite canceled ctx")
 		}
 	})
+}
+
+func TestAlarmSurvivesMissingDepartureTime(t *testing.T) {
+	t.Parallel()
+	repo := newFakeAlarmRepo(testAlarm(1, 600))
+	dep := obaapi.Departure{PredictedDepartureTime: msAt(300)} // prediction is not flagged
+	oba := fakeOBA{fn: func(context.Context, regions.Region, obaapi.DepartureQuery) (obaapi.Departure, error) {
+		return dep, nil
+	}}
+	sender := &fakeSender{}
+	s := newScheduler(repo, oba, sender)
+	s.CheckAll(t.Context())
+	row, ok := repo.get(1)
+	if !ok || row.FailureCount != 1 || sender.count() != 0 {
+		t.Fatalf("after missing time: retained=%v, failures=%d, pushes=%d", ok, row.FailureCount, sender.count())
+	}
+	dep.ScheduledDepartureTime = msAt(300)
+	s.CheckAll(t.Context())
+	if sender.count() != 1 {
+		t.Fatalf("after schedule recovers: got %d pushes, want 1", sender.count())
+	}
 }

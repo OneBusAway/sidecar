@@ -538,6 +538,7 @@ func adminRoutes(deps Deps) []adminRoute {
 
 		{"GET /api/admin/v1/regions/{regionId}/alerts", alertsAdmin.list, operatorOrKey, scopeRegion},
 		{"POST /api/admin/v1/regions/{regionId}/alerts", alertsAdmin.create, operatorOrKey, scopeRegion},
+		{"POST /api/admin/v1/regions/{regionId}/alerts/{id}/copy", alertsAdmin.copyAsDraft, operatorOrKey, scopeRegion},
 		{"GET /api/admin/v1/regions/{regionId}/alerts/{id}", alertsAdmin.get, operatorOrKey, scopeRegion},
 		{"PATCH /api/admin/v1/regions/{regionId}/alerts/{id}", alertsAdmin.patch, operatorOrKey, scopeRegion},
 		{"DELETE /api/admin/v1/regions/{regionId}/alerts/{id}", alertsAdmin.delete, operatorOrKey, scopeRegion},
@@ -545,6 +546,11 @@ func adminRoutes(deps Deps) []adminRoute {
 		{"POST /api/admin/v1/regions/{regionId}/alerts/{id}/unpublish", alertsAdmin.setPublished(false), operatorOrKey, scopeRegion},
 		{"PUT /api/admin/v1/regions/{regionId}/alerts/{id}/translations/{lang}", alertsAdmin.putTranslation, operatorOrKey, scopeRegion},
 		{"DELETE /api/admin/v1/regions/{regionId}/alerts/{id}/translations/{lang}", alertsAdmin.deleteTranslation, operatorOrKey, scopeRegion},
+	}
+
+	if deps.Weather != nil || deps.Vehicles != nil {
+		cacheAdmin := &adminCacheHandler{deps: deps}
+		routes = append(routes, adminRoute{"GET /api/admin/v1/cache", cacheAdmin.status, operatorOnly, scopeNone})
 	}
 
 	// The alert push routes are conditional (design spec §2.9) but still
@@ -666,6 +672,7 @@ func adminRoutes(deps Deps) []adminRoute {
 		routes = append(routes,
 			adminRoute{"GET /api/admin/v1/regions/{regionId}/push_deliveries/summary", deliveriesAdmin.summary, operatorOrKey, scopeRegion},
 			adminRoute{"GET /api/admin/v1/regions/{regionId}/push_deliveries", deliveriesAdmin.list, operatorOrKey, scopeRegion},
+			adminRoute{"GET /api/admin/v1/regions/{regionId}/push_deliveries.csv", deliveriesAdmin.csv, operatorOrKey, scopeRegion},
 		)
 	}
 

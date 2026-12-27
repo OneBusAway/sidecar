@@ -18,6 +18,7 @@ services:
     environment:
       SIDECAR_DB: /data/sidecar.db
       SIDECAR_GORUSH_URL: http://gorush:8088
+      SIDECAR_GORUSH_DEFAULT_APNS_ENVIRONMENT: production
       SIDECAR_OBA_API_KEY: ${SIDECAR_OBA_API_KEY:-}
       SIDECAR_PIRATE_WEATHER_KEY: ${SIDECAR_PIRATE_WEATHER_KEY:-}
       # Required with SIDECAR_GORUSH_URL (the sidecar refuses to boot without

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -9,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/OneBusAway/sidecar/internal/alerts"
 	"github.com/OneBusAway/sidecar/internal/regions"
@@ -46,6 +49,7 @@ type alertJSON struct {
 	CreatedAt    string            `json:"created_at"`
 	UpdatedAt    string            `json:"updated_at"`
 	Translations []translationJSON `json:"translations"`
+	FeedPreview  json.RawMessage   `json:"feed_preview,omitempty"`
 }
 
 // translationJSON is one language's rendering of an alert. A nil Header or
@@ -126,9 +130,8 @@ type adminAlertsHandler struct {
 // list handles GET /api/admin/v1/regions/{regionId}/alerts.
 //
 // The region is the collection's scope, not a filter: there is no way to ask
-// for every region's alerts at once, and no query parameter is consulted. A
-// caller that still sends ?region= is ignored rather than obeyed -- obeying it
-// would let a region key read across the fence its path segment just passed.
+// for every region's alerts at once. Search and filters apply only to the
+// region in the path.
 func (h *adminAlertsHandler) list(w http.ResponseWriter, r *http.Request) {
 	region, ok := mustRegion(w, r, h.deps)
 	if !ok {
@@ -224,7 +227,18 @@ func (h *adminAlertsHandler) get(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, h.deps.Logger, http.StatusOK, toAlertJSON(a))
+	out := toAlertJSON(a)
+	if r.URL.Query().Get("include") == "feed_preview" {
+		w.Header().Set("Cache-Control", "no-store")
+		preview := alerts.BuildFeed([]alerts.Alert{a}, alerts.FeedOptions{Now: h.deps.Now()})
+		body, err := protojson.Marshal(preview)
+		if err != nil {
+			serverErrorJSON(r.Context(), w, h.deps.Logger, "render alert feed preview", err)
+			return
+		}
+		out.FeedPreview = body
+	}
+	writeJSON(w, h.deps.Logger, http.StatusOK, out)
 }
 
 // create handles POST /api/admin/v1/regions/{regionId}/alerts.
@@ -336,6 +350,25 @@ func (h *adminAlertsHandler) create(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Location", fmt.Sprintf("/api/admin/v1/regions/%d/alerts/%d", region.ID, created.ID))
 	writeJSON(w, h.deps.Logger, http.StatusCreated, toAlertJSON(created))
+}
+
+func (h *adminAlertsHandler) copyAsDraft(w http.ResponseWriter, r *http.Request) {
+	region, ok := mustRegion(w, r, h.deps)
+	if !ok {
+		return
+	}
+	id, err := pathInt64(r, "id")
+	if err != nil {
+		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
+		return
+	}
+	draft, err := h.deps.Alerts.CopyAsDraft(r.Context(), region.ID, id, h.deps.Now())
+	if err != nil {
+		h.storeError(r.Context(), w, "copy alert as draft", err)
+		return
+	}
+	w.Header().Set("Location", fmt.Sprintf("/api/admin/v1/regions/%d/alerts/%d", region.ID, draft.ID))
+	writeJSON(w, h.deps.Logger, http.StatusCreated, toAlertJSON(draft))
 }
 
 // patch handles PATCH /api/admin/v1/regions/{regionId}/alerts/{id}, mapping
@@ -546,6 +579,7 @@ func (h *adminAlertsHandler) putTranslation(w http.ResponseWriter, r *http.Reque
 	}
 
 	ctx := r.Context()
+	var fields []alerts.Translation
 	for _, t := range []struct {
 		text   *string
 		field  alerts.Field
@@ -557,18 +591,18 @@ func (h *adminAlertsHandler) putTranslation(w http.ResponseWriter, r *http.Reque
 		if t.text == nil {
 			continue
 		}
-		upsertErr := h.deps.Alerts.UpsertTranslation(ctx, current.ID, alerts.Translation{
+		fields = append(fields, alerts.Translation{
 			Language:     language,
 			Field:        t.field,
 			Text:         *t.text,
 			SourceSHA256: alerts.SourceHash(t.source),
 			Status:       status,
 			TranslatedAt: &translatedAt,
-		}, h.deps.Now())
-		if upsertErr != nil {
-			h.storeError(r.Context(), w, "upsert translation", upsertErr)
-			return
-		}
+		})
+	}
+	if err := h.deps.Alerts.UpsertTranslations(ctx, current.ID, fields, h.deps.Now()); err != nil {
+		h.storeError(ctx, w, "upsert translation", err)
+		return
 	}
 
 	h.respondWithAlert(w, r, current.ID, "get translated alert")

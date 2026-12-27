@@ -30,7 +30,8 @@ func RunGhostBusRepository(t *testing.T, newStore func(*testing.T) (ghostbus.Rep
 	t.Run("CaptureRoundTrip", func(t *testing.T) { testGhostBusCaptureRoundTrip(t, newStore) })
 	t.Run("ExportSinceFilter", func(t *testing.T) { testGhostBusExportSince(t, newStore) })
 	t.Run("ExportPage", func(t *testing.T) { testGhostBusExportPage(t, newStore) })
-	t.Run("ExportSnapshot", func(t *testing.T) { testGhostBusExportSnapshot(t, newStore) })
+	t.Run("ExportWindowSnapshot", func(t *testing.T) { testGhostBusExportSnapshot(t, newStore) })
+	t.Run("ExportWindowBounds", func(t *testing.T) { testGhostBusExportWindowBounds(t, newStore) })
 	t.Run("GetByPublicIDIsRegionScoped", func(t *testing.T) { testGhostBusGetByPublicID(t, newStore) })
 }
 
@@ -239,7 +240,7 @@ func testGhostBusFailureCap(t *testing.T, newStore newGhostBusStoreFunc) {
 	if err != nil || len(p) != 0 {
 		t.Fatalf("report at the cap must not be pollable: err=%v got=%+v", err, p)
 	}
-	exported, err := repo.ListForExport(ctx, regionID, 0)
+	exported, err := repo.ListForExport(ctx, regionID, ghostbus.ExportWindow{})
 	if err != nil || len(exported) != 1 {
 		t.Fatalf("export: %v / %d rows", err, len(exported))
 	}
@@ -261,7 +262,7 @@ func testGhostBusCaptureRoundTrip(t *testing.T, newStore newGhostBusStoreFunc) {
 	if err = repo.MarkSnapshotCaptured(ctx, rep.ID, snap, capturedAt); err != nil {
 		t.Fatalf("MarkSnapshotCaptured: %v", err)
 	}
-	got, err := repo.ListForExport(ctx, regionID, 0)
+	got, err := repo.ListForExport(ctx, regionID, ghostbus.ExportWindow{})
 	if err != nil || len(got) != 1 {
 		t.Fatalf("export: %v / %d rows", err, len(got))
 	}
@@ -294,17 +295,17 @@ func testGhostBusExportPage(t *testing.T, newStore newGhostBusStoreFunc) {
 		ids = append(ids, rep.ID)
 	}
 	since := base.Add(-time.Hour).Unix()
-	page, err := repo.ListForExportPage(ctx, regionID, since, 0, 2)
+	page, err := repo.ListForExportPage(ctx, regionID, ghostbus.ExportWindow{Since: since}, 0, 2)
 	if err != nil || len(page) != 2 || page[0].ID != ids[0] || page[1].ID != ids[1] {
 		t.Fatalf("first page = %+v, %v; want ids %v", page, err, ids[:2])
 	}
-	page, err = repo.ListForExportPage(ctx, regionID, since, ids[1], 2)
+	page, err = repo.ListForExportPage(ctx, regionID, ghostbus.ExportWindow{Since: since}, ids[1], 2)
 	if err != nil || len(page) != 1 || page[0].ID != ids[2] {
 		t.Fatalf("second page = %+v, %v; want id %d", page, err, ids[2])
 	}
 }
 
-// testGhostBusExportSnapshot pins ExportSnapshot's counts, bounded cursor
+// testGhostBusExportSnapshot pins ExportWindowSnapshot's counts, bounded cursor
 // paging, and snapshot isolation against writes executed via a separate repo
 // call while the snapshot callback is active.
 func testGhostBusExportSnapshot(t *testing.T, newStore newGhostBusStoreFunc) {
@@ -328,7 +329,7 @@ func testGhostBusExportSnapshot(t *testing.T, newStore newGhostBusStoreFunc) {
 	wantCounts := map[ghostbus.TripKey]int{{TripIdentifier: "trip-x", ServiceDate: 1000}: 2, {TripIdentifier: "trip-y", ServiceDate: 1000}: 1}
 
 	var p1, p2 []ghostbus.Report
-	err := repo.ExportSnapshot(ctx, regionID, since, func(counts map[ghostbus.TripKey]int, nextPage func(int64, int) ([]ghostbus.Report, error)) error {
+	err := repo.ExportWindowSnapshot(ctx, regionID, ghostbus.ExportWindow{Since: since}, func(counts map[ghostbus.TripKey]int, nextPage func(int64, int) ([]ghostbus.Report, error)) error {
 		if len(counts) != len(wantCounts) {
 			return fmt.Errorf("counts = %v, want %v", counts, wantCounts)
 		}
@@ -359,7 +360,7 @@ func testGhostBusExportSnapshot(t *testing.T, newStore newGhostBusStoreFunc) {
 		return nil
 	})
 	if err != nil {
-		t.Fatalf("ExportSnapshot: %v", err)
+		t.Fatalf("ExportWindowSnapshot: %v", err)
 	}
 	if len(p1) != 2 || p1[0].ID != ids[0] || p1[1].ID != ids[1] {
 		t.Fatalf("first page = %+v; want ids %v", p1, ids[:2])
@@ -367,7 +368,7 @@ func testGhostBusExportSnapshot(t *testing.T, newStore newGhostBusStoreFunc) {
 	if len(p2) != 1 || p2[0].ID != ids[2] {
 		t.Fatalf("second page = %+v; want only [%d] without post-snapshot inserts", p2, ids[2])
 	}
-	after, err := repo.ListForExportPage(ctx, regionID, since, 0, 10)
+	after, err := repo.ListForExportPage(ctx, regionID, ghostbus.ExportWindow{Since: since}, 0, 10)
 	if err != nil || len(after) != 5 {
 		t.Fatalf("post-snapshot ListForExportPage = %d rows, %v; want 5", len(after), err)
 	}
@@ -385,14 +386,14 @@ func testGhostBusExportSince(t *testing.T, newStore newGhostBusStoreFunc) {
 	if _, err := repo.Create(ctx, late, base.Add(2*time.Hour)); err != nil {
 		t.Fatalf("late Create: %v", err)
 	}
-	got, err := repo.ListForExport(ctx, regionID, base.Add(time.Hour).Unix())
+	got, err := repo.ListForExport(ctx, regionID, ghostbus.ExportWindow{Since: base.Add(time.Hour).Unix()})
 	if err != nil {
 		t.Fatalf("ListForExport: %v", err)
 	}
 	if len(got) != 1 || got[0].PublicID != late.PublicID {
 		t.Fatalf("since filter returned %+v, want only the late report", got)
 	}
-	all, err := repo.ListForExport(ctx, regionID, 0)
+	all, err := repo.ListForExport(ctx, regionID, ghostbus.ExportWindow{})
 	if err != nil || len(all) != 2 {
 		t.Fatalf("since=0 returned %d rows err=%v, want 2", len(all), err)
 	}

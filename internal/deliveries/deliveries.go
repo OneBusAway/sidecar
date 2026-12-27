@@ -62,6 +62,15 @@ func PlatformFor(os string) Platform {
 	}
 }
 
+// APNSEnvironment names the destination APNs environment for an iOS attempt.
+type APNSEnvironment string
+
+// APNs delivery environments.
+const (
+	APNSProduction APNSEnvironment = "production"
+	APNSSandbox    APNSEnvironment = "sandbox"
+)
+
 // Status is a delivery's outcome. Submitted means gorush accepted it (APNs
 // and FCM never confirm end delivery); failed means a per-device rejection,
 // inline or later through the feedback webhook; errored means the request
@@ -86,11 +95,12 @@ const tokenSuffixLen = 8
 
 // Delivery is one push attempt to one device, as recorded.
 type Delivery struct {
-	RegionID     int64
-	Kind         Kind
-	Platform     Platform
-	Status       Status
-	ErrorMessage string
+	RegionID        int64
+	Kind            Kind
+	Platform        Platform
+	APNSEnvironment APNSEnvironment // Empty for non-iOS and historical attempts.
+	Status          Status
+	ErrorMessage    string
 	// NotifID is the unique correlation id stamped on the request; "" for
 	// alert rows, whose batch shares one notif_id (alertpush.NotifID).
 	NotifID     string
@@ -128,13 +138,14 @@ const StatusUndelivered = "undelivered"
 // Status is "", StatusUndelivered or one Status; Query matches
 // error_message or token_suffix as a case-insensitive substring.
 type Filter struct {
-	RegionID int64
-	Status   string
-	Platform Platform
-	Kind     Kind
-	Query    string
-	Since    *time.Time
-	Until    *time.Time
+	RegionID        int64
+	Status          string
+	APNSEnvironment APNSEnvironment
+	Platform        Platform
+	Kind            Kind
+	Query           string
+	Since           *time.Time
+	Until           *time.Time
 }
 
 // BucketCount is one (bucket, platform, kind, status) group of a window.
@@ -177,12 +188,16 @@ type Repository interface {
 	// buckets by platform, kind, and status) and both top failure-reason
 	// series (error_message, or status when blank, among undelivered rows, at
 	// most reasonLimit for all deliveries and for Live Activity kinds) from a
-	// single consistent read snapshot.
-	SummaryInputs(ctx context.Context, regionID int64, since, until time.Time, step time.Duration, reasonLimit int) (SummaryInputs, error)
+	// single consistent read snapshot. A nonempty environment filters
+	// every input to the requested APNs environment.
+	SummaryInputs(ctx context.Context, regionID int64, since, until time.Time, step time.Duration, reasonLimit int, environment APNSEnvironment) (SummaryInputs, error)
 	// ListWithCount returns one offset page of rows matching f, newest first,
 	// paired with the total matching count from a single consistent read
 	// snapshot.
 	ListWithCount(ctx context.Context, f Filter, limit, offset int) ([]Row, int64, error)
+	// ExportSnapshot visits matching rows newest first in bounded pages from
+	// one read snapshot. It visits an empty page when no rows match.
+	ExportSnapshot(ctx context.Context, f Filter, pageSize int, visit func([]Row) error) error
 }
 
 // SummaryInputs holds the bucket and top-reason queries read together for

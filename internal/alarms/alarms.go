@@ -20,6 +20,8 @@ var (
 	// ErrDuplicate reports a V1 create that lost the dedupe race to a
 	// concurrent identical registration; callers re-fetch the winner.
 	ErrDuplicate = errors.New("duplicate v1 alarm")
+	// ErrDeviceLimit reports that the device has reached its maximum allowed alarms.
+	ErrDeviceLimit = errors.New("device alarm limit reached")
 )
 
 // DefaultSecondsBefore is the lead time NormalizeSecondsBefore falls back
@@ -131,9 +133,10 @@ type V1Key struct {
 // sweep runs List/RecordFailure/DeleteByID concurrently with the HTTP
 // handlers' Create/Delete.
 type Repository interface {
-	Create(ctx context.Context, in NewAlarm, now time.Time) (Alarm, error) // ErrDuplicate on V1 race
-	FindV1(ctx context.Context, key V1Key) (Alarm, error)                  // ErrNotFound
-	Delete(ctx context.Context, regionID int64, token string) error        // ErrNotFound; 204 contract
+	Create(ctx context.Context, in NewAlarm, now time.Time) (Alarm, error)                             // ErrDuplicate on V1 race
+	CreateWithDeviceLimit(ctx context.Context, in NewAlarm, limit int64, now time.Time) (Alarm, error) // ErrDeviceLimit when limit reached
+	FindV1(ctx context.Context, key V1Key) (Alarm, error)                                              // ErrNotFound
+	Delete(ctx context.Context, regionID int64, token string) error                                    // ErrNotFound; 204 contract
 	DeleteByID(ctx context.Context, id int64) error
 	// List returns every alarm across all regions, due or not.
 	List(ctx context.Context) ([]Alarm, error)

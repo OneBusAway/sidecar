@@ -535,3 +535,58 @@ func TestFetch_LogsSkippedEntries(t *testing.T) {
 		}
 	}
 }
+
+func TestFetchDistinguishesDirectoryFailuresFromAnEmptyList(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		body    string
+		wantErr bool
+	}{
+		{"upstream error with list", `{"code":503,"text":"unavailable","data":{"list":[]}}`, true},
+		{"missing list", `{"code":200,"data":{}}`, true},
+		{"null list", `{"code":200,"data":{"list":null}}`, true},
+		{"null document", `null`, true},
+		{"empty directory", `{"code":200,"data":{"list":[]}}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			rows, err := regions.NewClient(srv.URL, testOptions()).Fetch(t.Context())
+			if (err != nil) != tc.wantErr || len(rows) != 0 {
+				t.Errorf("Fetch returned %v, %v; want zero regions and error=%v", rows, err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestFetch_IncompleteBoundsDoNotLocateRegionOnAnAxis(t *testing.T) {
+	t.Parallel()
+	const body = `{"data":{"list":[
+		{"id":1,"regionName":"Missing latitude","obaBaseUrl":"https://example.org/","bounds":[{"lon":-122}]},
+		{"id":2,"regionName":"Null longitude","obaBaseUrl":"https://example.org/","bounds":[{"lat":47,"lon":null}]},
+		{"id":3,"regionName":"Explicit zero","obaBaseUrl":"https://example.org/","bounds":[{"lat":0,"lon":0}]}
+	]}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+
+	entries, err := regions.NewClient(srv.URL, testOptions()).Fetch(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 3 {
+		t.Fatalf("got %d regions, want all three", len(entries))
+	}
+	for _, r := range entries[:2] {
+		if r.Centroid != nil {
+			t.Errorf("region %d centroid = %+v, want unknown", r.ID, r.Centroid)
+		}
+	}
+	if c := entries[2].Centroid; c == nil || c.Lat != 0 || c.Lon != 0 {
+		t.Fatalf("explicit zero center = %+v, want (0,0)", c)
+	}
+}

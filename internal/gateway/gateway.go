@@ -36,11 +36,11 @@ const probeTimeout = 5 * time.Second
 // maxStatsBody caps how much of /api/stat/app is read.
 const maxStatsBody = 64 << 10
 
-// Stats is what gorush's /api/stat/app reported. QueueUsage is zero on a
+// Stats is what gorush's /api/stat/app reported. QueueUsage is nil on a
 // gorush that does not report it.
 type Stats struct {
 	BusyWorkers    int64
-	QueueUsage     int64
+	QueueUsage     *int64
 	IOSSuccess     int64
 	IOSError       int64
 	AndroidSuccess int64
@@ -59,10 +59,10 @@ type Probe struct {
 // use.
 type Repository interface {
 	RecordProbe(ctx context.Context, p Probe) error
-	// LatestProbe returns the newest probe; false when there is none.
-	LatestProbe(ctx context.Context) (Probe, bool, error)
-	// Uptime counts the probes at or after since, and how many were up.
-	Uptime(ctx context.Context, since time.Time) (up, total int64, err error)
+	// LatestProbe returns the newest probe at or before through; false when there is none.
+	LatestProbe(ctx context.Context, through time.Time) (Probe, bool, error)
+	// Uptime counts the probes from since through the specified end time, inclusive, and how many were up.
+	Uptime(ctx context.Context, since, through time.Time) (up, total int64, err error)
 	// PruneProbes deletes probes before cutoff.
 	PruneProbes(ctx context.Context, cutoff time.Time) (int64, error)
 }
@@ -138,8 +138,8 @@ func (p *Prober) healthy(ctx context.Context) bool {
 
 // appStats is the subset of gorush's /api/stat/app this package reads.
 type appStats struct {
-	BusyWorkers int64 `json:"busy_workers"`
-	QueueUsage  int64 `json:"queue_usage"`
+	BusyWorkers int64  `json:"busy_workers"`
+	QueueUsage  *int64 `json:"queue_usage"`
 	IOS         struct {
 		PushSuccess int64 `json:"push_success"`
 		PushError   int64 `json:"push_error"`

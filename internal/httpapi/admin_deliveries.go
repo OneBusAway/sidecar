@@ -1,12 +1,14 @@
 package httpapi
 
 import (
+	"encoding/csv"
 	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"time"
 
+	"github.com/OneBusAway/sidecar/internal/csvsafe"
 	"github.com/OneBusAway/sidecar/internal/deliveries"
 )
 
@@ -57,14 +59,15 @@ type deliverySummaryJSON struct {
 // deliveryJSON is one failure-log row. The token appears only as its
 // suffix; the feedback hash never leaves the store.
 type deliveryJSON struct {
-	ID           int64  `json:"id"`
-	Kind         string `json:"kind"`
-	Platform     string `json:"platform"`
-	Status       string `json:"status"`
-	ErrorMessage string `json:"error_message"`
-	TokenSuffix  string `json:"token_suffix"`
-	AlertPushID  *int64 `json:"alert_push_id"`
-	CreatedAt    string `json:"created_at"`
+	ID              int64  `json:"id"`
+	Kind            string `json:"kind"`
+	Platform        string `json:"platform"`
+	APNSEnvironment string `json:"apns_environment,omitempty"`
+	Status          string `json:"status"`
+	ErrorMessage    string `json:"error_message"`
+	TokenSuffix     string `json:"token_suffix"`
+	AlertPushID     *int64 `json:"alert_push_id"`
+	CreatedAt       string `json:"created_at"`
 }
 
 // adminDeliveriesHandler serves the push delivery console reads.
@@ -145,7 +148,12 @@ func (h *adminDeliveriesHandler) summary(w http.ResponseWriter, r *http.Request)
 		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
 		return
 	}
-	in, err := h.deps.Deliveries.SummaryInputs(r.Context(), region.ID, since, until, step, deliveries.MaxReasons)
+	environment, err := deliveryEnvironment(r)
+	if err != nil {
+		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
+		return
+	}
+	in, err := h.deps.Deliveries.SummaryInputs(r.Context(), region.ID, since, until, step, deliveries.MaxReasons, environment)
 	if err != nil {
 		serverErrorJSON(r.Context(), w, h.deps.Logger, "delivery summary", err)
 		return
@@ -181,6 +189,16 @@ func toDeliverySummaryJSON(s deliveries.Summary) deliverySummaryJSON {
 	return out
 }
 
+func deliveryEnvironment(r *http.Request) (deliveries.APNSEnvironment, error) {
+	environment := deliveries.APNSEnvironment(r.URL.Query().Get("apns_environment"))
+	switch environment {
+	case "", deliveries.APNSProduction, deliveries.APNSSandbox:
+		return environment, nil
+	default:
+		return "", errors.New("apns_environment must be production or sandbox")
+	}
+}
+
 // deliveryFilter reads the failure log's filters, rejecting unknown values
 // rather than silently matching nothing.
 func deliveryFilter(r *http.Request, regionID int64) (deliveries.Filter, error) {
@@ -209,6 +227,9 @@ func deliveryFilter(r *http.Request, regionID int64) (deliveries.Filter, error) 
 		}
 	}
 	var err error
+	if f.APNSEnvironment, err = deliveryEnvironment(r); err != nil {
+		return f, err
+	}
 	if f.Since, err = optionalInstant(r, "since"); err != nil {
 		return f, err
 	}
@@ -245,9 +266,59 @@ func (h *adminDeliveriesHandler) list(w http.ResponseWriter, r *http.Request) {
 		out = append(out, deliveryJSON{
 			ID: row.ID, Kind: string(row.Kind), Platform: string(row.Platform), Status: string(row.Status),
 			ErrorMessage: row.ErrorMessage, TokenSuffix: row.TokenSuffix, AlertPushID: row.AlertPushID,
-			CreatedAt: formatInstant(row.CreatedAt),
+			CreatedAt: formatInstant(row.CreatedAt), APNSEnvironment: string(row.APNSEnvironment),
 		})
 	}
 	setTotalCount(w, total)
 	writeJSON(w, h.deps.Logger, http.StatusOK, out)
+}
+
+func (h *adminDeliveriesHandler) csv(w http.ResponseWriter, r *http.Request) {
+	region, ok := mustRegion(w, r, h.deps)
+	if !ok {
+		return
+	}
+	f, err := deliveryFilter(r, region.ID)
+	if err != nil {
+		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
+		return
+	}
+	// The first page loads before headers commit, so a store failure can
+	// still return a JSON error. Every page uses the same read snapshot.
+	writer := csv.NewWriter(w)
+	var started bool
+	err = h.deps.Deliveries.ExportSnapshot(r.Context(), f, deliveryLogMaxLimit, func(rows []deliveries.Row) error {
+		if !started {
+			writeCSVHeaders(w, fmt.Sprintf("push-deliveries-%d.csv", region.ID))
+			started = true
+			if writeErr := writer.Write([]string{"id", "kind", "platform", "status", "error_message", "token_suffix", "alert_push_id", "created_at"}); writeErr != nil {
+				return writeErr
+			}
+		}
+		return writeDeliveryCSVPage(writer, rows)
+	})
+	if err != nil {
+		if !started {
+			serverErrorJSON(r.Context(), w, h.deps.Logger, "export deliveries", err)
+			return
+		}
+		h.deps.Logger.Warn("httpapi: write push deliveries csv", "err", err)
+	}
+}
+
+func writeDeliveryCSVPage(writer *csv.Writer, rows []deliveries.Row) error {
+	for _, row := range rows {
+		pushID := ""
+		if row.AlertPushID != nil {
+			pushID = strconv.FormatInt(*row.AlertPushID, 10)
+		}
+		if err := writer.Write([]string{
+			strconv.FormatInt(row.ID, 10), string(row.Kind), string(row.Platform), string(row.Status),
+			csvsafe.Cell(row.ErrorMessage), csvsafe.Cell(row.TokenSuffix), pushID, formatInstant(row.CreatedAt),
+		}); err != nil {
+			return err
+		}
+	}
+	writer.Flush()
+	return writer.Error()
 }

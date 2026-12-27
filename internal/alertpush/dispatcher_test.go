@@ -110,6 +110,8 @@ func TestDispatcherGroupsByPlatformLocaleAndSandbox(t *testing.T) {
 	f := newFixture(t)
 	a := f.alert(t, true, false)
 	f.translate(t, a, "es", alerts.FieldHeader, "Título")
+	f.translate(t, a, "zh-Hant", alerts.FieldHeader, "改道")
+	f.registerFull(t, "ios-zh-hant-tw", pushreg.OSIOS, "zh-Hant-TW", false, false)
 	f.registerFull(t, "ios-en-prod", pushreg.OSIOS, "en-US", false, false)
 	f.registerFull(t, "ios-en-sandbox", pushreg.OSIOS, "", true, false)
 	f.registerFull(t, "ios-es-mx", pushreg.OSIOS, "es-MX", false, false) // bare-subtag match → es
@@ -128,7 +130,7 @@ func TestDispatcherGroupsByPlatformLocaleAndSandbox(t *testing.T) {
 	d := newDispatcher(f, sender, &now)
 	d.RunOnce(context.Background())
 
-	// Expect exactly five groups; the order of the groups within a page is
+	// Expect exactly six groups; the order of the groups within a page is
 	// not contractual, so match by content. Token order within a group is:
 	// ListAudience pages ascending by registration id.
 	type key struct {
@@ -152,6 +154,7 @@ func TestDispatcherGroupsByPlatformLocaleAndSandbox(t *testing.T) {
 	// Only the header is translated, so every group's body is the alert's
 	// English description.
 	want := map[key][]string{
+		{push.PlatformIOS, false, "改道", "Desc"}:         {"ios-zh-hant-tw"},
 		{push.PlatformIOS, false, "Hdr", "Desc"}:        {"ios-en-prod"},
 		{push.PlatformIOS, true, "Hdr", "Desc"}:         {"ios-en-sandbox"},
 		{push.PlatformIOS, false, "Título", "Desc"}:     {"ios-es-mx"},
@@ -167,7 +170,7 @@ func TestDispatcherGroupsByPlatformLocaleAndSandbox(t *testing.T) {
 		}
 	}
 	final, _ := f.store.AlertPushes().Get(context.Background(), p.ID)
-	if final.Status != alertpush.StatusSent || final.DeviceCount != 6 || final.SubmittedCount != 6 || final.FailedCount != 0 {
+	if final.Status != alertpush.StatusSent || final.DeviceCount != 7 || final.SubmittedCount != 7 || final.FailedCount != 0 {
 		t.Errorf("final push = %+v", final)
 	}
 	if final.CompletedAt == nil || !final.CompletedAt.Equal(now) {
@@ -597,8 +600,8 @@ func TestDispatcherCursorWriteFailureCountsAsAttempt(t *testing.T) {
 func TestDispatcherRecordsDeliveries(t *testing.T) {
 	f := newFixture(t)
 	a := f.alert(t, true, false)
-	f.registerFull(t, "ios-token-good-0001", pushreg.OSIOS, "en", false, false)
-	f.registerFull(t, "ios-token-bad-00002", pushreg.OSIOS, "en", false, false)
+	f.registerFull(t, "ios-token-good-0001", pushreg.OSIOS, "en", true, false)
+	f.registerFull(t, "ios-token-bad-00002", pushreg.OSIOS, "en", true, false)
 	f.registerFull(t, "android-token-00003", pushreg.OSAndroid, "en", false, false)
 	p, err := f.enq.Enqueue(context.Background(), a.ID, alertpush.AudienceAll, nil, base)
 	if err != nil {
@@ -629,21 +632,23 @@ func TestDispatcherRecordsDeliveries(t *testing.T) {
 		t.Fatalf("rows = %d, want 3: %+v", len(rows), rows)
 	}
 	for suffix, want := range map[string]struct {
-		token    string
-		platform deliveries.Platform
-		status   deliveries.Status
-		msg      string
+		token       string
+		platform    deliveries.Platform
+		environment deliveries.APNSEnvironment
+		status      deliveries.Status
+		msg         string
 	}{
-		"ood-0001": {"ios-token-good-0001", deliveries.PlatformIOS, deliveries.StatusSubmitted, ""},
-		"ad-00002": {"ios-token-bad-00002", deliveries.PlatformIOS, deliveries.StatusFailed, "BadDeviceToken"},
-		"en-00003": {"android-token-00003", deliveries.PlatformAndroid, deliveries.StatusErrored, "gorush: 502"},
+		"ood-0001": {"ios-token-good-0001", deliveries.PlatformIOS, deliveries.APNSSandbox, deliveries.StatusSubmitted, ""},
+		"ad-00002": {"ios-token-bad-00002", deliveries.PlatformIOS, deliveries.APNSSandbox, deliveries.StatusFailed, "BadDeviceToken"},
+		"en-00003": {"android-token-00003", deliveries.PlatformAndroid, "", deliveries.StatusErrored, "gorush: 502"},
 	} {
 		r, ok := bySuffix[suffix]
 		if !ok {
 			t.Errorf("no row with suffix %q", suffix)
 			continue
 		}
-		if r.Platform != want.platform || r.Status != want.status || r.ErrorMessage != want.msg || r.TokenHash != deliveries.TokenHash(want.token) {
+		if r.Platform != want.platform || r.APNSEnvironment != want.environment ||
+			r.Status != want.status || r.ErrorMessage != want.msg || r.TokenHash != deliveries.TokenHash(want.token) {
 			t.Errorf("row %s = %+v, want %+v", suffix, r, want)
 		}
 	}
@@ -756,7 +761,8 @@ func (s funcBatchSender) SendBatch(ctx context.Context, n push.Notification, not
 }
 
 func TestDispatcherCancellationSkipsRecordAttempt(t *testing.T) {
-	t.Run("SendBatch canceled skips RecordAttempt", func(t *testing.T) {
+	enqueue := func(t *testing.T) (fixture, alertpush.Push) {
+		t.Helper()
 		f := newFixture(t)
 		a := f.alert(t, true, false)
 		f.register(t, "tok", false)
@@ -764,7 +770,11 @@ func TestDispatcherCancellationSkipsRecordAttempt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		return f, p
+	}
 
+	t.Run("SendBatch canceled skips RecordAttempt", func(t *testing.T) {
+		f, p := enqueue(t)
 		ctx, cancel := context.WithCancelCause(context.Background())
 		defer cancel(nil)
 		sigterm := errors.New("terminated signal received")
@@ -788,13 +798,7 @@ func TestDispatcherCancellationSkipsRecordAttempt(t *testing.T) {
 	})
 
 	t.Run("AdvanceCursor canceled skips RecordAttempt", func(t *testing.T) {
-		f := newFixture(t)
-		a := f.alert(t, true, false)
-		f.register(t, "tok", false)
-		if _, err := f.enq.Enqueue(context.Background(), a.ID, alertpush.AudienceAll, nil, base); err != nil {
-			t.Fatal(err)
-		}
-
+		f, _ := enqueue(t)
 		now := base
 		spy := &attemptSpyRepo{Repository: f.store.AlertPushes(), advErr: context.Canceled}
 		d := newDispatcher(f, &fakeSender{}, &now)
@@ -808,14 +812,7 @@ func TestDispatcherCancellationSkipsRecordAttempt(t *testing.T) {
 	})
 
 	t.Run("DeadlineExceeded still calls RecordAttempt", func(t *testing.T) {
-		f := newFixture(t)
-		a := f.alert(t, true, false)
-		f.register(t, "tok", false)
-		p, err := f.enq.Enqueue(context.Background(), a.ID, alertpush.AudienceAll, nil, base)
-		if err != nil {
-			t.Fatal(err)
-		}
-
+		f, p := enqueue(t)
 		now := base
 		spy := &attemptSpyRepo{Repository: f.store.AlertPushes()}
 		d := newDispatcher(f, funcBatchSender{fn: func(context.Context, push.Notification, string) (push.BatchResult, error) {

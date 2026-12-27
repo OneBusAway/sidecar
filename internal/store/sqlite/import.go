@@ -30,22 +30,11 @@ var ErrRegionMissing = errors.New("sqlite: import: region not found; sync the re
 // it is an error naming the row instead.
 var ErrImportConflict = errors.New("sqlite: import: id already belongs to another row")
 
-// ValidateImport runs every check Import runs before it writes anything:
-// the document's own invariants, the derivations that can fail (enum
-// names, question content, answer shape, time windows), and the region's
-// presence. `sidecar-admin import --dry-run` reports through this so a
-// clean dry run means the real import will not stop on validation.
+// ValidateImport exercises the import in a rollback-only transaction. This
+// checks existing rows and database constraints without committing changes.
 func (s *Store) ValidateImport(ctx context.Context, doc *export.Document, now time.Time) error {
-	if _, err := prepareImport(doc, now); err != nil {
-		return err
-	}
-	if _, err := s.q.GetRegion(ctx, doc.RegionID); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("%w (region %d)", ErrRegionMissing, doc.RegionID)
-		}
-		return fmt.Errorf("sqlite: import: region %d: %w", doc.RegionID, err)
-	}
-	return nil
+	_, err := s.importDocument(ctx, doc, now, true)
+	return err
 }
 
 // Import loads one export document in a single transaction. Rows are
@@ -63,6 +52,10 @@ func (s *Store) ValidateImport(ctx context.Context, doc *export.Document, now ti
 // re-validated with the domain packages' own rules. Locales are stored raw,
 // as the registration API stores them.
 func (s *Store) Import(ctx context.Context, doc *export.Document, now time.Time) (export.Summary, error) {
+	return s.importDocument(ctx, doc, now, false)
+}
+
+func (s *Store) importDocument(ctx context.Context, doc *export.Document, now time.Time, dryRun bool) (export.Summary, error) {
 	var sum export.Summary
 	prepared, err := prepareImport(doc, now)
 	if err != nil {
@@ -92,6 +85,9 @@ func (s *Store) Import(ctx context.Context, doc *export.Document, now time.Time)
 		if err := step(doc); err != nil {
 			return sum, err
 		}
+	}
+	if dryRun {
+		return sum, tx.Rollback()
 	}
 	if err := tx.Commit(); err != nil {
 		return sum, fmt.Errorf("sqlite: import: commit: %w", err)
@@ -485,11 +481,11 @@ func (p *preparedImport) prepareSurveys(doc *export.Document) error {
 			if err := surveys.ValidateRequireStopID(sv.RequireStopIDInResponse, sv.ShowOnStops, sv.ShowOnMap); err != nil {
 				return fmt.Errorf("export: survey %d: %w", sv.ID, err)
 			}
-			stops, err := listToNull(sv.VisibleStopList)
+			stops, err := listToNull(surveys.NormalizeList(sv.VisibleStopList))
 			if err != nil {
 				return fmt.Errorf("export: survey %d: %w", sv.ID, err)
 			}
-			routes, err := listToNull(sv.VisibleRouteList)
+			routes, err := listToNull(surveys.NormalizeList(sv.VisibleRouteList))
 			if err != nil {
 				return fmt.Errorf("export: survey %d: %w", sv.ID, err)
 			}

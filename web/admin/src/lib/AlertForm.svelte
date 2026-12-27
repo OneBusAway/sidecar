@@ -26,7 +26,11 @@
 		 * values and the resolved zone keeps both sides exactly typed instead
 		 * of pushing a union through here and narrowing it again at the far end.
 		 */
-		onsubmit: (values: AlertFormValues, timezone: string) => Promise<void>;
+		onsubmit: (
+			values: AlertFormValues,
+			timezone: string,
+			initialValues: AlertFormValues,
+		) => Promise<void>;
 	}
 
 	let { region, initial, submitLabel, onsubmit }: Props = $props();
@@ -38,13 +42,10 @@
 	// re-deriving it from `initial` would throw away whatever the operator had
 	// typed the moment anything upstream refetched. Callers that DO want a
 	// fresh buffer remount the component (see the edit page's {#key}).
-	let values = $state<AlertFormValues>(
-		untrack(() =>
-			initial
-				? formValuesFromAlert(initial, region.timezone)
-				: blankFormValues(),
-		),
+	const initialValues = untrack(() =>
+		initial ? formValuesFromAlert(initial, region.timezone) : blankFormValues(),
 	);
+	let values = $state<AlertFormValues>({ ...initialValues });
 	let error = $state('');
 	let busy = $state(false);
 
@@ -54,12 +55,17 @@
 	// zone someone chose.
 	const zone = $derived(region.timezone);
 
+	export function hasUnsavedChanges(): boolean {
+		const fields = Object.keys(initialValues) as (keyof AlertFormValues)[];
+		return fields.some((field) => values[field] !== initialValues[field]);
+	}
+
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		busy = true;
 		error = '';
 		try {
-			await onsubmit(values, zone);
+			await onsubmit(values, zone, initialValues);
 		} catch (err) {
 			// The server's message is the UX copy: it names the valid enum
 			// values, the explicit-offset requirement, and which region needs a

@@ -53,6 +53,23 @@ export interface Alert {
 	created_at: string;
 	updated_at: string;
 	translations: Translation[];
+	feed_preview?: AlertFeedPreview;
+}
+
+interface FeedText {
+	translation: { language: string; text: string }[];
+}
+
+/** Protobuf JSON for one saved alert as rendered in the rider feed. */
+export interface AlertFeedPreview {
+	entity: {
+		alert: {
+			activePeriod: { start: string; end: string }[];
+			informedEntity: { agencyId: string }[];
+			headerText: FeedText;
+			descriptionText?: FeedText;
+		};
+	}[];
 }
 
 export type KeyStatus = 'region' | 'default' | 'none';
@@ -169,6 +186,8 @@ export interface AudienceCount {
 export interface PushAudience {
 	all: AudienceCount;
 	test: AudienceCount;
+	/** The default copy when the caller requests include=messages. */
+	messages?: Record<string, PushMessage>;
 	/**
 	 * True for a test alert, which can only ever go to test devices. The SPA
 	 * hides the audience choice rather than offering one the API would reject.

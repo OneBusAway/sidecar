@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -139,6 +140,123 @@ func TestAdminCreatePushQueuesAndWakes(t *testing.T) {
 
 	if f.waker.calls != 1 {
 		t.Errorf("Wake calls = %d, want 1", f.waker.calls)
+	}
+}
+
+func TestAdminPushAudiencePreviewsTheCopyQueuedForDelivery(t *testing.T) {
+	t.Parallel()
+	f := newAdminFixture(t)
+	id := f.seedPublishedAlert(t, regionPuget, false)
+	f.seedRegistration(t, regionPuget, "tok-1", false)
+	ctx := t.Context()
+	if err := f.store.Alerts().UpsertTranslation(ctx, id, alerts.Translation{
+		Language: "es", Field: alerts.FieldHeader, Text: "Desvío de la ruta 40",
+		SourceSHA256: alerts.SourceHash("Route 40 detour"),
+	}, testNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.Alerts().UpsertTranslation(ctx, id, alerts.Translation{
+		Language: "fr", Field: alerts.FieldHeader, Text: "Ancien détour",
+		SourceSHA256: alerts.SourceHash("Previous route 40 detour"),
+	}, testNow); err != nil {
+		t.Fatal(err)
+	}
+
+	path := fmt.Sprintf("/api/admin/v1/regions/%d/alerts/%d/push_audience", regionPuget, id)
+	plain := object(t, f.do(http.MethodGet, path, ""), http.StatusOK)
+	if _, ok := plain["messages"]; ok {
+		t.Fatal("the default audience response includes preview messages")
+	}
+	preview := object(t, f.do(http.MethodGet, path+"?include=messages", ""), http.StatusOK)
+	messages, ok := preview["messages"].(map[string]any)
+	if !ok || len(messages) != 2 || messages["es"] == nil || messages["en"] == nil {
+		t.Fatalf("preview messages = %v, want English and Spanish only", preview["messages"])
+	}
+	if f.waker.calls != 0 {
+		t.Fatalf("preview woke the dispatcher %d times", f.waker.calls)
+	}
+	queued := object(t, f.do(http.MethodPost, pushesPath(regionPuget, id), `{}`), http.StatusAccepted)
+	if !reflect.DeepEqual(messages, queued["messages"]) {
+		t.Errorf("preview = %v, queued messages = %v", messages, queued["messages"])
+	}
+}
+
+func TestAdminPushAudienceCountsEffectiveCopyLanguages(t *testing.T) {
+	t.Parallel()
+	f := newAdminFixture(t)
+	id := f.seedPublishedAlert(t, regionPuget, false)
+	seedAudienceLanguages(t, f, id)
+	path := fmt.Sprintf("/api/admin/v1/regions/%d/alerts/%d/push_audience", regionPuget, id)
+
+	plain := object(t, f.do(http.MethodGet, path, ""), http.StatusOK)
+	report := object(t, f.do(http.MethodGet, path+"?include=languages", ""), http.StatusOK)
+	if _, exists := plain["by_language"]; exists {
+		t.Errorf("default audience response contains a language breakdown: %v", plain)
+	}
+	for _, key := range []string{"all", "test", "forced_test"} {
+		if !reflect.DeepEqual(report[key], plain[key]) {
+			t.Errorf("audience %s = %v; want unchanged %v", key, report[key], plain[key])
+		}
+	}
+	counts, ok := report["by_language"].(map[string]any)
+	if !ok {
+		t.Fatalf("by_language = %v, want effective-language counts", report["by_language"])
+	}
+	want := map[string]any{
+		"en": map[string]any{"all": float64(2), "test": float64(1)},
+		"es": map[string]any{"all": float64(2), "test": float64(1)},
+		"pt": map[string]any{"all": float64(1), "test": float64(0)},
+	}
+	if !reflect.DeepEqual(counts, want) {
+		t.Errorf("by_language = %v, want %v", counts, want)
+	}
+	combined := object(t, f.do(http.MethodGet, path+"?include=messages&include=languages", ""), http.StatusOK)
+	messages, ok := combined["messages"].(map[string]any)
+	if !ok || len(messages) != len(want) {
+		t.Errorf("combined report messages = %v, want the same three languages as the counts", combined["messages"])
+	}
+	if !reflect.DeepEqual(combined["by_language"], want) {
+		t.Errorf("combined report counts = %v, want %v", combined["by_language"], want)
+	}
+	if f.waker.calls != 0 {
+		t.Errorf("reading an audience preview woke the dispatcher %d times", f.waker.calls)
+	}
+}
+
+func seedAudienceLanguages(t *testing.T, f *adminFixture, id int64) {
+	t.Helper()
+	for _, row := range []struct{ language, text, source string }{
+		{"es", "Desvío en la ruta 40", "Route 40 detour"},
+		{"pt", "Desvio na linha 40", "Route 40 detour"},
+		{"fr", "Ancien détour", "Previous route 40 detour"},
+	} {
+		err := f.store.Alerts().UpsertTranslation(t.Context(), id, alerts.Translation{
+			Language: row.language, Field: alerts.FieldHeader, Text: row.text,
+			SourceSHA256: alerts.SourceHash(row.source),
+		}, testNow)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, row := range []struct {
+		region           int64
+		locale, platform string
+		test             bool
+	}{
+		{regionPuget, "es-MX", "ios", true},
+		{regionPuget, "es", "android", false},
+		{regionPuget, "pt-BR", "ios", false},
+		{regionPuget, "fr-CA", "android", true},
+		{regionPuget, "", "ios", false},
+		{regionTampa, "es", "ios", true},
+	} {
+		err := f.store.PushRegs().Upsert(t.Context(), pushreg.Upsert{
+			RegionID: row.region, Token: fmt.Sprintf("push-%d-%s", row.region, row.locale),
+			OperatingSystem: row.platform, Locale: &row.locale, TestDevice: &row.test,
+		}, testNow)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -587,6 +705,9 @@ func (failingPushRegs) CountAudience(context.Context, int64, bool) (pushreg.Audi
 func (failingPushRegs) CountAudiences(context.Context, int64) (pushreg.AudienceCounts, error) {
 	return pushreg.AudienceCounts{}, errStoreBroken
 }
+func (failingPushRegs) CountAudienceLocaleGroups(context.Context, int64) ([]pushreg.AudienceLocaleGroup, error) {
+	return nil, errStoreBroken
+}
 func (failingPushRegs) ListTestDevicesWithCount(context.Context, int64, int, int) ([]pushreg.Registration, int64, error) {
 	return nil, 0, errStoreBroken
 }
@@ -762,4 +883,8 @@ func TestAdminCreatePush_Cooldown(t *testing.T) {
 		t.Errorf("409 body = %s, want the cooldown reason", body)
 	}
 	f.assertStatus(t, http.MethodPost, pushesPath(regionPuget, id), `{"audience":"test"}`, http.StatusAccepted, "test push right after")
+}
+
+func (failingPushRegs) Activity(context.Context, int64, time.Time) (pushreg.Activity, error) {
+	return pushreg.Activity{}, errStoreBroken
 }

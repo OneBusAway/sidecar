@@ -66,6 +66,14 @@ func NewService(provider Provider, c *cache.Cache[Snapshot]) *Service {
 	return &Service{provider: provider, cache: c}
 }
 
+// CacheStats reports the configured weather provider's process-local cache.
+func (s *Service) CacheStats() (cache.Stats, bool) {
+	if s.provider == nil {
+		return cache.Stats{}, false
+	}
+	return s.cache.Stats(), true
+}
+
 // ErrNoProvider means the process has no weather provider key configured.
 var ErrNoProvider = errors.New("weather: no provider configured")
 

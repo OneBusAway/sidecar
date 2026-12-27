@@ -12,16 +12,21 @@ import (
 
 const gatewayUptime = `-- name: GatewayUptime :one
 SELECT CAST(COALESCE(SUM(CASE WHEN up THEN 1 ELSE 0 END), 0) AS INTEGER) AS up_count, COUNT(*) AS total
-FROM gateway_probes WHERE checked_at >= ?1
+FROM gateway_probes WHERE checked_at >= ?1 AND checked_at <= ?2
 `
+
+type GatewayUptimeParams struct {
+	Since   int64
+	Through int64
+}
 
 type GatewayUptimeRow struct {
 	UpCount int64
 	Total   int64
 }
 
-func (q *Queries) GatewayUptime(ctx context.Context, since int64) (GatewayUptimeRow, error) {
-	row := q.db.QueryRowContext(ctx, gatewayUptime, since)
+func (q *Queries) GatewayUptime(ctx context.Context, arg GatewayUptimeParams) (GatewayUptimeRow, error) {
+	row := q.db.QueryRowContext(ctx, gatewayUptime, arg.Since, arg.Through)
 	var i GatewayUptimeRow
 	err := row.Scan(&i.UpCount, &i.Total)
 	return i, err
@@ -62,11 +67,11 @@ func (q *Queries) InsertGatewayProbe(ctx context.Context, arg InsertGatewayProbe
 }
 
 const latestGatewayProbe = `-- name: LatestGatewayProbe :one
-SELECT id, checked_at, up, busy_workers, queue_usage, ios_success, ios_error, android_success, android_error FROM gateway_probes ORDER BY checked_at DESC, id DESC LIMIT 1
+SELECT id, checked_at, up, busy_workers, queue_usage, ios_success, ios_error, android_success, android_error FROM gateway_probes WHERE checked_at <= ?1 ORDER BY checked_at DESC, id DESC LIMIT 1
 `
 
-func (q *Queries) LatestGatewayProbe(ctx context.Context) (GatewayProbe, error) {
-	row := q.db.QueryRowContext(ctx, latestGatewayProbe)
+func (q *Queries) LatestGatewayProbe(ctx context.Context, through int64) (GatewayProbe, error) {
+	row := q.db.QueryRowContext(ctx, latestGatewayProbe, through)
 	var i GatewayProbe
 	err := row.Scan(
 		&i.ID,

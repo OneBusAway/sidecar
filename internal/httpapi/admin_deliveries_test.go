@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +26,125 @@ func delivery(region int64, kind deliveries.Kind, platform deliveries.Platform, 
 }
 
 func instantParam(t time.Time) string { return url.QueryEscape(formatInstant(t)) }
+
+func TestAdminDeliveriesCSVExportsFilteredRowsAcrossPages(t *testing.T) {
+	t.Parallel()
+	f := newFullAdminFixture(t)
+	const matching = 205
+	rows := make([]deliveries.Delivery, 0, matching+3)
+	for i := range matching {
+		rows = append(rows, delivery(regionPuget, deliveries.KindAlarm, deliveries.PlatformIOS,
+			deliveries.StatusFailed, "-routing failure", fmt.Sprintf("token%03d", i)))
+	}
+	rows = append(rows,
+		delivery(regionTampa, deliveries.KindAlarm, deliveries.PlatformIOS, deliveries.StatusFailed, "-routing failure", "foreign"),
+		delivery(regionPuget, deliveries.KindAlarm, deliveries.PlatformAndroid, deliveries.StatusFailed, "-routing failure", "android"),
+		delivery(regionPuget, deliveries.KindAlarm, deliveries.PlatformIOS, deliveries.StatusSubmitted, "-routing failure", "submitted"),
+	)
+	f.seedDeliveries(t, testNow, rows...)
+	earlier := testNow.Add(-time.Minute)
+	f.seedDeliveries(t, earlier, delivery(regionPuget, deliveries.KindAlarm,
+		deliveries.PlatformIOS, deliveries.StatusErrored, "-routing failure", "earlier"))
+	f.seedDeliveries(t, testNow.Add(time.Minute), delivery(regionPuget, deliveries.KindAlarm,
+		deliveries.PlatformIOS, deliveries.StatusErrored, "-routing failure", "later"))
+
+	request := "/api/admin/v1/regions/1/push_deliveries.csv?status=undelivered&platform=ios&kind=alarm&q=routing&until=" + instantParam(testNow)
+	response := f.do(http.MethodGet, request, "")
+	got := csvRows(t, response)
+	if len(got) != matching+2 {
+		t.Fatalf("CSV rows = %d, want %d including header", len(got), matching+2)
+	}
+	wantHeader := "id,kind,platform,status,error_message,token_suffix,alert_push_id,created_at"
+	if strings.Join(got[0], ",") != wantHeader {
+		t.Fatalf("CSV header = %v, want %s", got[0], wantHeader)
+	}
+	for i, row := range got[1 : matching+1] {
+		if row[4] != "'-routing failure" || row[5] != fmt.Sprintf("token%03d", matching-1-i) || row[7] != formatInstant(testNow) {
+			t.Fatalf("unexpected delivery at row %d: %v", i+1, row)
+		}
+	}
+	last := got[len(got)-1]
+	if last[5] != "earlier" || last[7] != formatInstant(earlier) {
+		t.Errorf("earliest delivery should be last, got %v", last)
+	}
+}
+
+func TestAdminDeliveries_SandboxFilterPreservesHistoricalRows(t *testing.T) {
+	t.Parallel()
+	f := newFullAdminFixture(t)
+	f.seedDeliveries(t, testNow, delivery(regionPuget, deliveries.KindAlarm, deliveries.PlatformIOS,
+		deliveries.StatusSubmitted, "", "old-ios"))
+	f.seedDeliveries(t, testNow, delivery(regionPuget, deliveries.KindAlarm, deliveries.PlatformAndroid,
+		deliveries.StatusSubmitted, "", "android"))
+
+	path := "/api/admin/v1/regions/1/push_deliveries"
+	unfiltered := array(t, f.do(http.MethodGet, path, ""), http.StatusOK)
+	if len(unfiltered) != 2 {
+		t.Fatalf("historical rows disappeared from unfiltered view: %v", unfiltered)
+	}
+	filtered := array(t, f.do(http.MethodGet, path+"?apns_environment=production", ""), http.StatusOK)
+	if len(filtered) != 0 {
+		t.Errorf("production filter returned deliveries with no known APNs environment: %v", filtered)
+	}
+	summary := object(t, f.do(http.MethodGet, path+"/summary?apns_environment=sandbox", ""), http.StatusOK)
+	overview, _ := summary["overview"].(map[string]any)
+	if got := num(t, overview, "attempts"); got != 0 {
+		t.Errorf("sandbox summary counted %v historical or Android deliveries", got)
+	}
+	for _, endpoint := range []string{path, path + "/summary"} {
+		if rec := f.do(http.MethodGet, endpoint+"?apns_environment=unknown", ""); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s with invalid APNs environment returned %d, want 400", endpoint, rec.Code)
+		}
+	}
+}
+
+func TestAdminDeliveries_SeparatesAPNSEnvironments(t *testing.T) {
+	t.Parallel()
+	f := newFullAdminFixture(t)
+	production := delivery(regionPuget, deliveries.KindLiveActivityUpdate, deliveries.PlatformIOS,
+		deliveries.StatusSubmitted, "", "production")
+	production.APNSEnvironment = deliveries.APNSProduction
+	sandbox := delivery(regionPuget, deliveries.KindLiveActivityUpdate, deliveries.PlatformIOS,
+		deliveries.StatusFailed, "BadDeviceToken", "sandbox")
+	sandbox.APNSEnvironment = deliveries.APNSSandbox
+	foreign := sandbox
+	foreign.RegionID = regionTampa
+	f.seedDeliveries(t, testNow, production, sandbox, foreign)
+
+	path := "/api/admin/v1/regions/1/push_deliveries"
+	for _, tc := range []struct {
+		env     string
+		reasons []map[string]any
+	}{
+		{env: "production", reasons: []map[string]any{}},
+		{env: "sandbox", reasons: []map[string]any{{"reason": "BadDeviceToken", "count": float64(1)}}},
+	} {
+		query := "?apns_environment=" + tc.env
+		response := f.do(http.MethodGet, path+query, "")
+		rows := array(t, response, http.StatusOK)
+		if len(rows) != 1 || rows[0]["apns_environment"] != tc.env || rows[0]["token_suffix"] != tc.env {
+			t.Fatalf("%s deliveries = %v, want only the %s attempt", tc.env, rows, tc.env)
+		}
+		if count := totalCount(t, response.Header()); count != 1 {
+			t.Errorf("%s total = %d, want 1", tc.env, count)
+		}
+		exported := csvRows(t, f.do(http.MethodGet, path+".csv"+query, ""))
+		if len(exported) != 2 || exported[1][5] != tc.env {
+			t.Errorf("%s export = %v, want one %s delivery", tc.env, exported, tc.env)
+		}
+		summary := object(t, f.do(http.MethodGet, path+"/summary"+query, ""), http.StatusOK)
+		overview, _ := summary["overview"].(map[string]any)
+		if attempts := num(t, overview, "attempts"); attempts != 1 {
+			t.Errorf("%s attempt count = %v, want 1", tc.env, attempts)
+		}
+		for _, kind := range []string{"top_failure_reasons", "live_activity_failure_reasons"} {
+			reasons := objectsOf(t, summary[kind])
+			if !reflect.DeepEqual(reasons, tc.reasons) {
+				t.Errorf("%s %s = %v, want %v", tc.env, kind, reasons, tc.reasons)
+			}
+		}
+	}
+}
 
 func TestAdminDeliveries_Summary(t *testing.T) {
 	t.Parallel()

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
@@ -63,34 +64,61 @@ type adminLiveActivitiesHandler struct {
 	deps Deps
 }
 
+func liveActivityPageRequest(r *http.Request) (liveactivities.ActivePageRequest, error) {
+	limit, offset, err := offsetPage(r, liveActivityDefaultLimit, liveActivityMaxLimit)
+	if err != nil {
+		return liveactivities.ActivePageRequest{}, err
+	}
+	query := r.URL.Query()
+	request := liveactivities.ActivePageRequest{Limit: limit, Offset: offset, State: query.Get("state")}
+	switch request.State {
+	case "", "stale", "failing":
+	default:
+		return liveactivities.ActivePageRequest{}, errors.New("state must be stale or failing")
+	}
+	switch query.Get("apns_environment") {
+	case "":
+	case "sandbox":
+		sandbox := true
+		request.APNSSandbox = &sandbox
+	case "production":
+		sandbox := false
+		request.APNSSandbox = &sandbox
+	default:
+		return liveactivities.ActivePageRequest{}, errors.New("apns_environment must be sandbox or production")
+	}
+	return request, nil
+}
+
 // list handles GET /api/admin/v1/regions/{regionId}/live_activities.
 func (h *adminLiveActivitiesHandler) list(w http.ResponseWriter, r *http.Request) {
 	region, ok := mustRegion(w, r, h.deps)
 	if !ok {
 		return
 	}
-	limit, offset, err := offsetPage(r, liveActivityDefaultLimit, liveActivityMaxLimit)
+	request, err := liveActivityPageRequest(r)
 	if err != nil {
 		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
 		return
 	}
 	now := h.deps.Now()
-	snap, list, err := h.deps.LiveActivities.SnapshotWithActive(r.Context(), region.ID, now, now.Add(-liveActivityStaleAfter), limit, offset)
+	page, err := h.deps.LiveActivities.SnapshotWithActive(r.Context(), region.ID, now, now.Add(-liveActivityStaleAfter), request)
 	if err != nil {
 		serverErrorJSON(r.Context(), w, h.deps.Logger, "list live activities", err)
 		return
 	}
+	snap := page.Snapshot
 	out := liveActivitiesJSON{
 		Summary: liveActivitySummaryJSON{
 			Active: snap.Active, Stale: snap.Stale, Failing: snap.Failing,
 			Sandbox: snap.Sandbox, Production: snap.Active - snap.Sandbox,
 		},
-		Items: make([]liveActivityJSON, 0, len(list)),
+		Items: make([]liveActivityJSON, 0, len(page.Activities)),
 	}
-	for _, la := range list {
+	for _, la := range page.Activities {
 		out.Items = append(out.Items, toLiveActivityJSON(la))
 	}
-	setTotalCount(w, snap.Active)
+	setTotalCount(w, page.Matching)
 	writeJSON(w, h.deps.Logger, http.StatusOK, out)
 }
 

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -1226,6 +1227,41 @@ func TestAlertTranslateRejectsEnglish(t *testing.T) {
 	dbPath, _ := newDB(t)
 	for _, lang := range []string{"en", "EN", " en "} {
 		cliErrContains(t, dbPath, "non-English", "alert", "translate", "1", "--language", lang, "--header", "Hello")
+	}
+}
+
+// TestAlertTranslateSavesBothFieldsOrNeither makes the description write fail
+// and checks that the header written before it is not kept.
+func TestAlertTranslateSavesBothFieldsOrNeither(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dbPath, store := newDB(t)
+	seedRegion(t, store.Regions(), 1)
+	stdout, _, err := cli(t, dbPath, "alert", "create", "--region", "1", "--header", "Original", "--description", "Detour",
+		"--agency-id", "40", "--start", "2026-08-15T14:00:00Z")
+	if err != nil {
+		t.Fatalf("alert create: %v", err)
+	}
+	id := parseCreatedID(t, stdout)
+
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err = db.ExecContext(ctx, `CREATE TRIGGER fail_description BEFORE INSERT ON alert_translations WHEN NEW.field='description' BEGIN SELECT RAISE(ABORT,'simulated write failure'); END`); err != nil {
+		t.Fatalf("CREATE TRIGGER: %v", err)
+	}
+
+	cliErrContains(t, dbPath, "simulated write failure", "alert", "translate", strconv.FormatInt(id, 10),
+		"--language", "es", "--header", "Original ES", "--description", "Detalle")
+
+	got, err := store.Alerts().Get(ctx, id)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if len(got.Translations) != 0 {
+		t.Errorf("translations = %+v, want none after a failed save", got.Translations)
 	}
 }
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,47 @@ import (
 	"github.com/OneBusAway/sidecar/internal/regions"
 	"github.com/OneBusAway/sidecar/internal/surveys"
 )
+
+func TestSurveyDeleteKeepsConcurrentlySubmittedResponse(t *testing.T) {
+	dbPath, store := newDB(t)
+	seedRegion(t, store.Regions(), 1)
+	id := createSurvey(t, dbPath, createStudy(t, dbPath), `{"name":"Current rider survey"}`)
+	ctx := t.Context()
+	raw, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	writer, err := raw.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = writer.Rollback() }()
+	if _, err := writer.ExecContext(ctx, `INSERT INTO survey_responses
+		(survey_id, public_id, user_identifier, created_at, updated_at)
+		VALUES (?, 'concurrent-response', 'rider-a', 1797427800, 1797427800)`, id); err != nil {
+		t.Fatal(err)
+	}
+
+	deleted := make(chan error, 1)
+	go func() { deleted <- surveyDelete(ctx, store, []string{itoa(id)}) }()
+	select {
+	case err := <-deleted:
+		t.Fatalf("delete returned during a rider response transaction: %v", err)
+	case <-time.After(100 * time.Millisecond):
+		// An unguarded COUNT can read the old WAL snapshot while the
+		// subsequent DELETE waits for this writer to commit.
+	}
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-deleted; err == nil || !strings.Contains(err.Error(), "1 response") || !strings.Contains(err.Error(), "--force") {
+		t.Errorf("unforced delete = %v, want a refusal naming the response and --force", err)
+	}
+	if _, err := store.Surveys().GetResponse(ctx, "concurrent-response"); err != nil {
+		t.Errorf("response committed before deletion was lost: %v", err)
+	}
+}
 
 const surveyDoc = `{
   "name": "Rider satisfaction",
@@ -413,5 +455,161 @@ func TestSurveyResponsesCommand_WritesHeaderRowAndExitsZero(t *testing.T) {
 	}
 	if _, _, err := cli(t, dbPath, "survey", "responses", "999"); err == nil {
 		t.Error("unknown survey accepted")
+	}
+}
+
+func TestSurveyResponsesExportKeepsRowsWithSameCreationTimeAcrossPages(t *testing.T) {
+	t.Parallel()
+	dbPath, store := newDB(t)
+	seedRegion(t, store.Regions(), 1)
+	id := createSurvey(t, dbPath, createStudy(t, dbPath), surveyDoc)
+	ctx := context.Background()
+	s, err := store.Surveys().GetSurvey(ctx, id)
+	if err != nil {
+		t.Fatalf("read survey: %v", err)
+	}
+	const responses = exportPageSize + 1
+	for i := range responses {
+		responseID := fmt.Sprintf("response-%d", i)
+		if _, createErr := store.Surveys().CreateResponse(ctx, surveys.NewResponse{
+			SurveyID: id, PublicID: responseID, UserIdentifier: responseID,
+			Answers: []surveys.Answer{{QuestionID: s.Questions[0].ID, Answer: "Great"}},
+		}, s.CreatedAt); createErr != nil {
+			t.Fatalf("create response %d: %v", i, createErr)
+		}
+	}
+
+	stdout, _, err := cli(t, dbPath, "survey", "responses", itoa(id))
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	rows, err := csv.NewReader(strings.NewReader(stdout)).ReadAll()
+	if err != nil || len(rows) != responses+1 {
+		t.Fatalf("exported %d rows, want %d: %v", len(rows), responses+1, err)
+	}
+	for i, row := range rows[1:] {
+		if row[0] != fmt.Sprintf("response-%d", i) || row[10] != "Great" {
+			t.Fatalf("row %d: id=%q answer=%q, want response-%d with answer Great", i, row[0], row[10], i)
+		}
+	}
+}
+
+func TestSurveyEditDryRun(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dbPath, store := newDB(t)
+	seedRegion(t, store.Regions(), 1)
+	id := createSurvey(t, dbPath, createStudy(t, dbPath), surveyDoc)
+	before, err := store.Surveys().GetSurvey(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := store.Surveys().CreateResponse(ctx, surveys.NewResponse{
+		SurveyID: id, PublicID: "preview-answer", UserIdentifier: "preview-rider",
+		Answers: []surveys.Answer{{QuestionID: before.Questions[0].ID, Answer: "Great"}},
+	}, before.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	doc := surveys.DocumentFromSurvey(before)
+	doc.Name = "Revised survey"
+	doc.Questions = doc.Questions[1:]
+	doc.Questions = append(doc.Questions, surveys.QuestionDocument{Content: surveys.Content{
+		Type: surveys.TypeText, LabelText: "What could we improve?",
+	}})
+	encoded, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, _, err := cliStdin(t, strings.NewReader(string(encoded)), dbPath, "survey", "edit", itoa(id), "--file", "-", "--dry-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		fmt.Sprintf("dry run: survey %d is valid", id),
+		fmt.Sprintf("retained question IDs: [%d]", before.Questions[1].ID),
+		fmt.Sprintf("removed question IDs: [%d]", before.Questions[0].ID),
+		"new questions: 1",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("preview = %q, want %q", stdout, want)
+		}
+	}
+	after, err := store.Surveys().GetSurvey(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("preview changed survey: before=%+v after=%+v", before, after)
+	}
+	gotAnswer, err := store.Surveys().GetResponse(ctx, answer.PublicID)
+	if err != nil || !reflect.DeepEqual(gotAnswer.Answers, answer.Answers) {
+		t.Fatalf("preview changed the historical response: response=%+v err=%v", gotAnswer, err)
+	}
+	if _, _, err = cliStdin(t, strings.NewReader(string(encoded)), dbPath, "survey", "edit", itoa(id), "--file", "-"); err != nil {
+		t.Fatal(err)
+	}
+	applied, err := store.Surveys().GetSurvey(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if applied.Name != doc.Name || len(applied.Questions) != 2 ||
+		applied.Questions[0].ID != before.Questions[1].ID || applied.Questions[1].ID <= before.Questions[1].ID {
+		t.Fatalf("actual edit disagrees with preview: %+v", applied)
+	}
+}
+
+func TestSurveyEditDryRunRejectsDuplicateAndForeignQuestionIDs(t *testing.T) {
+	t.Parallel()
+
+	dbPath, store := newDB(t)
+	seedRegion(t, store.Regions(), 1)
+	studyID := createStudy(t, dbPath)
+	id := createSurvey(t, dbPath, studyID, surveyDoc)
+	otherID := createSurvey(t, dbPath, studyID, surveyDoc)
+	ctx := context.Background()
+	current, err := store.Surveys().GetSurvey(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := store.Surveys().GetSurvey(ctx, otherID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name      string
+		invalidID int64
+	}{
+		{name: "foreign", invalidID: other.Questions[0].ID},
+		{name: "duplicate", invalidID: current.Questions[0].ID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := surveys.DocumentFromSurvey(current)
+			doc.Questions[1].ID = &tc.invalidID
+			encoded, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stdout, _, err := cliStdin(t, strings.NewReader(string(encoded)), dbPath, "survey", "edit", itoa(id), "--file", "-", "--dry-run")
+			if !errors.Is(err, surveys.ErrUnknownQuestion) || stdout != "" {
+				t.Fatalf("invalid question preview = %q, err = %v", stdout, err)
+			}
+		})
+	}
+}
+
+func TestSurveyEditDryRunDoesNotCreateDatabase(t *testing.T) {
+	t.Parallel()
+
+	dbPath := filepath.Join(t.TempDir(), "missing.db")
+	_, _, err := cliStdin(t, strings.NewReader(surveyDoc), dbPath, "survey", "edit", "1", "--file", "-", "--dry-run")
+	if err == nil {
+		t.Fatal("preview unexpectedly found a survey in a missing database")
+	}
+	if _, err := os.Stat(dbPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("preview created a database file: stat error = %v", err)
 	}
 }

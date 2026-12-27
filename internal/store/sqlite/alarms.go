@@ -81,17 +81,9 @@ func checkAfterToTime(n int64) time.Time {
 	return unixToTime(n)
 }
 
-// Create maps the alarms_v1_dedupe_idx unique-constraint violation to
-// alarms.ErrDuplicate: a V1 client that re-POSTs an identical registration
-// loses the race to whichever concurrent insert won the row, and the caller
-// re-fetches that winner via FindV1 rather than minting a second alarm that
-// would fire twice. The in.APIVersion == 1 guard is belt-and-suspenders --
-// the constraint message alone already distinguishes this from the (in
-// practice unreachable) global token UNIQUE violation, which must stay a
-// plain 500.
-func (r *alarmRepo) Create(ctx context.Context, in alarms.NewAlarm, now time.Time) (alarms.Alarm, error) {
+func createAlarm(ctx context.Context, q *gen.Queries, in alarms.NewAlarm, now time.Time) (alarms.Alarm, error) {
 	ts := now.Unix()
-	row, err := r.q.CreateAlarm(ctx, gen.CreateAlarmParams{
+	row, err := q.CreateAlarm(ctx, gen.CreateAlarmParams{
 		RegionID:        in.RegionID,
 		Token:           in.Token,
 		ApiVersion:      int64(in.APIVersion),
@@ -114,6 +106,72 @@ func (r *alarmRepo) Create(ctx context.Context, in alarms.NewAlarm, now time.Tim
 		return alarms.Alarm{}, fmt.Errorf("sqlite: create alarm (region %d): %w", in.RegionID, err)
 	}
 	return alarmFromRow(row), nil
+}
+
+// Create maps the alarms_v1_dedupe_idx unique-constraint violation to
+// alarms.ErrDuplicate: a V1 client that re-POSTs an identical registration
+// loses the race to whichever concurrent insert won the row, and the caller
+// re-fetches that winner via FindV1 rather than minting a second alarm that
+// would fire twice. The in.APIVersion == 1 guard is belt-and-suspenders --
+// the constraint message alone already distinguishes this from the (in
+// practice unreachable) global token UNIQUE violation, which must stay a
+// plain 500.
+func (r *alarmRepo) Create(ctx context.Context, in alarms.NewAlarm, now time.Time) (alarms.Alarm, error) {
+	return createAlarm(ctx, r.q, in, now)
+}
+
+// CreateWithDeviceLimit atomically checks V1 idempotency and the per-device
+// alarm limit before inserting. ErrDuplicate means an identical V1 alarm
+// already exists; ErrDeviceLimit means the device has reached its limit.
+func (r *alarmRepo) CreateWithDeviceLimit(ctx context.Context, in alarms.NewAlarm, limit int64, now time.Time) (alarms.Alarm, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return alarms.Alarm{}, fmt.Errorf("sqlite: create alarm: begin tx: %w", err)
+	}
+	//nolint:errcheck // rollback after a successful commit is a documented no-op; the error is expected and safe to ignore
+	defer func() { _ = tx.Rollback() }()
+
+	q := r.q.WithTx(tx)
+
+	// Check V1 idempotency before enforcing the device limit.
+	if in.APIVersion == 1 {
+		_, err = q.FindV1Alarm(ctx, gen.FindV1AlarmParams{
+			RegionID:    in.RegionID,
+			UserPushID:  in.UserPushID,
+			TripID:      in.TripID,
+			StopID:      in.StopID,
+			ServiceDate: in.ServiceDate,
+		})
+		if err == nil {
+			return alarms.Alarm{}, alarms.ErrDuplicate
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return alarms.Alarm{}, fmt.Errorf(
+				"sqlite: find v1 alarm (region %d): %w",
+				in.RegionID, err,
+			)
+		}
+	}
+
+	count, err := q.CountAlarmsByUserPushID(ctx, in.UserPushID)
+	if err != nil {
+		return alarms.Alarm{}, fmt.Errorf("sqlite: count alarms by device: %w", err)
+	}
+
+	if count >= limit {
+		return alarms.Alarm{}, alarms.ErrDeviceLimit
+	}
+
+	alarm, err := createAlarm(ctx, q, in, now)
+	if err != nil {
+		return alarms.Alarm{}, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return alarms.Alarm{}, fmt.Errorf("sqlite: commit alarm transaction: %w", err)
+	}
+
+	return alarm, nil
 }
 
 func (r *alarmRepo) FindV1(ctx context.Context, key alarms.V1Key) (alarms.Alarm, error) {

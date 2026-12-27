@@ -117,16 +117,17 @@ type Repository interface {
 	// increment reaches MaxSnapshotAttempts, flips snapshot_status to
 	// 'unavailable' in the same UPDATE. Returns the post-increment count.
 	RecordSnapshotFailure(ctx context.Context, id int64, now time.Time) (int64, error)
-	ListForExport(ctx context.Context, regionID int64, sinceUnix int64) ([]Report, error) // created_at >= sinceUnix; 0 = all
+	ListForExport(ctx context.Context, regionID int64, window ExportWindow) ([]Report, error)
 	// ListForExportPage is one bounded page of ListForExport (SC-21): at
 	// most limit reports with id > afterID, in id order. The admin JSON list
-	// endpoint uses this directly; the CSV export pages through ExportSnapshot
-	// so counts and pages share a single read snapshot.
-	ListForExportPage(ctx context.Context, regionID, sinceUnix, afterID int64, limit int) ([]Report, error)
-	// ExportSnapshot runs fn inside a single read snapshot so per-trip report
-	// counts and every bounded page fetched through nextPage (created_at >=
-	// sinceUnix, id > afterID in id order) observe the same committed state.
-	ExportSnapshot(ctx context.Context, regionID, sinceUnix int64, fn func(counts map[TripKey]int, nextPage func(afterID int64, limit int) ([]Report, error)) error) error
+	// endpoint uses this directly; the CSV export pages through
+	// ExportWindowSnapshot so counts and pages share a single read snapshot.
+	ListForExportPage(ctx context.Context, regionID int64, window ExportWindow, afterID int64, limit int) ([]Report, error)
+	// ExportWindowSnapshot runs fn inside a single read snapshot so per-trip
+	// report counts and every bounded page fetched through nextPage (inside
+	// window, id > afterID in id order) observe the same committed state and
+	// the same window.
+	ExportWindowSnapshot(ctx context.Context, regionID int64, window ExportWindow, fn func(counts map[TripKey]int, nextPage func(afterID int64, limit int) ([]Report, error)) error) error
 	// GetByPublicID resolves one report within a region. The region is a
 	// query condition: a report in another region is ErrNotFound, never a
 	// row the caller has to remember to check.

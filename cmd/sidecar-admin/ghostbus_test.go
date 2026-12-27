@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/csv"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -80,9 +81,9 @@ func TestGhostBusExportCSV(t *testing.T) {
 	}
 
 	// --since between the two reports' created_at: only the later one
-	// exported. This exercises the CLI's own --since -> Unix() wiring,
+	// exported. This exercises the CLI's inclusive lower bound,
 	// distinct from ListForExport's own boundary semantics.
-	since := created.Add(time.Hour).Format(time.RFC3339)
+	since := created.Add(time.Millisecond).Format(time.RFC3339Nano)
 	stdoutSince, _, err := cli(t, dbPath, "ghostbus", "export", "--region", "1", "--since", since)
 	if err != nil {
 		t.Fatalf("export --since: %v", err)
@@ -95,9 +96,50 @@ func TestGhostBusExportCSV(t *testing.T) {
 		t.Fatalf("--since rows = %v, want header + the later report only", rowsSince)
 	}
 
+	end := createdLate.Format(time.RFC3339)
+	stdoutBefore, _, err := cli(t, dbPath, "ghostbus", "export", "--region", "1", "--before", end)
+	if err != nil {
+		t.Fatalf("export --before: %v", err)
+	}
+	rowsBefore, err := csv.NewReader(strings.NewReader(stdoutBefore)).ReadAll()
+	if err != nil || len(rowsBefore) != 2 || rowsBefore[1][0] != r1.PublicID {
+		t.Fatalf("--before rows = %v, %v, want header + the earlier report only", rowsBefore, err)
+	}
+
 	// Unknown region: run() must return an error mentioning the region.
 	if _, _, err := cli(t, dbPath, "ghostbus", "export", "--region", "999"); err == nil || !strings.Contains(err.Error(), "region") {
 		t.Errorf("unknown region err = %v, want an error mentioning region", err)
+	}
+}
+
+func TestGhostBusExportCountsTripReportsAcrossPages(t *testing.T) {
+	t.Parallel()
+	dbPath, store := newDB(t)
+	seedGhostBusRegion(t, store.Regions(), 1, "America/Los_Angeles")
+	created := time.Date(2026, 8, 10, 9, 0, 0, 0, time.UTC)
+	const reports = exportPageSize + 1
+	for i := range reports {
+		id := fmt.Sprintf("report-%d", i)
+		if _, err := store.GhostBus().Create(context.Background(), ghostbus.NewReport{
+			RegionID: 1, PublicID: id, UserIdentifier: id, TripIdentifier: "trip-common",
+			ServiceDate: created.UnixMilli(), WaitDurationMinutes: 10,
+		}, created); err != nil {
+			t.Fatalf("create report %d: %v", i, err)
+		}
+	}
+
+	stdout, _, err := cli(t, dbPath, "ghostbus", "export", "--region", "1")
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	rows, err := csv.NewReader(strings.NewReader(stdout)).ReadAll()
+	if err != nil || len(rows) != reports+1 {
+		t.Fatalf("exported %d rows, want %d: %v", len(rows), reports+1, err)
+	}
+	for i, row := range rows[1:] {
+		if row[0] != fmt.Sprintf("report-%d", i) || row[8] != fmt.Sprint(reports) {
+			t.Fatalf("row %d: id=%q count=%q, want report-%d with %d reports", i, row[0], row[8], i, reports)
+		}
 	}
 }
 
@@ -125,7 +167,7 @@ func TestGhostBusExportMissingRegionFlag(t *testing.T) {
 	dbPath, store := newDB(t)
 	seedGhostBusRegion(t, store.Regions(), 1, "America/Los_Angeles")
 
-	const wantUsage = "usage: ghostbus export --region N [--since RFC3339]"
+	const wantUsage = "usage: ghostbus export --region N [--since RFC3339] [--before RFC3339]"
 
 	if _, _, err := cli(t, dbPath, "ghostbus", "export"); err == nil || err.Error() != wantUsage {
 		t.Errorf("no flags err = %v, want %q", err, wantUsage)

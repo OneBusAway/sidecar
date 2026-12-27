@@ -21,6 +21,7 @@ import (
 const (
 	defaultDB         = "./sidecar.db"
 	defaultRegionsURL = "https://regions.onebusaway.org/regions-v3.json"
+	commandNames      = "region, alert, study, survey, ghostbus, import, migrate, sequence, user, key, principal, or backup"
 
 	// alertPushCmd names the `alert push` subcommand in its flag set and in
 	// every error it returns, so the operator sees the command they typed.
@@ -35,8 +36,9 @@ const (
 // prompt, `region set`'s --oba-api-key-stdin, and the document for `survey
 // create/edit --file -` and `import --file -`; every other command ignores it.
 //
-// Every command runs against a freshly migrated schema: like cmd/sidecar,
-// this never operates against an unknown schema. `migrate up` is still
+// Survey previews open an existing database read-only.
+// Database commands run against a freshly migrated schema. `backup check`
+// inspects replication without opening the database. `migrate up` is still
 // useful on its own for scripted, explicit use (e.g. a deploy step) even
 // though it is redundant here.
 func run(stdin io.Reader, stdout, stderr io.Writer, args []string) error {
@@ -57,10 +59,28 @@ func run(stdin io.Reader, stdout, stderr io.Writer, args []string) error {
 
 	rest := fs.Args()
 	if len(rest) == 0 {
-		return errors.New("missing command; expected region, alert, study, survey, ghostbus, import, migrate, sequence, user, key, or principal")
+		return fmt.Errorf("missing command; expected %s", commandNames)
+	}
+	cmd, cmdArgs := rest[0], rest[1:]
+	ctx := context.Background()
+	if cmd == "backup" {
+		return writeSubcommandHelp(stdout, backupCommand(ctx, stdout, *dbPath, cmdArgs))
 	}
 
-	store, err := sqlite.Open(*dbPath)
+	var edit *surveyEditOptions
+	if cmd == "survey" && len(cmdArgs) > 0 && cmdArgs[0] == "edit" {
+		options, err := parseSurveyEdit(cmdArgs[1:])
+		if err != nil {
+			return writeSubcommandHelp(stdout, err)
+		}
+		edit = &options
+	}
+	dryRun := edit != nil && edit.dryRun
+	openStore := sqlite.Open
+	if dryRun {
+		openStore = sqlite.OpenReadOnly
+	}
+	store, err := openStore(*dbPath)
 	if err != nil {
 		return fmt.Errorf("open database: %w", err)
 	}
@@ -70,21 +90,14 @@ func run(stdin io.Reader, stdout, stderr io.Writer, args []string) error {
 		}
 	}()
 
-	cmd, cmdArgs := rest[0], rest[1:]
-
-	// Every other command runs against a freshly migrated schema (see the
-	// doc comment above). `migrate status` is the one exception: it exists
-	// to report the database's real pre-migration state, so auto-migrating
-	// first would make it apply every pending migration and then report
-	// "up to date" -- the opposite of the truth, having silently mutated the
-	// schema a read-only inspection command was never supposed to touch.
-	if cmd != "migrate" || len(cmdArgs) == 0 || cmdArgs[0] != "status" {
+	// A survey preview cannot write. Migrate status must also see the
+	// original schema so it can report pending migrations.
+	if !dryRun && (cmd != "migrate" || len(cmdArgs) == 0 || cmdArgs[0] != "status") {
 		if err := store.Migrate(); err != nil {
 			return fmt.Errorf("migrate database: %w", err)
 		}
 	}
 
-	ctx := context.Background()
 	now := time.Now()
 
 	var cmdErr error
@@ -96,7 +109,11 @@ func run(stdin io.Reader, stdout, stderr io.Writer, args []string) error {
 	case "study":
 		cmdErr = runStudy(ctx, stdout, store, now, cmdArgs)
 	case "survey":
-		cmdErr = runSurvey(ctx, stdin, stdout, store, now, cmdArgs)
+		if edit != nil {
+			cmdErr = surveyEdit(ctx, stdin, stdout, store, now, *edit)
+		} else {
+			cmdErr = runSurvey(ctx, stdin, stdout, store, now, cmdArgs)
+		}
 	case "ghostbus":
 		cmdErr = ghostBusCmd(ctx, stdout, store, cmdArgs)
 	case "import":
@@ -112,8 +129,12 @@ func run(stdin io.Reader, stdout, stderr io.Writer, args []string) error {
 	case "principal":
 		cmdErr = runPrincipal(ctx, stdout, store, now, cmdArgs)
 	default:
-		return fmt.Errorf("unknown command %q; expected region, alert, study, survey, ghostbus, import, migrate, sequence, user, key, or principal", cmd)
+		return fmt.Errorf("unknown command %q; expected %s", cmd, commandNames)
 	}
+	return writeSubcommandHelp(stdout, cmdErr)
+}
+
+func writeSubcommandHelp(stdout io.Writer, cmdErr error) error {
 	var helpErr subcommandHelpError
 	if errors.As(cmdErr, &helpErr) {
 		_, writeErr := io.WriteString(stdout, helpErr.usage)
@@ -941,31 +962,28 @@ func alertTranslate(ctx context.Context, store *sqlite.Store, now time.Time, arg
 		return wrapAlertErr("alert translate", id, err)
 	}
 
-	if seen["header"] {
-		t := alerts.Translation{
+	var fields []alerts.Translation
+	for _, f := range []struct {
+		flag, text, source string
+		field              alerts.Field
+	}{
+		{"header", *header, current.HeaderText, alerts.FieldHeader},
+		{"description", *description, current.DescriptionText, alerts.FieldDescription},
+	} {
+		if !seen[f.flag] {
+			continue
+		}
+		fields = append(fields, alerts.Translation{
 			Language:     lang,
-			Field:        alerts.FieldHeader,
-			Text:         *header,
-			SourceSHA256: alerts.SourceHash(current.HeaderText),
+			Field:        f.field,
+			Text:         f.text,
+			SourceSHA256: alerts.SourceHash(f.source),
 			Status:       alerts.TranslationEdited,
 			TranslatedAt: &now,
-		}
-		if upsertErr := store.Alerts().UpsertTranslation(ctx, id, t, now); upsertErr != nil {
-			return fmt.Errorf("alert translate: header: %w", upsertErr)
-		}
+		})
 	}
-	if seen["description"] {
-		t := alerts.Translation{
-			Language:     lang,
-			Field:        alerts.FieldDescription,
-			Text:         *description,
-			SourceSHA256: alerts.SourceHash(current.DescriptionText),
-			Status:       alerts.TranslationEdited,
-			TranslatedAt: &now,
-		}
-		if upsertErr := store.Alerts().UpsertTranslation(ctx, id, t, now); upsertErr != nil {
-			return fmt.Errorf("alert translate: description: %w", upsertErr)
-		}
+	if err := store.Alerts().UpsertTranslations(ctx, id, fields, now); err != nil {
+		return fmt.Errorf("alert translate: %w", err)
 	}
 	return nil
 }

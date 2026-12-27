@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,15 +70,11 @@ func (r *fakeSnapRepo) RecordSnapshotFailure(_ context.Context, id int64, _ time
 	return r.failureReturn, r.failureErr
 }
 
-func (r *fakeSnapRepo) ListForExport(context.Context, int64, int64) ([]Report, error) {
+func (r *fakeSnapRepo) ListForExport(context.Context, int64, ExportWindow) ([]Report, error) {
 	panic("not used by the scheduler")
 }
 
-func (r *fakeSnapRepo) ListForExportPage(context.Context, int64, int64, int64, int) ([]Report, error) {
-	panic("not used by the scheduler")
-}
-
-func (r *fakeSnapRepo) ExportSnapshot(context.Context, int64, int64, func(map[TripKey]int, func(int64, int) ([]Report, error)) error) error {
+func (r *fakeSnapRepo) ListForExportPage(context.Context, int64, ExportWindow, int64, int) ([]Report, error) {
 	panic("not used by the scheduler")
 }
 
@@ -354,11 +352,77 @@ func TestSnapshotSchedulerPassesReportIdentity(t *testing.T) {
 	want := obaapi.TripDetailsQuery{
 		TripID:      rep.TripIdentifier,
 		ServiceDate: rep.ServiceDate,
+		VehicleID:   rep.VehicleIdentifier,
 		RouteID:     rep.RouteIdentifier,
 		StopID:      rep.StopIdentifier,
 	}
 	if got != want {
 		t.Errorf("query = %+v; want %+v", got, want)
+	}
+}
+
+type snapshotTransport func(*http.Request) (*http.Response, error)
+
+func (f snapshotTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestSnapshotSchedulerKeepsReportedVehicleIdentity(t *testing.T) {
+	t.Parallel()
+	const reported = "2_coach_42"
+	const other = "1_coach_42"
+	for _, tc := range []struct {
+		name, reportVehicleID string
+		upstreamIgnoresFilter bool
+		wantVehicleID         string
+	}{
+		{name: "two vehicles on the same trip", reportVehicleID: reported, wantVehicleID: reported},
+		{name: "upstream ignores vehicle filter", reportVehicleID: reported, upstreamIgnoresFilter: true},
+		{name: "report does not identify a vehicle", wantVehicleID: other},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			report := snapFixture(42, snapTestRegionID)
+			report.VehicleIdentifier = tc.reportVehicleID
+			repo := &fakeSnapRepo{reports: []Report{report}}
+			region := snapTestRegion
+			region.OBABaseURL = "https://oba.example/"
+			client := &http.Client{Transport: snapshotTransport(func(req *http.Request) (*http.Response, error) {
+				filter := req.URL.Query().Get("vehicleId")
+				if filter != tc.reportVehicleID {
+					t.Errorf("vehicleId = %q, want %q", filter, tc.reportVehicleID)
+				}
+				vehicle := other
+				if filter == reported && !tc.upstreamIgnoresFilter {
+					vehicle = reported
+				}
+				body := fmt.Sprintf(`{"code":200,"currentTime":1700000000000,"data":{"entry":{"tripId":%q,
+					"status":{"vehicleId":%q,"position":{"lat":47,"lon":-122}}}}}`, report.TripIdentifier, vehicle)
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})}
+			logger := slog.New(slog.DiscardHandler)
+			s := SnapshotScheduler{
+				Repo: repo, Regions: &fakeSnapRegions{fn: func(context.Context, int64) (regions.Region, error) { return region, nil }},
+				OBA: obaapi.New("test-key", client, logger), Logger: logger, Now: func() time.Time { return snapBase },
+			}
+
+			s.CheckAll(t.Context())
+			captured := repo.callsOf("captured")
+			if len(captured) != 1 {
+				t.Fatalf("captured %d snapshots, want 1", len(captured))
+			}
+			var snapshot struct {
+				Status map[string]any `json:"status"`
+			}
+			if err := json.Unmarshal([]byte(captured[0].snapshotJSON), &snapshot); err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantVehicleID == "" {
+				if len(snapshot.Status) != 0 {
+					t.Errorf("status = %v, want no details for a different vehicle", snapshot.Status)
+				}
+			} else if got := snapshot.Status["vehicleId"]; got != tc.wantVehicleID {
+				t.Errorf("captured vehicle = %v, want %q", got, tc.wantVehicleID)
+			}
+		})
 	}
 }
 
@@ -465,4 +529,66 @@ func TestCanceledContextUnrelatedLookupResultWritesNothing(t *testing.T) {
 			t.Errorf("repo calls = %+v, want none when sweep ctx deadline exceeded", repo.calls)
 		}
 	})
+}
+
+func TestSnapshotSchedulerSharesFreshTripLookupsWithinOneSweep(t *testing.T) {
+	first := snapFixture(1, snapTestRegionID)
+	first.VehicleIdentifier = "bus-1"
+	second, nextStop, nextVehicle := first, first, first
+	second.ID, nextStop.ID, nextVehicle.ID = 2, 3, 4
+	second.UserIdentifier = "another-rider"
+	nextStop.StopIdentifier = "another-stop"
+	nextVehicle.VehicleIdentifier = "bus-2"
+	repo := &fakeSnapRepo{reports: []Report{first, second, nextStop, nextVehicle}}
+	oba := &fakeTripDetailsSource{}
+	oba.fn = func(context.Context, regions.Region, obaapi.TripDetailsQuery) (json.RawMessage, error) {
+		return json.RawMessage(fmt.Sprintf(`{"current_time":%d}`, len(oba.queries))), nil
+	}
+	s := newSnapScheduler(repo, singleRegionFake(), oba)
+	s.CheckAll(t.Context())
+	if len(oba.queries) != 3 {
+		t.Errorf("OBA queries = %d, want 3 for distinct lookups", len(oba.queries))
+	}
+	captured := repo.callsOf("captured")
+	if len(captured) != 4 {
+		t.Fatalf("captured %d reports, want 4", len(captured))
+	}
+	if captured[0].snapshotJSON != captured[1].snapshotJSON || captured[1].snapshotJSON == captured[2].snapshotJSON || captured[2].snapshotJSON == captured[3].snapshotJSON {
+		t.Errorf("captures = %+v; only the two reports of the same visit should share an observation", captured)
+	}
+	repo.reports = []Report{first}
+	s.CheckAll(t.Context())
+	if len(oba.queries) != 4 {
+		t.Errorf("queries after second sweep = %d, want 4", len(oba.queries))
+	}
+}
+
+func TestObservationRetainsCaptureTimeAndExpiresWithinSlowSweep(t *testing.T) {
+	now := snapBase
+	oba := &fakeTripDetailsSource{fn: func(context.Context, regions.Region, obaapi.TripDetailsQuery) (json.RawMessage, error) {
+		return json.RawMessage(`{}`), nil
+	}}
+	s := &SnapshotScheduler{OBA: oba, Now: func() time.Time { return now }}
+	cache := make(map[snapshotRequest]observation)
+	lookup := func() observation {
+		t.Helper()
+		seen, err := s.lookupObservation(t.Context(), cache, snapTestRegion, "vehicle", obaapi.TripDetailsQuery{TripID: "trip"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return seen
+	}
+	first := lookup()
+	now = now.Add(SnapshotInterval / 2)
+	if second := lookup(); second.at != first.at {
+		t.Fatal("shared observation got a new capture time")
+	}
+	now = snapBase.Add(SnapshotInterval)
+	if fresh := lookup(); fresh.at != now || len(oba.queries) != 2 {
+		t.Errorf("fresh capture time = %v, calls = %d; want %v, 2", fresh.at, len(oba.queries), now)
+	}
+}
+
+func (r *fakeSnapRepo) ExportWindowSnapshot(context.Context, int64, ExportWindow, func(map[TripKey]int, func(int64, int) ([]Report, error)) error) error {
+	panic("not used by the scheduler")
 }

@@ -2,10 +2,12 @@ package httpapi
 
 import (
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -95,11 +97,17 @@ func TestAdminGhostBus_ListAndSince(t *testing.T) {
 	if len(all) != 2 {
 		t.Fatalf("got %d reports, want 2 (region 0's must not appear)", len(all))
 	}
-	since := testNow.Add(-time.Hour).UTC().Format(time.RFC3339)
+	since := testNow.Add(-48*time.Hour + time.Millisecond).UTC().Format(time.RFC3339Nano)
 	recent := array(t, f.do(http.MethodGet,
 		"/api/admin/v1/regions/1/ghost_bus_reports?since="+url.QueryEscape(since), ""), http.StatusOK)
 	if len(recent) != 1 {
 		t.Errorf("got %d reports since %s, want 1", len(recent), since)
+	}
+	atFirst := testNow.Add(-48 * time.Hour).UTC().Format(time.RFC3339)
+	exact := array(t, f.do(http.MethodGet,
+		"/api/admin/v1/regions/1/ghost_bus_reports?since="+url.QueryEscape(atFirst), ""), http.StatusOK)
+	if len(exact) != 2 {
+		t.Errorf("got %d reports at or after first report timestamp, want 2", len(exact))
 	}
 	for _, bad := range []string{"2026-08-27T00:00:00", "yesterday", "1756252800"} {
 		if rec := f.do(http.MethodGet, "/api/admin/v1/regions/1/ghost_bus_reports?since="+url.QueryEscape(bad), ""); rec.Code != http.StatusBadRequest {
@@ -267,5 +275,49 @@ func TestAdminGhostBus_CSVContract(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), "\n=cmd") || strings.Contains(rec.Body.String(), ",=cmd") {
 		t.Errorf("rider comment reached the export unguarded:\n%s", rec.Body.String())
+	}
+}
+
+func TestAdminGhostBus_ClosedExportWindow(t *testing.T) {
+	t.Parallel()
+	f := newFullAdminFixture(t)
+
+	for i, offset := range []time.Duration{-time.Second, 0, time.Second, 2 * time.Second} {
+		f.seedReportWith(t, regionPuget, string(rune('a'+i)), testNow.Add(offset), func(in *ghostbus.NewReport) {
+			in.TripIdentifier = "same-trip"
+			in.ServiceDate = testNow.UnixMilli()
+		})
+	}
+	f.seedReport(t, regionTampa, "foreign", testNow)
+	const path = "/api/admin/v1/regions/1/ghost_bus_reports"
+	bound := func(t time.Time) string { return url.QueryEscape(t.Format(time.RFC3339Nano)) }
+	parameters := "?since=" + bound(testNow) + "&before=" + bound(testNow.Add(time.Second))
+	got := array(t, f.do(http.MethodGet, path+parameters, ""), http.StatusOK)
+	if len(got) != 1 || str(t, got[0], "public_identifier") != "tok_b" {
+		t.Fatalf("closed window contains the wrong reports: %v", got)
+	}
+
+	rec := f.do(http.MethodGet, path+".csv"+parameters, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("export status = %d, body = %s", rec.Code, rec.Body)
+	}
+	lines, err := csv.NewReader(rec.Body).ReadAll()
+	if err != nil || len(lines) != 2 {
+		t.Fatalf("CSV rows = %v, error = %v", lines, err)
+	}
+	col := slices.Index(lines[0], "trip_report_count")
+	if col < 0 || lines[1][col] != "1" {
+		t.Fatalf("CSV trip count must use the same window: %v", lines[1])
+	}
+	fractional := "?before=" + bound(testNow.Add(time.Second+time.Nanosecond))
+	got = array(t, f.do(http.MethodGet, path+fractional, ""), http.StatusOK)
+	if len(got) != 3 {
+		t.Fatalf("fractional upper bound returned %d rows, want three", len(got))
+	}
+
+	for _, invalid := range []string{"?before=2026-12-26T12%3A00", "?since=" + bound(testNow) + "&before=" + bound(testNow)} {
+		if rec := f.do(http.MethodGet, path+invalid, ""); rec.Code != http.StatusBadRequest {
+			t.Errorf("invalid bounds %q returned %d", invalid, rec.Code)
+		}
 	}
 }

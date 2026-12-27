@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/OneBusAway/sidecar/internal/alertpush"
@@ -60,9 +61,11 @@ type audienceCountJSON struct {
 // the alert's own test flag overrules the audience choice, so the SPA can
 // hide a control the server would ignore.
 type audienceJSON struct {
-	All        audienceCountJSON `json:"all"`
-	Test       audienceCountJSON `json:"test"`
-	ForcedTest bool              `json:"forced_test"`
+	All        audienceCountJSON                          `json:"all"`
+	Test       audienceCountJSON                          `json:"test"`
+	ForcedTest bool                                       `json:"forced_test"`
+	Messages   alertpush.Messages                         `json:"messages,omitempty"`
+	ByLanguage map[string]alertpush.LanguageAudienceCount `json:"by_language,omitempty"`
 }
 
 // createPushRequest is the POST /alerts/{id}/pushes body. An absent audience
@@ -269,12 +272,30 @@ func (h *adminPushesHandler) audience(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	report, err := h.enqueuer().AudienceFor(r.Context(), alert.ID)
+	include := r.URL.Query()["include"]
+	includeMessages := slices.Contains(include, "messages")
+	includeLanguages := slices.Contains(include, "languages")
+	var messages alertpush.Messages
+	if includeMessages || includeLanguages {
+		messages = alertpush.BuildMessages(alert)
+	}
+	enqueuer := h.enqueuer()
+	var report alertpush.AudienceReport
+	var err error
+	if includeLanguages {
+		report, err = enqueuer.AudienceByLanguage(r.Context(), alert, messages.Catalog())
+	} else {
+		report, err = enqueuer.AudienceFor(r.Context(), alert.ID)
+	}
 	if err != nil {
 		h.storeError(r.Context(), w, "count push audience", err)
 		return
 	}
-	writeJSON(w, h.deps.Logger, http.StatusOK, toAudienceJSON(report))
+	out := toAudienceJSON(report)
+	if includeMessages {
+		out.Messages = messages
+	}
+	writeJSON(w, h.deps.Logger, http.StatusOK, out)
 }
 
 // enqueueError maps the Enqueuer's refusals onto the §2.2 status codes.
@@ -371,6 +392,7 @@ func toAudienceJSON(report alertpush.AudienceReport) audienceJSON {
 		All:        toAudienceCountJSON(report.All),
 		Test:       toAudienceCountJSON(report.Test),
 		ForcedTest: report.ForcedTest,
+		ByLanguage: report.ByLanguage,
 	}
 }
 

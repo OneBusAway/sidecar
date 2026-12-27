@@ -36,6 +36,7 @@ func deliveryFromRow(r gen.PushDelivery) deliveries.Row {
 			RegionID: r.RegionID, Kind: deliveries.Kind(r.Kind), Platform: deliveries.Platform(r.Platform),
 			Status: deliveries.Status(r.Status), ErrorMessage: r.ErrorMessage, NotifID: r.NotifID.String,
 			AlertPushID: pushID, TokenSuffix: r.TokenSuffix, TokenHash: r.TokenSha256,
+			APNSEnvironment: deliveries.APNSEnvironment(r.ApnsEnvironment),
 		},
 		CreatedAt: unixToTime(r.CreatedAt), UpdatedAt: unixToTime(r.UpdatedAt),
 	}
@@ -64,6 +65,7 @@ func (r *deliveryRepo) Record(ctx context.Context, ds []deliveries.Delivery, now
 			RegionID: d.RegionID, Kind: string(d.Kind), Platform: string(d.Platform), Status: string(d.Status),
 			ErrorMessage: d.ErrorMessage, NotifID: sql.NullString{String: d.NotifID, Valid: d.NotifID != ""},
 			AlertPushID: pushID, TokenSuffix: d.TokenSuffix, TokenSha256: d.TokenHash, CreatedAt: at.Unix(),
+			ApnsEnvironment: string(d.APNSEnvironment),
 		}); err != nil {
 			return fmt.Errorf("sqlite: record %s delivery (region %d): %w", d.Kind, d.RegionID, err)
 		}
@@ -118,13 +120,14 @@ func (r *deliveryRepo) PruneBatch(ctx context.Context, cutoff time.Time, limit i
 	return n, nil
 }
 
-func bucketsWith(ctx context.Context, q *gen.Queries, regionID int64, since, until time.Time, step time.Duration) ([]deliveries.BucketCount, error) {
+func bucketsWith(ctx context.Context, q *gen.Queries, regionID int64, since, until time.Time, step time.Duration, environment deliveries.APNSEnvironment) ([]deliveries.BucketCount, error) {
 	stepSec := int64(step / time.Second)
 	if stepSec <= 0 {
 		return nil, fmt.Errorf("sqlite: delivery buckets: step %s is under a second", step)
 	}
 	rows, err := q.PushDeliveryBuckets(ctx, gen.PushDeliveryBucketsParams{
-		Step: stepSec, RegionID: regionID, Since: since.Unix(), Until: until.Unix(),
+		Step: stepSec, RegionID: regionID, Since: deliveryStartSecond(since), Until: until.Unix(),
+		ApnsEnvironment: string(environment),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: delivery buckets (region %d): %w", regionID, err)
@@ -139,12 +142,10 @@ func bucketsWith(ctx context.Context, q *gen.Queries, regionID int64, since, unt
 	return out, nil
 }
 
-func topReasonsWith(ctx context.Context, q *gen.Queries, regionID int64, since, until time.Time, liveOnly bool, limit int) ([]deliveries.ReasonCount, error) {
-	rows, err := q.PushDeliveryTopReasons(ctx, gen.PushDeliveryTopReasonsParams{
-		RegionID: regionID, Since: since.Unix(), Until: until.Unix(), LiveOnly: liveOnly, MaxRows: int64(limit),
-	})
+func topReasonsWith(ctx context.Context, q *gen.Queries, params gen.PushDeliveryTopReasonsParams) ([]deliveries.ReasonCount, error) {
+	rows, err := q.PushDeliveryTopReasons(ctx, params)
 	if err != nil {
-		return nil, fmt.Errorf("sqlite: delivery failure reasons (region %d): %w", regionID, err)
+		return nil, fmt.Errorf("sqlite: delivery failure reasons (region %d): %w", params.RegionID, err)
 	}
 	out := make([]deliveries.ReasonCount, 0, len(rows))
 	for _, row := range rows {
@@ -155,17 +156,22 @@ func topReasonsWith(ctx context.Context, q *gen.Queries, regionID int64, since, 
 
 // SummaryInputs reads bucketed counts and both top failure-reason series from
 // one read transaction.
-func (r *deliveryRepo) SummaryInputs(ctx context.Context, regionID int64, since, until time.Time, step time.Duration, reasonLimit int) (deliveries.SummaryInputs, error) {
+func (r *deliveryRepo) SummaryInputs(ctx context.Context, regionID int64, since, until time.Time, step time.Duration, reasonLimit int, environment deliveries.APNSEnvironment) (deliveries.SummaryInputs, error) {
 	return readTx(ctx, r.db, r.q, fmt.Sprintf("delivery summary (region %d)", regionID), func(q *gen.Queries) (deliveries.SummaryInputs, error) {
-		counts, err := bucketsWith(ctx, q, regionID, since, until, step)
+		counts, err := bucketsWith(ctx, q, regionID, since, until, step, environment)
 		if err != nil {
 			return deliveries.SummaryInputs{}, err
 		}
-		reasons, err := topReasonsWith(ctx, q, regionID, since, until, false, reasonLimit)
+		params := gen.PushDeliveryTopReasonsParams{
+			RegionID: regionID, Since: deliveryStartSecond(since), Until: until.Unix(),
+			MaxRows: int64(reasonLimit), ApnsEnvironment: string(environment),
+		}
+		reasons, err := topReasonsWith(ctx, q, params)
 		if err != nil {
 			return deliveries.SummaryInputs{}, err
 		}
-		liveReasons, err := topReasonsWith(ctx, q, regionID, since, until, true, reasonLimit)
+		params.LiveOnly = true
+		liveReasons, err := topReasonsWith(ctx, q, params)
 		if err != nil {
 			return deliveries.SummaryInputs{}, err
 		}
@@ -173,11 +179,20 @@ func (r *deliveryRepo) SummaryInputs(ctx context.Context, regionID int64, since,
 	})
 }
 
+// deliveryStartSecond is the first whole second inside an inclusive window.
+func deliveryStartSecond(t time.Time) int64 {
+	second := t.Unix()
+	if t.Nanosecond() != 0 {
+		second++
+	}
+	return second
+}
+
 // filterWindow resolves a Filter's optional window to epoch bounds.
 func filterWindow(f deliveries.Filter) (since, until int64) {
 	since, until = math.MinInt64, math.MaxInt64
 	if f.Since != nil {
-		since = f.Since.Unix()
+		since = deliveryStartSecond(*f.Since)
 	}
 	if f.Until != nil {
 		until = f.Until.Unix()
@@ -185,11 +200,18 @@ func filterWindow(f deliveries.Filter) (since, until int64) {
 	return since, until
 }
 
-func listDeliveriesWith(ctx context.Context, q *gen.Queries, f deliveries.Filter, limit, offset int) ([]deliveries.Row, error) {
+func listDeliveriesWith(ctx context.Context, q *gen.Queries, f deliveries.Filter, limit, offset int, before *deliveries.Row) ([]deliveries.Row, error) {
 	since, until := filterWindow(f)
+	untilID := int64(math.MaxInt64)
+	if before != nil {
+		// This boundary came from an earlier page of the same snapshot.
+		// Delivery IDs are positive and break ties in second-resolution dates.
+		until, untilID = before.CreatedAt.Unix(), before.ID-1
+	}
 	rows, err := q.ListPushDeliveries(ctx, gen.ListPushDeliveriesParams{
 		RegionID: f.RegionID, StatusFilter: f.Status, Platform: string(f.Platform), Kind: string(f.Kind),
-		Q: f.Query, Since: since, Until: until, MaxRows: int64(limit), SkipRows: int64(offset),
+		ApnsEnvironment: string(f.APNSEnvironment),
+		Q:               f.Query, Since: since, Until: until, UntilID: untilID, MaxRows: int64(limit), SkipRows: int64(offset),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: list deliveries (region %d): %w", f.RegionID, err)
@@ -205,7 +227,8 @@ func countDeliveriesWith(ctx context.Context, q *gen.Queries, f deliveries.Filte
 	since, until := filterWindow(f)
 	n, err := q.CountPushDeliveries(ctx, gen.CountPushDeliveriesParams{
 		RegionID: f.RegionID, StatusFilter: f.Status, Platform: string(f.Platform), Kind: string(f.Kind),
-		Q: f.Query, Since: since, Until: until,
+		ApnsEnvironment: string(f.APNSEnvironment),
+		Q:               f.Query, Since: since, Until: until,
 	})
 	if err != nil {
 		return 0, fmt.Errorf("sqlite: count deliveries (region %d): %w", f.RegionID, err)
@@ -225,7 +248,7 @@ func (r *deliveryRepo) ListWithCount(ctx context.Context, f deliveries.Filter, l
 		if err != nil {
 			return res{}, err
 		}
-		rows, err := listDeliveriesWith(ctx, q, f, limit, offset)
+		rows, err := listDeliveriesWith(ctx, q, f, limit, offset, nil)
 		if err != nil {
 			return res{}, err
 		}
@@ -235,4 +258,26 @@ func (r *deliveryRepo) ListWithCount(ctx context.Context, f deliveries.Filter, l
 		return nil, 0, err
 	}
 	return got.rows, got.total, nil
+}
+
+func (r *deliveryRepo) ExportSnapshot(ctx context.Context, f deliveries.Filter, pageSize int, visit func([]deliveries.Row) error) error {
+	if pageSize < 1 {
+		return fmt.Errorf("sqlite: delivery export: invalid page size %d", pageSize)
+	}
+	return readTxErr(ctx, r.db, r.q, fmt.Sprintf("export deliveries (region %d)", f.RegionID), func(q *gen.Queries) error {
+		var before *deliveries.Row
+		for {
+			rows, err := listDeliveriesWith(ctx, q, f, pageSize, 0, before)
+			if err != nil {
+				return err
+			}
+			if err := visit(rows); err != nil {
+				return err
+			}
+			if len(rows) < pageSize {
+				return nil
+			}
+			before = &rows[len(rows)-1]
+		}
+	})
 }

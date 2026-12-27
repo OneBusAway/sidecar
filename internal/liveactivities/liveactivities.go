@@ -137,10 +137,25 @@ type Repository interface {
 	// Usage reports the counts the registration caps check (see Caps) for
 	// a registration of activityID with pushToken on stopID in regionID.
 	Usage(ctx context.Context, regionID int64, activityID, pushToken, stopID string, now time.Time) (Usage, error)
-	// SnapshotWithActive counts one region's unexpired activities (expires_at
-	// after now) paired with one offset page of those rows, newest created
-	// first, from a single consistent read snapshot.
-	SnapshotWithActive(ctx context.Context, regionID int64, now, staleBefore time.Time, limit, offset int) (Snapshot, []LiveActivity, error)
+	// SnapshotWithActive returns a regional summary, the total matching the
+	// requested filters, and one newest-first page from one read snapshot.
+	SnapshotWithActive(ctx context.Context, regionID int64, now, staleBefore time.Time, request ActivePageRequest) (ActivePage, error)
+}
+
+// ActivePageRequest limits the page of unexpired rows in the admin snapshot.
+// A nil APNSSandbox or empty State selects all values for that filter.
+type ActivePageRequest struct {
+	Limit       int
+	Offset      int
+	State       string
+	APNSSandbox *bool
+}
+
+// ActivePage separates the complete regional summary from the filtered page.
+type ActivePage struct {
+	Snapshot   Snapshot
+	Activities []LiveActivity
+	Matching   int64
 }
 
 // Snapshot is one region's live subscriptions right now: Active unexpired
