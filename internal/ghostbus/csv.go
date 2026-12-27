@@ -25,14 +25,13 @@ var ghostBusHeader = []string{
 	"snapshot_trip_phase", "snapshot_json",
 }
 
-// csvSnapshot is the subset of the stored snapshot document the CSV
-// renders. Pointer fields because absent-vs-zero matters: a defaulted zero
-// coordinate is Null Island, and a distance computed from it is garbage.
-type csvSnapshot struct {
+// exportSnapshot holds the stored snapshot fields read by report exports.
+// Pointers distinguish absent coordinates from a real zero.
+type exportSnapshot struct {
 	Status struct {
-		Phase             string     `json:"phase"`
-		LastKnownLocation *csvLatLon `json:"lastKnownLocation"`
-		Position          *csvLatLon `json:"position"`
+		Phase             string        `json:"phase"`
+		LastKnownLocation *exportLatLon `json:"lastKnownLocation"`
+		Position          *exportLatLon `json:"position"`
 	} `json:"status"`
 	Display struct {
 		RouteShortName string   `json:"route_short_name"`
@@ -43,7 +42,7 @@ type csvSnapshot struct {
 	} `json:"display"`
 }
 
-type csvLatLon struct {
+type exportLatLon struct {
 	Lat *float64 `json:"lat"`
 	Lon *float64 `json:"lon"`
 }
@@ -115,17 +114,18 @@ func writeReports(w io.Writer, loc *time.Location, tripCounts map[[2]any]int, pa
 	return cw.Error()
 }
 
-func reportRow(r Report, loc *time.Location, tripCounts map[[2]any]int) []string {
-	var snap csvSnapshot
-	if r.SnapshotJSON != "" {
-		// A malformed or unrecognized snapshot document degrades to blank
-		// derived columns, not a failed export -- the raw snapshot_json
-		// column still carries the original document for inspection.
-		if err := json.Unmarshal([]byte(r.SnapshotJSON), &snap); err != nil {
-			snap = csvSnapshot{}
+func readExportSnapshot(raw string) exportSnapshot {
+	var snapshot exportSnapshot
+	if raw != "" {
+		if err := json.Unmarshal([]byte(raw), &snapshot); err != nil {
+			return exportSnapshot{}
 		}
 	}
+	return snapshot
+}
 
+func reportRow(r Report, loc *time.Location, tripCounts map[[2]any]int) []string {
+	snap := readExportSnapshot(r.SnapshotJSON)
 	vehLat, vehLon := vehiclePosition(snap)
 	distance := ""
 	if vehLat != nil && vehLon != nil && snap.Display.StopLat != nil && snap.Display.StopLon != nil {
@@ -176,8 +176,8 @@ func reportRow(r Report, loc *time.Location, tripCounts map[[2]any]int) []string
 // within WGS84 bounds, so a partial or out-of-range lastKnownLocation falls
 // back to position rather than shadowing it (returning nil, nil if neither is
 // valid). Explicit zero coordinates are kept; either axis is a real location.
-func vehiclePosition(snap csvSnapshot) (lat, lon *float64) {
-	for _, p := range []*csvLatLon{snap.Status.LastKnownLocation, snap.Status.Position} {
+func vehiclePosition(snap exportSnapshot) (lat, lon *float64) {
+	for _, p := range []*exportLatLon{snap.Status.LastKnownLocation, snap.Status.Position} {
 		if p != nil && p.Lat != nil && p.Lon != nil && validWGS84(*p.Lat, *p.Lon) {
 			return p.Lat, p.Lon
 		}

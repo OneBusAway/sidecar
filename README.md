@@ -709,6 +709,12 @@ apostrophe when a cell would otherwise open with `=`, `+`, `-`, `@`, a tab,
 or a carriage return (or a full-width/small-form variant, after any leading
 whitespace or control characters).
 
+Use `ghostbus export --region 1 --format geojson > reports.geojson` to
+map reports by their captured stop coordinates. Each feature includes its
+trip, route, stop, report time and the report count for its trip instance.
+Reports without valid stop coordinates use a null geometry.
+[GeoJSON format](https://www.rfc-editor.org/rfc/rfc7946.html#section-3.2)
+
 ## Live Activities
 
 iOS Lock Screen widgets showing the next departures for one bookmarked route +

@@ -32,7 +32,7 @@ func TestVehiclePositionEmptyLastKnownLocationFallsBackToPosition(t *testing.T) 
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var snap csvSnapshot
+			var snap exportSnapshot
 			if err := json.Unmarshal([]byte(tc.json), &snap); err != nil {
 				t.Fatal(err)
 			}

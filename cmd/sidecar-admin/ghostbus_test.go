@@ -164,22 +164,23 @@ func TestGhostBusExportRejectsNaiveSince(t *testing.T) {
 // through to the store.
 func TestGhostBusExportMissingRegionFlag(t *testing.T) {
 	t.Parallel()
+	const formatUsage = " [--format csv|geojson]"
 	dbPath, store := newDB(t)
 	seedGhostBusRegion(t, store.Regions(), 1, "America/Los_Angeles")
 
 	const wantUsage = "usage: ghostbus export --region N [--since RFC3339] [--before RFC3339]"
 
-	if _, _, err := cli(t, dbPath, "ghostbus", "export"); err == nil || err.Error() != wantUsage {
-		t.Errorf("no flags err = %v, want %q", err, wantUsage)
+	if _, _, err := cli(t, dbPath, "ghostbus", "export"); err == nil || err.Error() != wantUsage+formatUsage {
+		t.Errorf("no flags err = %v, want %q", err, wantUsage+formatUsage)
 	}
-	if _, _, err := cli(t, dbPath, "ghostbus", "export", "--since", "2026-09-01T00:00:00Z"); err == nil || err.Error() != wantUsage {
-		t.Errorf("--since with no --region err = %v, want %q", err, wantUsage)
+	if _, _, err := cli(t, dbPath, "ghostbus", "export", "--since", "2026-09-01T00:00:00Z"); err == nil || err.Error() != wantUsage+formatUsage {
+		t.Errorf("--since with no --region err = %v, want %q", err, wantUsage+formatUsage)
 	}
 	// flag.Parse stops at the first non-flag argument, so without the NArg
 	// guard a trailing positional (a typo, a misplaced flag) would be
 	// silently ignored and the export would run anyway.
-	if _, _, err := cli(t, dbPath, "ghostbus", "export", "--region", "1", "unexpected"); err == nil || err.Error() != wantUsage {
-		t.Errorf("trailing argument err = %v, want %q", err, wantUsage)
+	if _, _, err := cli(t, dbPath, "ghostbus", "export", "--region", "1", "unexpected"); err == nil || err.Error() != wantUsage+formatUsage {
+		t.Errorf("trailing argument err = %v, want %q", err, wantUsage+formatUsage)
 	}
 
 	// A nonexistent region must still surface the store's
