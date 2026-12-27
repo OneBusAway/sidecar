@@ -117,6 +117,10 @@ func TestLoad_ValueHandling(t *testing.T) {
 		{"equals sign inside value kept", "DOTENV_TEST_VAL=a=b=c", "a=b=c"},
 		{"hash inside quoted value kept", `DOTENV_TEST_VAL="key#with#hashes"`, "key#with#hashes"},
 		{"empty value sets empty string", "DOTENV_TEST_VAL=", ""},
+		{"inline comment after a bare topic", "DOTENV_TEST_VAL=org.onebusaway.iphone  # iOS topic", "org.onebusaway.iphone"},
+		{"inline comment after a quoted value", `DOTENV_TEST_VAL='tag # value'  # label "example"`, "tag # value"},
+		{"comment after an empty value", "DOTENV_TEST_VAL= # unset here", ""},
+		{"URL fragment stays in a bare value", "DOTENV_TEST_VAL=https://example.org/map#stops", "https://example.org/map#stops"},
 	}
 
 	for _, tt := range tests {

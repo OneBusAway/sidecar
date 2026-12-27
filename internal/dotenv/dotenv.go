@@ -2,11 +2,10 @@
 // environment. It exists so a developer's local .env is picked up at boot
 // without an aliasing layer or a shell wrapper.
 //
-// The supported syntax is deliberately minimal: blank lines, full-line #
-// comments, and KEY=VALUE pairs whose value may be wrapped in matching
-// single or double quotes. Anything else -- including duplicate keys -- is
-// an error, on the theory that a loudly rejected file is easier to fix than
-// one whose unsupported corners are silently skipped.
+// The supported syntax is blank lines, # comments, and KEY=VALUE pairs.
+// A value may be wrapped in matching single or double quotes. Outside a
+// quoted value, whitespace followed by # starts a trailing comment.
+// Duplicate keys and malformed assignments are errors.
 package dotenv
 
 import (
@@ -15,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"strings"
+	"unicode"
 )
 
 // Load reads the file at path and exports each pair into the process
@@ -61,7 +61,7 @@ func Load(path string) error {
 		}
 		seen[key] = true
 
-		value, err := unquote(strings.TrimSpace(rawValue))
+		value, err := parseValue(rawValue)
 		if err != nil {
 			return fmt.Errorf("dotenv: %s line %d: %w", path, lineNo, err)
 		}
@@ -96,15 +96,37 @@ func validKey(key string) bool {
 	return true
 }
 
-// unquote strips one pair of matching single or double quotes from value.
-// The quoted content is taken verbatim -- no escape sequences, no
-// interpolation. A value that opens a quote must close it.
-func unquote(value string) (string, error) {
-	if value == "" || (value[0] != '"' && value[0] != '\'') {
-		return value, nil
+// parseValue keeps quoted content literal and ends a bare value at the
+// first hash preceded by whitespace.
+func parseValue(raw string) (string, error) {
+	value := strings.TrimLeftFunc(raw, unicode.IsSpace)
+	if value == "" {
+		return "", nil
 	}
-	if len(value) < 2 || value[len(value)-1] != value[0] {
-		return "", errors.New("unterminated quoted value")
+	if value[0] == '"' || value[0] == '\'' {
+		return quotedValue(value)
 	}
-	return value[1 : len(value)-1], nil
+
+	space := len(value) < len(raw)
+	for i, r := range value {
+		if r == '#' && space {
+			return strings.TrimSpace(value[:i]), nil
+		}
+		space = unicode.IsSpace(r)
+	}
+	return value, nil
+}
+
+func quotedValue(value string) (string, error) {
+	for i := 1; i < len(value); i++ {
+		if value[i] != value[0] {
+			continue
+		}
+		tail := value[i+1:]
+		rest := strings.TrimLeftFunc(tail, unicode.IsSpace)
+		if rest == "" || (len(rest) < len(tail) && strings.HasPrefix(rest, "#")) {
+			return value[1:i], nil
+		}
+	}
+	return "", errors.New("unterminated quoted value")
 }
