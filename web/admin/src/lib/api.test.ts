@@ -67,6 +67,18 @@ describe('request', () => {
 		expect(init.credentials).toBeUndefined();
 	});
 
+	it('returns the parsed response and pagination header together', async () => {
+		const response = jsonResponse(200, [{ id: 12 }]);
+		response.headers.set('X-Sidecar-Next-Cursor', 'next-page');
+		fetchMock.mockResolvedValue(response);
+
+		const page = await api.getWithHeaders<{ id: number }[]>(
+			'/regions/0/ghost-bus',
+		);
+		expect(page.data).toEqual([{ id: 12 }]);
+		expect(page.headers.get('X-Sidecar-Next-Cursor')).toBe('next-page');
+	});
+
 	it('uses the method matching the helper', async () => {
 		// A fresh Response per call: a Response body can only be read once.
 		fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(200, {})));

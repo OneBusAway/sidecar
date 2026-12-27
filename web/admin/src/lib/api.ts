@@ -17,11 +17,11 @@ export class ApiError extends Error {
 	}
 }
 
-async function request<T>(
+async function requestResponse(
 	method: string,
 	path: string,
 	body?: unknown,
-): Promise<T> {
+): Promise<Response> {
 	// Same-origin, always: the SPA is served by the same Go binary as the API,
 	// and the API's cross-site guard depends on it. Nothing here is CORS.
 	const res = await fetch(`/api/admin/v1${path}`, {
@@ -52,12 +52,28 @@ async function request<T>(
 		}
 		throw new ApiError(res.status, msg);
 	}
+	return res;
+}
+
+async function responseData<T>(res: Response): Promise<T> {
 	if (res.status === 204) return undefined as T;
 	return (await res.json()) as T;
 }
 
+async function request<T>(
+	method: string,
+	path: string,
+	body?: unknown,
+): Promise<T> {
+	return responseData<T>(await requestResponse(method, path, body));
+}
+
 export const api = {
 	get: <T>(path: string) => request<T>('GET', path),
+	getWithHeaders: async <T>(path: string) => {
+		const response = await requestResponse('GET', path);
+		return { data: await responseData<T>(response), headers: response.headers };
+	},
 	post: <T>(path: string, body?: unknown) => request<T>('POST', path, body),
 	patch: <T>(path: string, body: unknown) => request<T>('PATCH', path, body),
 	put: <T>(path: string, body: unknown) => request<T>('PUT', path, body),

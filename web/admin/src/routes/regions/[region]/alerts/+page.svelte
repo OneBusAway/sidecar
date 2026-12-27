@@ -19,6 +19,14 @@
 	</a>
 </div>
 
+{#if data.region.features?.includes('ghost_bus_reports')}
+	<p>
+		<a href={resolve('/regions/[region]/ghost-bus', { region: regionParam })}
+			>Ghost bus reports</a
+		>
+	</p>
+{/if}
+
 <form
 	class="filters"
 	action={resolve('/regions/[region]/alerts', { region: regionParam })}

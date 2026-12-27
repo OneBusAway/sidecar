@@ -631,6 +631,11 @@ use the same fields as the admin response API.
 
 ## Ghost bus reports
 
+When the region supports ghost bus reporting, open **Ghost bus reports**
+from the alerts page to review the recorded trips, stops and snapshot
+status. The page can narrow the reporting period in UTC, page through
+results and download the entire selected period as CSV.
+
 The sidecar serves spec §8: a write-only endpoint for riders to report a bus
 that the app predicted but that never arrived, plus a background worker that
 enriches each report with a snapshot of the trip's state at report time.
