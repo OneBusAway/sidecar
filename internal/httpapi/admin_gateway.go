@@ -45,25 +45,20 @@ type adminGatewayHandler struct {
 func (h *adminGatewayHandler) get(w http.ResponseWriter, r *http.Request) {
 	now := h.deps.Now()
 	var out gatewayJSON
-	probe, ok, err := h.deps.Gateway.LatestProbe(r.Context(), now)
+	snapshot, err := h.deps.Gateway.HealthSnapshot(r.Context(), now.Add(-24*time.Hour), now)
 	if err != nil {
-		serverErrorJSON(r.Context(), w, h.deps.Logger, "latest gateway probe", err)
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "read gateway health", err)
 		return
 	}
-	up, total, err := h.deps.Gateway.Uptime(r.Context(), now.Add(-24*time.Hour), now)
-	if err != nil {
-		serverErrorJSON(r.Context(), w, h.deps.Logger, "gateway uptime", err)
-		return
-	}
-	if total > 0 {
-		rate := float64(up) / float64(total)
+	if snapshot.Total > 0 {
+		rate := float64(snapshot.Up) / float64(snapshot.Total)
 		out.Uptime24h = &rate
 	}
-	if ok {
+	if probe := snapshot.Latest; probe != nil {
 		checked := formatInstant(probe.CheckedAt)
 		out.CheckedAt = &checked
 		if now.Sub(probe.CheckedAt) <= gatewayStaleAfter {
-			fillLiveProbe(&out, probe)
+			fillLiveProbe(&out, *probe)
 		}
 	}
 	// The totals sum every region this server pushes for: a region key

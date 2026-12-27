@@ -44,6 +44,10 @@ func (m *memRepo) PruneProbes(_ context.Context, before time.Time) (int64, error
 	return 0, nil
 }
 
+func (m *memRepo) HealthSnapshot(context.Context, time.Time, time.Time) (gateway.HealthSnapshot, error) {
+	panic("not used by the prober")
+}
+
 func gorushStub(t *testing.T, healthStatus int, stats string) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

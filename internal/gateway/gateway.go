@@ -65,6 +65,15 @@ type Repository interface {
 	Uptime(ctx context.Context, since, through time.Time) (up, total int64, err error)
 	// PruneProbes deletes probes before cutoff.
 	PruneProbes(ctx context.Context, cutoff time.Time) (int64, error)
+	// HealthSnapshot returns the latest probe and the uptime counts from the same database state.
+	HealthSnapshot(ctx context.Context, since, through time.Time) (HealthSnapshot, error)
+}
+
+// HealthSnapshot pairs the latest observation with uptime counts from one read.
+type HealthSnapshot struct {
+	Latest *Probe
+	Up     int64
+	Total  int64
 }
 
 // Prober checks one gorush instance.
