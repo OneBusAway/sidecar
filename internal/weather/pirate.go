@@ -67,7 +67,7 @@ type piratePoint struct {
 	PrecipIntensity     float64  `json:"precipIntensity"`
 	PrecipProbability   float64  `json:"precipProbability"`
 	Temperature         *float64 `json:"temperature"`
-	ApparentTemperature float64  `json:"apparentTemperature"`
+	ApparentTemperature *float64 `json:"apparentTemperature"`
 	WindSpeed           float64  `json:"windSpeed"`
 }
 
@@ -75,11 +75,15 @@ func (p piratePoint) conditions() (Conditions, bool) {
 	if p.Time == nil || p.Temperature == nil {
 		return Conditions{}, false
 	}
+	apparentTemperature := *p.Temperature
+	if p.ApparentTemperature != nil {
+		apparentTemperature = *p.ApparentTemperature
+	}
 	return Conditions{
 		Icon:                 p.Icon,
 		Summary:              p.Summary,
 		Temperature:          *p.Temperature,
-		TemperatureFeelsLike: p.ApparentTemperature,
+		TemperatureFeelsLike: apparentTemperature,
 		PrecipPerHour:        p.PrecipIntensity,
 		PrecipProbability:    p.PrecipProbability,
 		WindSpeed:            p.WindSpeed,

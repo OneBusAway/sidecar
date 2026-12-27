@@ -847,7 +847,8 @@ works if you map to the response schema (see OpenAPI): top-level `latitude`, `lo
 `current_forecast`, and `hourly_forecast[]`, where each forecast object has `icon`
 (Dark Sky icon vocabulary: `clear-day`, `rain`, `snow`, …), `summary`, `temperature`,
 `temperature_feels_like`, `precip_per_hour`, `precip_probability`, `wind_speed`, `time`
-(epoch seconds).
+(epoch seconds). When the provider omits an apparent temperature, the
+measured air temperature is the display fallback for `temperature_feels_like`.
 
 Cache upstream responses (the reference: 30 minutes) — weather changes slowly and the
 upstream is metered. On upstream failure return `403` (the body, if any, is ignored);

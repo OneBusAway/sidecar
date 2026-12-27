@@ -463,3 +463,24 @@ func TestServiceDoesNotCacheNullProviderResponse(t *testing.T) {
 		t.Errorf("got calls=%d temp=%v, want calls=2 temp=42", calls, got.Current.Temperature)
 	}
 }
+
+func TestPirateWeatherFallsBackToAirTemperatureForMissingApparentTemperature(t *testing.T) {
+	t.Parallel()
+	provider := newStaticPirateWeather(t, `{
+		"currently": {"time": 1767980400, "temperature": 68},
+		"hourly": {"data": [
+			{"time": 1767984000, "temperature": 58, "apparentTemperature": null},
+			{"time": 1767987600, "temperature": 7, "apparentTemperature": 0}
+		]}
+	}`)
+	got, err := provider.Fetch(t.Context(), regions.LatLon{Lat: 1, Lon: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Current.TemperatureFeelsLike != 68 {
+		t.Errorf("current apparent temperature = %v, want the reported 68°F", got.Current.TemperatureFeelsLike)
+	}
+	if len(got.Hourly) != 2 || got.Hourly[0].TemperatureFeelsLike != 58 || got.Hourly[1].TemperatureFeelsLike != 0 {
+		t.Errorf("hourly conditions = %+v; want the reported 58°F and explicit 0°F", got.Hourly)
+	}
+}
