@@ -130,9 +130,8 @@ type adminAlertsHandler struct {
 // list handles GET /api/admin/v1/regions/{regionId}/alerts.
 //
 // The region is the collection's scope, not a filter: there is no way to ask
-// for every region's alerts at once, and no query parameter is consulted. A
-// caller that still sends ?region= is ignored rather than obeyed -- obeying it
-// would let a region key read across the fence its path segment just passed.
+// for every region's alerts at once. Search and filters apply only to the
+// region in the path.
 func (h *adminAlertsHandler) list(w http.ResponseWriter, r *http.Request) {
 	region, ok := mustRegion(w, r, h.deps)
 	if !ok {
@@ -140,6 +139,11 @@ func (h *adminAlertsHandler) list(w http.ResponseWriter, r *http.Request) {
 	}
 
 	withTranslations, err := includeTranslations(r)
+	if err != nil {
+		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
+		return
+	}
+	filter, err := parseAlertListFilter(r)
 	if err != nil {
 		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
 		return
@@ -154,9 +158,47 @@ func (h *adminAlertsHandler) list(w http.ResponseWriter, r *http.Request) {
 	// nil slice would make every caller special-case the empty case.
 	out := make([]alertJSON, 0, len(list))
 	for _, a := range list {
-		out = append(out, toAlertJSON(a))
+		if filter.matches(a) {
+			out = append(out, toAlertJSON(a))
+		}
 	}
 	writeJSON(w, h.deps.Logger, http.StatusOK, out)
+}
+
+type alertListFilter struct {
+	query     string
+	published *bool
+	test      *bool
+}
+
+func parseAlertListFilter(r *http.Request) (alertListFilter, error) {
+	q := r.URL.Query()
+	f := alertListFilter{query: strings.ToLower(strings.TrimSpace(q.Get("q")))}
+	switch status := q.Get("status"); status {
+	case "":
+	case "draft", "published":
+		published := status == "published"
+		f.published = &published
+	default:
+		return f, errors.New("status must be draft or published")
+	}
+	switch test := q.Get("test"); test {
+	case "":
+	case "true", "false":
+		isTest := test == "true"
+		f.test = &isTest
+	default:
+		return f, errors.New("test must be true or false")
+	}
+	return f, nil
+}
+
+func (f alertListFilter) matches(a alerts.Alert) bool {
+	if f.published != nil && a.Published != *f.published || f.test != nil && a.IsTest != *f.test {
+		return false
+	}
+	return f.query == "" || strings.Contains(strings.ToLower(a.HeaderText), f.query) ||
+		strings.Contains(strings.ToLower(a.DescriptionText), f.query)
 }
 
 // includeTranslations reads the list's ?include= (a comma-separated set

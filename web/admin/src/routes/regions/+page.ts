@@ -8,7 +8,7 @@ export const load: PageLoad = async ({ parent }) => {
 	// visitor never fires a request that can only 401.
 	await parent();
 	try {
-		return { regions: await api.get<Region[]>('/regions') };
+		return { regions: await api.get<Region[]>('/regions?include=directory') };
 	} catch (err) {
 		toLoadError(err);
 	}

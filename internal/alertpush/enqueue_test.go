@@ -40,18 +40,12 @@ func (r *synchronizedCountRepo) CountReachingAllSince(ctx context.Context, regio
 	return n, nil
 }
 
-func (r *synchronizedCountRepo) CreateWithRegionalLimit(ctx context.Context, in alertpush.NewPush, limit int64, now time.Time) (alertpush.Push, error) {
-	r.arrived <- struct{}{}
-	<-r.release
-
-	repo, ok := r.Repository.(interface {
-		CreateWithRegionalLimit(context.Context, alertpush.NewPush, int64, time.Time) (alertpush.Push, error)
-	})
-	if !ok {
-		return alertpush.Push{}, errors.New("repository does not support regional limit")
+func (r *synchronizedCountRepo) Create(ctx context.Context, in alertpush.NewPush, limit int64, now time.Time) (alertpush.Push, error) {
+	if limit > 0 {
+		r.arrived <- struct{}{}
+		<-r.release
 	}
-
-	return repo.CreateWithRegionalLimit(ctx, in, limit, now)
+	return r.Repository.Create(ctx, in, limit, now)
 }
 
 func TestEnqueueRegionalLimitConcurrent(t *testing.T) {
@@ -69,6 +63,7 @@ func TestEnqueueRegionalLimitConcurrent(t *testing.T) {
 				Audience: alertpush.AudienceAll,
 				Messages: alertpush.BuildMessages(a),
 			},
+			0,
 			base,
 		)
 		if err != nil {
@@ -112,7 +107,7 @@ func TestEnqueueRegionalLimitConcurrent(t *testing.T) {
 		case <-repo.arrived:
 		case <-time.After(5 * time.Second):
 			close(repo.release)
-			t.Fatal("timed out waiting for concurrent CreateWithRegionalLimit calls")
+			t.Fatal("timed out waiting for concurrent Create calls")
 		}
 	}
 	close(repo.release)

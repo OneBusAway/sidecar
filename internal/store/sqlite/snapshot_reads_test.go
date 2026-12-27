@@ -231,7 +231,7 @@ func TestSnapshotPairedMethods(t *testing.T) {
 	if _, err = al.Create(ctx, alarms.NewAlarm{
 		RegionID: 1, Token: "al-1", APIVersion: 2, UserPushID: "u-1", OperatingSystem: "ios",
 		StopID: "1_1", TripID: "1_t", SecondsBefore: 60, Message: "msg",
-	}, base); err != nil {
+	}, 0, base); err != nil {
 		t.Fatal(err)
 	}
 	alPage, alTotal, err := al.ListByRegionPageWithCount(ctx, 1, 0, 10)
@@ -280,7 +280,7 @@ func TestSnapshotPairedMethods(t *testing.T) {
 	if _, err = ap.Create(ctx, alertpush.NewPush{
 		AlertID: a.ID, RegionID: 1, Audience: alertpush.AudienceAll,
 		Messages: alertpush.Messages{"en": {Title: "T", Body: "B"}},
-	}, base); err != nil {
+	}, 0, base); err != nil {
 		t.Fatal(err)
 	}
 	apList, apTotal, err := ap.ListByRegionWithCount(ctx, 1, 10, 0)

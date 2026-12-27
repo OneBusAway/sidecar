@@ -361,6 +361,9 @@ func regionFromRow(r gen.Region) regions.Region {
 		Timezone:        r.Timezone,
 		OBAAPIKey:       r.ObaApiKey,
 	}
+	if r.SyncedAt != 0 {
+		out.DirectorySyncedAt = unixToTime(r.SyncedAt)
+	}
 	if r.Latitude.Valid && r.Longitude.Valid {
 		out.Centroid = &regions.LatLon{Lat: r.Latitude.Float64, Lon: r.Longitude.Float64}
 	}

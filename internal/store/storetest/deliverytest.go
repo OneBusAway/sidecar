@@ -36,6 +36,8 @@ func RunDeliveryRepository(t *testing.T, newStore newDeliveryStoreFunc) {
 	t.Run("RecordHonorsAt", func(t *testing.T) { testDeliveryRecordHonorsAt(t, newStore) })
 	t.Run("BucketsAndReasons", func(t *testing.T) { testDeliveryBucketsAndReasons(t, newStore) })
 	t.Run("APNSEnvironmentFilter", func(t *testing.T) { testDeliveryAPNSEnvironmentFilter(t, newStore) })
+	t.Run("ExportSnapshot", func(t *testing.T) { testDeliveryExportSnapshot(t, newStore) })
+	t.Run("FractionalSince", func(t *testing.T) { testDeliveryFractionalSince(t, newStore) })
 }
 
 func deliveryIDs(rows []deliveries.Row) []int64 {
@@ -319,5 +321,102 @@ func testDeliveryBucketsAndReasons(t *testing.T, newStore newDeliveryStoreFunc) 
 	}
 	if one, oneErr := repo.SummaryInputs(ctx, 1, since, until, 5*time.Minute, 1, ""); oneErr != nil || len(one.Reasons) != 1 || len(one.LiveReasons) != 1 {
 		t.Errorf("SummaryInputs(reasonLimit 1) = (%+v, %+v), %v", one.Reasons, one.LiveReasons, oneErr)
+	}
+}
+
+// testDeliveryExportSnapshot pins ExportSnapshot's order, its paging across
+// rows of the same second, its filters, its isolation from writes made while
+// it runs, and the empty page it visits when nothing matches.
+func testDeliveryExportSnapshot(t *testing.T, newStore newDeliveryStoreFunc) {
+	st := newStore(t)
+	ctx := context.Background()
+	putStoretestRegion(t, st.Regions, 1)
+	putStoretestRegion(t, st.Regions, 2)
+	d := func(region int64, status deliveries.Status, notifID string) deliveries.Delivery {
+		return deliveries.Delivery{RegionID: region, Kind: deliveries.KindAlarm, Platform: deliveries.PlatformIOS, Status: status, NotifID: notifID}
+	}
+	recordAt(t, st.Deliveries, base,
+		d(1, deliveries.StatusFailed, "n-1"),
+		d(1, deliveries.StatusFailed, "n-2"),
+		d(1, deliveries.StatusSubmitted, "other-status"),
+		d(2, deliveries.StatusFailed, "other-region"),
+		d(1, deliveries.StatusFailed, "n-3"))
+	recordAt(t, st.Deliveries, base.Add(time.Minute),
+		d(1, deliveries.StatusFailed, "n-4"),
+		d(1, deliveries.StatusFailed, "n-5"))
+
+	var pages [][]string
+	visit := func(rows []deliveries.Row) {
+		page := []string{}
+		for _, r := range rows {
+			page = append(page, r.NotifID)
+		}
+		pages = append(pages, page)
+	}
+	f := deliveries.Filter{RegionID: 1, Status: string(deliveries.StatusFailed)}
+	err := st.Deliveries.ExportSnapshot(ctx, f, 2, func(rows []deliveries.Row) error {
+		if len(pages) == 0 {
+			// Older than every row, so only the snapshot keeps it out of the last page.
+			late := []deliveries.Delivery{d(1, deliveries.StatusFailed, "late")}
+			if err := st.Deliveries.Record(ctx, late, base.Add(-time.Minute)); err != nil {
+				return err
+			}
+		}
+		visit(rows)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("ExportSnapshot: %v", err)
+	}
+	// The last page break falls between rows recorded in the same second.
+	if want := [][]string{{"n-5", "n-4"}, {"n-3", "n-2"}, {"n-1"}}; !reflect.DeepEqual(pages, want) {
+		t.Errorf("ExportSnapshot pages = %v, want %v", pages, want)
+	}
+
+	pages = nil
+	err = st.Deliveries.ExportSnapshot(ctx, deliveries.Filter{RegionID: 3}, 2, func(rows []deliveries.Row) error {
+		visit(rows)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("ExportSnapshot(no rows): %v", err)
+	}
+	if len(pages) != 1 || len(pages[0]) != 0 {
+		t.Errorf("ExportSnapshot(no rows) pages = %v, want one empty page", pages)
+	}
+}
+
+// testDeliveryFractionalSince: rows carry whole seconds, so a since inside a
+// second leaves out the rows of that second in every windowed read.
+func testDeliveryFractionalSince(t *testing.T, newStore newDeliveryStoreFunc) {
+	st := newStore(t)
+	ctx := context.Background()
+	putStoretestRegion(t, st.Regions, 1)
+	d := func(reason string) deliveries.Delivery {
+		return deliveries.Delivery{RegionID: 1, Kind: deliveries.KindLiveActivityUpdate, Platform: deliveries.PlatformIOS,
+			Status: deliveries.StatusFailed, ErrorMessage: reason}
+	}
+	recordAt(t, st.Deliveries, base, d("before"))
+	recordAt(t, st.Deliveries, base.Add(time.Second), d("after"))
+	since, until := base.Add(500*time.Millisecond), base.Add(time.Minute)
+
+	rows, total, err := st.Deliveries.ListWithCount(ctx, deliveries.Filter{RegionID: 1, Since: &since}, 10, 0)
+	if err != nil {
+		t.Fatalf("ListWithCount: %v", err)
+	}
+	if len(rows) != 1 || rows[0].ErrorMessage != "after" || total != 1 {
+		t.Errorf("ListWithCount = %+v, total %d; want only the row after since", rows, total)
+	}
+
+	in, err := st.Deliveries.SummaryInputs(ctx, 1, since, until, time.Second, 8, "")
+	if err != nil {
+		t.Fatalf("SummaryInputs: %v", err)
+	}
+	if len(in.Counts) != 1 || in.Counts[0].Bucket != base.Unix()+1 || in.Counts[0].N != 1 {
+		t.Errorf("SummaryInputs.Counts = %+v, want one row in bucket %d", in.Counts, base.Unix()+1)
+	}
+	want := []deliveries.ReasonCount{{Reason: "after", Count: 1}}
+	if !reflect.DeepEqual(in.Reasons, want) || !reflect.DeepEqual(in.LiveReasons, want) {
+		t.Errorf("SummaryInputs reasons = %+v, live %+v; want %+v for both", in.Reasons, in.LiveReasons, want)
 	}
 }

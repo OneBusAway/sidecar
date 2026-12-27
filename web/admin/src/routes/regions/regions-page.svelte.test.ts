@@ -7,7 +7,7 @@
 // the input instead of the saved region -- would pass every node-project
 // test.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/svelte';
+import { render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 
 const { patchMock } = vi.hoisted(() => ({ patchMock: vi.fn() }));
@@ -114,4 +114,43 @@ describe('Regions screen timezone column', () => {
 		});
 		expect(screen.queryByText(MARKER)).toBeNull();
 	});
+});
+
+it('shows retained directory data and preserves the refresh status during local edits', async () => {
+	const user = userEvent.setup();
+	const timestamp = '2026-12-26T15:00:00Z';
+	patchMock.mockResolvedValue({ ...UNCONFIGURED, timezone: 'UTC' });
+	renderPage([
+		{
+			...UNCONFIGURED,
+			directory_synced_at: timestamp,
+			in_latest_directory_refresh: false,
+		},
+		{
+			...ON_UTC,
+			directory_synced_at: '2026-12-26T16:00:00Z',
+			in_latest_directory_refresh: true,
+		},
+		ZONED,
+	]);
+	const retained = screen.getByText('Tampa Bay').closest('tr') as HTMLElement;
+	expect(within(retained).getByText(timestamp)).toHaveAttribute(
+		'datetime',
+		timestamp,
+	);
+	expect(screen.getAllByText('Retained from an earlier refresh')).toHaveLength(
+		1,
+	);
+	expect(
+		within(
+			screen.getByText('Puget Sound').closest('tr') as HTMLElement,
+		).getByText('Unknown'),
+	).toBeInTheDocument();
+
+	await user.click(within(retained).getByRole('button', { name: 'Save' }));
+	expect(await within(retained).findByText('Saved')).toBeInTheDocument();
+	expect(within(retained).getByText(timestamp)).toBeInTheDocument();
+	expect(
+		within(retained).getByText('Retained from an earlier refresh'),
+	).toBeInTheDocument();
 });
