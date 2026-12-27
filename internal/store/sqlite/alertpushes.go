@@ -85,11 +85,7 @@ func createAlertPush(ctx context.Context, q *gen.Queries, in alertpush.NewPush, 
 	return alertPushFromRow(row)
 }
 
-func (r *alertPushRepo) Create(ctx context.Context, in alertpush.NewPush, now time.Time) (alertpush.Push, error) {
-	return createAlertPush(ctx, r.q, in, now)
-}
-
-func (r *alertPushRepo) CreateWithRegionalLimit(ctx context.Context, in alertpush.NewPush, limit int64, now time.Time) (alertpush.Push, error) {
+func (r *alertPushRepo) Create(ctx context.Context, in alertpush.NewPush, limit int64, now time.Time) (alertpush.Push, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return alertpush.Push{}, fmt.Errorf("sqlite: create alert push: begin transaction: %w", err)
@@ -105,22 +101,24 @@ func (r *alertPushRepo) CreateWithRegionalLimit(ctx context.Context, in alertpus
 	if inFlight > 0 {
 		return alertpush.Push{}, fmt.Errorf("sqlite: create alert push for alert %d: %w", in.AlertID, alertpush.ErrInFlight)
 	}
-	count, err := q.CountReachingAllPushesSince(ctx, gen.CountReachingAllPushesSinceParams{
-		RegionID: in.RegionID,
-		Since:    now.Add(-time.Hour).Unix(),
-	})
-	if err != nil {
-		return alertpush.Push{}, fmt.Errorf("sqlite: count region %d pushes: %w", in.RegionID, err)
-	}
-	if count >= limit {
-		return alertpush.Push{}, alertpush.ErrCooldown
+	if limit > 0 {
+		count, countErr := q.CountReachingAllPushesSince(ctx, gen.CountReachingAllPushesSinceParams{
+			RegionID: in.RegionID,
+			Since:    now.Add(-time.Hour).Unix(),
+		})
+		if countErr != nil {
+			return alertpush.Push{}, fmt.Errorf("sqlite: count region %d pushes: %w", in.RegionID, countErr)
+		}
+		if count >= limit {
+			return alertpush.Push{}, alertpush.ErrCooldown
+		}
 	}
 	push, err := createAlertPush(ctx, q, in, now)
 	if err != nil {
 		return alertpush.Push{}, err
 	}
-	if err := tx.Commit(); err != nil {
-		return alertpush.Push{}, fmt.Errorf("sqlite: commit alert push transaction: %w", err)
+	if commitErr := tx.Commit(); commitErr != nil {
+		return alertpush.Push{}, fmt.Errorf("sqlite: commit alert push transaction: %w", commitErr)
 	}
 	return push, nil
 }

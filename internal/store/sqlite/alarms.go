@@ -108,22 +108,12 @@ func createAlarm(ctx context.Context, q *gen.Queries, in alarms.NewAlarm, now ti
 	return alarmFromRow(row), nil
 }
 
-// Create maps the alarms_v1_dedupe_idx unique-constraint violation to
-// alarms.ErrDuplicate: a V1 client that re-POSTs an identical registration
-// loses the race to whichever concurrent insert won the row, and the caller
-// re-fetches that winner via FindV1 rather than minting a second alarm that
-// would fire twice. The in.APIVersion == 1 guard is belt-and-suspenders --
-// the constraint message alone already distinguishes this from the (in
-// practice unreachable) global token UNIQUE violation, which must stay a
-// plain 500.
-func (r *alarmRepo) Create(ctx context.Context, in alarms.NewAlarm, now time.Time) (alarms.Alarm, error) {
-	return createAlarm(ctx, r.q, in, now)
-}
-
-// CreateWithDeviceLimit atomically checks V1 idempotency and the per-device
+// Create atomically checks V1 idempotency and, when limit > 0, the per-device
 // alarm limit before inserting. ErrDuplicate means an identical V1 alarm
 // already exists; ErrDeviceLimit means the device has reached its limit.
-func (r *alarmRepo) CreateWithDeviceLimit(ctx context.Context, in alarms.NewAlarm, limit int64, now time.Time) (alarms.Alarm, error) {
+// A non-positive limit disables the per-device cap while keeping V1 dedupe
+// intact.
+func (r *alarmRepo) Create(ctx context.Context, in alarms.NewAlarm, limit int64, now time.Time) (alarms.Alarm, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return alarms.Alarm{}, fmt.Errorf("sqlite: create alarm: begin tx: %w", err)
@@ -134,32 +124,11 @@ func (r *alarmRepo) CreateWithDeviceLimit(ctx context.Context, in alarms.NewAlar
 	q := r.q.WithTx(tx)
 
 	// Check V1 idempotency before enforcing the device limit.
-	if in.APIVersion == 1 {
-		_, err = q.FindV1Alarm(ctx, gen.FindV1AlarmParams{
-			RegionID:    in.RegionID,
-			UserPushID:  in.UserPushID,
-			TripID:      in.TripID,
-			StopID:      in.StopID,
-			ServiceDate: in.ServiceDate,
-		})
-		if err == nil {
-			return alarms.Alarm{}, alarms.ErrDuplicate
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return alarms.Alarm{}, fmt.Errorf(
-				"sqlite: find v1 alarm (region %d): %w",
-				in.RegionID, err,
-			)
-		}
+	if v1Err := checkV1AlarmDuplicate(ctx, q, in); v1Err != nil {
+		return alarms.Alarm{}, v1Err
 	}
-
-	count, err := q.CountAlarmsByUserPushID(ctx, in.UserPushID)
-	if err != nil {
-		return alarms.Alarm{}, fmt.Errorf("sqlite: count alarms by device: %w", err)
-	}
-
-	if count >= limit {
-		return alarms.Alarm{}, alarms.ErrDeviceLimit
+	if capErr := checkDeviceAlarmLimit(ctx, q, in.UserPushID, limit); capErr != nil {
+		return alarms.Alarm{}, capErr
 	}
 
 	alarm, err := createAlarm(ctx, q, in, now)
@@ -167,11 +136,45 @@ func (r *alarmRepo) CreateWithDeviceLimit(ctx context.Context, in alarms.NewAlar
 		return alarms.Alarm{}, err
 	}
 
-	if err := tx.Commit(); err != nil {
-		return alarms.Alarm{}, fmt.Errorf("sqlite: commit alarm transaction: %w", err)
+	if commitErr := tx.Commit(); commitErr != nil {
+		return alarms.Alarm{}, fmt.Errorf("sqlite: commit alarm transaction: %w", commitErr)
 	}
 
 	return alarm, nil
+}
+
+func checkV1AlarmDuplicate(ctx context.Context, q *gen.Queries, in alarms.NewAlarm) error {
+	if in.APIVersion != 1 {
+		return nil
+	}
+	_, err := q.FindV1Alarm(ctx, gen.FindV1AlarmParams{
+		RegionID:    in.RegionID,
+		UserPushID:  in.UserPushID,
+		TripID:      in.TripID,
+		StopID:      in.StopID,
+		ServiceDate: in.ServiceDate,
+	})
+	if err == nil {
+		return alarms.ErrDuplicate
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("sqlite: find v1 alarm (region %d): %w", in.RegionID, err)
+	}
+	return nil
+}
+
+func checkDeviceAlarmLimit(ctx context.Context, q *gen.Queries, userPushID string, limit int64) error {
+	if limit <= 0 {
+		return nil
+	}
+	count, err := q.CountAlarmsByUserPushID(ctx, userPushID)
+	if err != nil {
+		return fmt.Errorf("sqlite: count alarms by device: %w", err)
+	}
+	if count >= limit {
+		return alarms.ErrDeviceLimit
+	}
+	return nil
 }
 
 func (r *alarmRepo) FindV1(ctx context.Context, key alarms.V1Key) (alarms.Alarm, error) {

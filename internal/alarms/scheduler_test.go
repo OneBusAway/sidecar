@@ -44,11 +44,7 @@ func newFakeAlarmRepo(as ...alarms.Alarm) *fakeAlarmRepo {
 	return r
 }
 
-func (r *fakeAlarmRepo) Create(context.Context, alarms.NewAlarm, time.Time) (alarms.Alarm, error) {
-	return alarms.Alarm{}, errors.New("not implemented")
-}
-
-func (r *fakeAlarmRepo) CreateWithDeviceLimit(context.Context, alarms.NewAlarm, int64, time.Time) (alarms.Alarm, error) {
+func (r *fakeAlarmRepo) Create(context.Context, alarms.NewAlarm, int64, time.Time) (alarms.Alarm, error) {
 	return alarms.Alarm{}, errors.New("not implemented")
 }
 

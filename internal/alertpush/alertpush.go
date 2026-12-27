@@ -175,12 +175,12 @@ var (
 // concurrent use: the dispatcher, the admin API, and the feedback webhook
 // write the same rows.
 type Repository interface {
-	// Create inserts a queued push; ErrInFlight if one is already queued or
-	// sending for the alert (partial unique index, design spec §2.2).
-	Create(ctx context.Context, in NewPush, now time.Time) (Push, error)
-	// CreateWithRegionalLimit atomically checks the regional hourly limit
-	// and inserts a queued push if the limit has not been reached.
-	CreateWithRegionalLimit(ctx context.Context, in NewPush, limit int64, now time.Time) (Push, error)
+	// Create atomically checks for an existing in-flight push (returning
+	// ErrInFlight, design spec §2.2), enforces the regional hourly cooldown
+	// limit when limit > 0 (returning ErrCooldown if reached), and inserts a
+	// queued push. A non-positive limit disables the regional hourly limit
+	// (used for test-audience sends and unthrottled callers).
+	Create(ctx context.Context, in NewPush, limit int64, now time.Time) (Push, error)
 	// Get returns one push with FailureReasons attached; ErrNotFound if absent.
 	Get(ctx context.Context, id int64) (Push, error)
 	// ListByAlert returns an alert's pushes newest first, FailureReasons attached.

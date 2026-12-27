@@ -703,7 +703,7 @@ func (f *adminFixture) seedTenancyFixtures(t *testing.T) tenancyFixtureIDs {
 		RegionID: regionB, Token: fmt.Sprintf("tenancy-alarm-%d", alertID), APIVersion: 2,
 		UserPushID: "tenancy-push-id", OperatingSystem: "ios", StopID: "1_1", TripID: "1_1",
 		SecondsBefore: 600, Message: "tenancy alarm",
-	}, testNow)
+	}, 0, testNow)
 	if err != nil {
 		t.Fatalf("seed tenancy alarm: %v", err)
 	}

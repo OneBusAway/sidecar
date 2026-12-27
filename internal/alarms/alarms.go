@@ -141,10 +141,14 @@ type QueueSummary struct {
 // sweep runs List/RecordFailure/DeleteByID concurrently with the HTTP
 // handlers' Create/Delete.
 type Repository interface {
-	Create(ctx context.Context, in NewAlarm, now time.Time) (Alarm, error)                             // ErrDuplicate on V1 race
-	CreateWithDeviceLimit(ctx context.Context, in NewAlarm, limit int64, now time.Time) (Alarm, error) // ErrDeviceLimit when limit reached
-	FindV1(ctx context.Context, key V1Key) (Alarm, error)                                              // ErrNotFound
-	Delete(ctx context.Context, regionID int64, token string) error                                    // ErrNotFound; 204 contract
+	// Create atomically checks V1 idempotency and, when limit > 0, enforces
+	// the per-device alarm cap before inserting. Returns ErrDuplicate when an
+	// identical V1 alarm already exists and ErrDeviceLimit when the device has
+	// reached limit; a non-positive limit disables the per-device cap while
+	// preserving V1 deduplication.
+	Create(ctx context.Context, in NewAlarm, limit int64, now time.Time) (Alarm, error)
+	FindV1(ctx context.Context, key V1Key) (Alarm, error)           // ErrNotFound
+	Delete(ctx context.Context, regionID int64, token string) error // ErrNotFound; 204 contract
 	DeleteByID(ctx context.Context, id int64) error
 	// List returns every alarm across all regions, due or not.
 	List(ctx context.Context) ([]Alarm, error)

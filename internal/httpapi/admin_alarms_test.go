@@ -27,7 +27,7 @@ func (f *adminFixture) seedAlarm(t *testing.T, regionID int64, token, userPushID
 		OperatingSystem: "ios", StopID: "1_570", TripID: "1_604370",
 		ServiceDate: seedAlarmServiceDate, VehicleID: "1_4361",
 		SecondsBefore: 600, Message: "The 44 to Ballard leaves in 10 minutes",
-	}, testNow)
+	}, 0, testNow)
 	if err != nil {
 		t.Fatalf("seed alarm in region %d: %v", regionID, err)
 	}
