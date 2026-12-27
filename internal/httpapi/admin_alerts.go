@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -9,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/OneBusAway/sidecar/internal/alerts"
 	"github.com/OneBusAway/sidecar/internal/regions"
@@ -46,6 +49,7 @@ type alertJSON struct {
 	CreatedAt    string            `json:"created_at"`
 	UpdatedAt    string            `json:"updated_at"`
 	Translations []translationJSON `json:"translations"`
+	FeedPreview  json.RawMessage   `json:"feed_preview,omitempty"`
 }
 
 // translationJSON is one language's rendering of an alert. A nil Header or
@@ -181,7 +185,18 @@ func (h *adminAlertsHandler) get(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, h.deps.Logger, http.StatusOK, toAlertJSON(a))
+	out := toAlertJSON(a)
+	if r.URL.Query().Get("include") == "feed_preview" {
+		w.Header().Set("Cache-Control", "no-store")
+		preview := alerts.BuildFeed([]alerts.Alert{a}, alerts.FeedOptions{Now: h.deps.Now()})
+		body, err := protojson.Marshal(preview)
+		if err != nil {
+			serverErrorJSON(r.Context(), w, h.deps.Logger, "render alert feed preview", err)
+			return
+		}
+		out.FeedPreview = body
+	}
+	writeJSON(w, h.deps.Logger, http.StatusOK, out)
 }
 
 // create handles POST /api/admin/v1/regions/{regionId}/alerts.
@@ -293,6 +308,25 @@ func (h *adminAlertsHandler) create(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Location", fmt.Sprintf("/api/admin/v1/regions/%d/alerts/%d", region.ID, created.ID))
 	writeJSON(w, h.deps.Logger, http.StatusCreated, toAlertJSON(created))
+}
+
+func (h *adminAlertsHandler) copyAsDraft(w http.ResponseWriter, r *http.Request) {
+	region, ok := mustRegion(w, r, h.deps)
+	if !ok {
+		return
+	}
+	id, err := pathInt64(r, "id")
+	if err != nil {
+		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
+		return
+	}
+	draft, err := h.deps.Alerts.CopyAsDraft(r.Context(), region.ID, id, h.deps.Now())
+	if err != nil {
+		h.storeError(r.Context(), w, "copy alert as draft", err)
+		return
+	}
+	w.Header().Set("Location", fmt.Sprintf("/api/admin/v1/regions/%d/alerts/%d", region.ID, draft.ID))
+	writeJSON(w, h.deps.Logger, http.StatusCreated, toAlertJSON(draft))
 }
 
 // patch handles PATCH /api/admin/v1/regions/{regionId}/alerts/{id}, mapping

@@ -53,6 +53,23 @@ export interface Alert {
 	created_at: string;
 	updated_at: string;
 	translations: Translation[];
+	feed_preview?: AlertFeedPreview;
+}
+
+interface FeedText {
+	translation: { language: string; text: string }[];
+}
+
+/** Protobuf JSON for one saved alert as rendered in the rider feed. */
+export interface AlertFeedPreview {
+	entity: {
+		alert: {
+			activePeriod: { start: string; end: string }[];
+			informedEntity: { agencyId: string }[];
+			headerText: FeedText;
+			descriptionText?: FeedText;
+		};
+	}[];
 }
 
 export type KeyStatus = 'region' | 'default' | 'none';

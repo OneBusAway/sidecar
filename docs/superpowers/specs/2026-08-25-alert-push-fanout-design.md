@@ -251,11 +251,13 @@ letting an operator queue a push that will fail.
   cycle sees it as stuck only after 15 minutes. That is deliberately slow: a gorush outage
   should not be hammered every 15 seconds, and OBACloud's polynomial backoff lands in the same
   range by the third attempt. The push resumes from its cursor.
-- **Store read error** while sending (`Get`, `ListAudience`, `CountAudience`): logged; the row
-  stays `sending` and is reclaimed as stuck. Read failures are not counted as attempts — they
-  say nothing about the transport and nothing was sent. A store **write** failure after a page
-  went out (`AdvanceCursor`, `SetDeviceCount`) *is* counted (§2.6), because each reclaim would
-  otherwise re-send that page.
+- **Store error** while sending: read failures (`Alerts.Get`, `CountAudience`, `ListAudience`)
+  and write failures (`SetDeviceCount`, `AdvanceCursor`) are all counted as attempts via
+  `Repo.RecordAttempt` (best-effort — if recording the attempt itself fails, it is logged and
+  the row stays `sending` to be reclaimed as stuck). Bounding read failures prevents a
+  persistently unreadable alert or audience from looping in `sending` forever and surfaces
+  `last_error`; bounding write failures prevents a write-failing store from re-sending the same
+  page on every reclaim (§2.6).
 - **Alert deleted or unpublished** between creation and send: `Alerts.Get` returns
   `ErrNotFound` (cascade) or an unpublished alert → the push is marked `canceled` (via
   `MarkCompleted`) with `last_error` naming the cause. Copy was snapshotted, so a deleted alert's row is only

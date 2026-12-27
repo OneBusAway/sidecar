@@ -53,15 +53,20 @@ func TestAdminResponses_DailyCounts(t *testing.T) {
 	f := newFullAdminFixture(t)
 	surveyID := f.seedSurveyWithResponses(t, regionPuget, nil)
 	other := f.seedSurveyWithResponses(t, regionTampa, nil)
-	start := time.Date(2026, 8, 9, 0, 0, 0, 0, time.UTC)
+	loc, err := time.LoadLocation("America/Los_Angeles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 3, 7, 0, 0, 0, 0, loc)
 	samples := []struct {
 		surveyID int64
 		when     time.Time
 	}{
 		{surveyID, start.Add(-time.Second)},
 		{surveyID, start},
-		{surveyID, start.Add(time.Hour)},
-		{surveyID, start.AddDate(0, 0, 2).Add(time.Hour)},
+		{surveyID, start.Add(23 * time.Hour)},
+		{surveyID, start.AddDate(0, 0, 1)},
+		{surveyID, start.AddDate(0, 0, 2).Add(-time.Second)},
 		{surveyID, start.AddDate(0, 0, 3)},
 		{other, start},
 	}
@@ -75,10 +80,10 @@ func TestAdminResponses_DailyCounts(t *testing.T) {
 	}
 
 	path := fmt.Sprintf("/api/admin/v1/regions/1/surveys/%d/response_counts", surveyID)
-	body := object(t, f.do(http.MethodGet, path+"?start_date=2026-08-09&end_date=2026-08-11", ""), http.StatusOK)
+	body := object(t, f.do(http.MethodGet, path+"?start_date=2026-03-07&end_date=2026-03-09", ""), http.StatusOK)
 	got := objectsOf(t, body["buckets"])
-	want := []float64{2, 0, 1}
-	if body["timezone"] != "UTC" || len(got) != len(want) {
+	want := []float64{2, 2, 0}
+	if body["timezone"] != loc.String() || len(got) != len(want) {
 		t.Fatalf("daily counts response = %v", body)
 	}
 	for i, bucket := range got {
@@ -99,8 +104,12 @@ func TestAdminResponses_DailyCountsWindow(t *testing.T) {
 		t.Fatalf("default window returned %d buckets, want 30", len(buckets))
 	}
 	last := buckets[len(buckets)-1]
-	if last["date"] != testNow.UTC().Format(time.DateOnly) || last["responses"] != float64(1) {
-		t.Errorf("last default bucket = %v, want the response on the current UTC date", last)
+	loc, err := time.LoadLocation("America/Los_Angeles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last["date"] != testNow.In(loc).Format(time.DateOnly) || last["responses"] != float64(1) {
+		t.Errorf("last default bucket = %v, want the response on the current regional date", last)
 	}
 	for _, query := range []string{
 		"start_date=2026-08-08T00:00:00Z",

@@ -77,13 +77,12 @@ DELETE FROM surveys WHERE id = @id;
 -- name: CountResponsesForSurvey :one
 SELECT COUNT(*) FROM survey_responses WHERE survey_id = @survey_id;
 
--- name: DailySurveyResponseCounts :many
-SELECT CAST(date(created_at, 'unixepoch') AS TEXT) AS utc_day, COUNT(*) AS responses
+-- name: CountSurveyResponsesInWindow :one
+SELECT COUNT(*)
 FROM survey_responses
 WHERE survey_id = sqlc.arg(survey_id)
   AND created_at >= sqlc.arg(start_at)
-  AND created_at < sqlc.arg(end_at)
-GROUP BY utc_day;
+  AND created_at < sqlc.arg(end_at);
 
 -- name: ListQuestionsBySurvey :many
 SELECT * FROM survey_questions WHERE survey_id = @survey_id
@@ -147,6 +146,30 @@ WHERE survey_id = @survey_id
   AND (created_at > @after_created_at OR (created_at = @after_created_at AND id > @after_id))
 ORDER BY created_at ASC, id ASC
 LIMIT @max_rows;
+
+-- name: SurveyIDInRegion :one
+SELECT surveys.id
+FROM surveys
+JOIN studies ON studies.id = surveys.study_id
+WHERE surveys.id = sqlc.arg(survey_id) AND studies.region_id = sqlc.arg(region_id);
+
+-- name: CountAnswersBySurveyQuestion :many
+WITH answered AS (
+  SELECT q.id AS question_id, COUNT(DISTINCT r.id) AS responses
+  FROM survey_responses AS r
+  JOIN json_each(r.answers) AS answer
+  JOIN survey_questions AS q
+    ON q.id = CAST(json_extract(answer.value, '$.question_id') AS INTEGER)
+   AND q.survey_id = r.survey_id
+  WHERE r.survey_id = sqlc.arg(survey_id)
+    AND length(trim(CAST(json_extract(answer.value, '$.answer') AS TEXT), char(9, 10, 13, 32))) > 0
+  GROUP BY q.id
+)
+SELECT q.id AS question_id, CAST(COALESCE(answered.responses, 0) AS INTEGER) AS answered
+FROM survey_questions AS q
+LEFT JOIN answered ON answered.question_id = q.id
+WHERE q.survey_id = sqlc.arg(survey_id)
+ORDER BY q.position;
 
 -- name: ListResponsesBySurveyOffset :many
 SELECT * FROM survey_responses WHERE survey_id = @survey_id

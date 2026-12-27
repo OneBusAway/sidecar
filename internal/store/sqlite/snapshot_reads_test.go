@@ -31,7 +31,7 @@ func seedSnapshotRegion(t *testing.T, repo regions.Repository, base time.Time) {
 	}
 }
 
-// TestGhostBusExportSnapshot_IgnoresConcurrentInserts proves ExportSnapshot holds
+// TestGhostBusExportSnapshot_IgnoresConcurrentInserts proves ExportWindowSnapshot holds
 // one WAL read snapshot across per-trip report counting and every subsequent
 // page call: a report committed concurrently while paging is invisible to both
 // counts and remaining pages, instead of landing in page 2 with count 0.
@@ -58,7 +58,7 @@ func TestGhostBusExportSnapshot_IgnoresConcurrentInserts(t *testing.T) {
 
 	var snapshotIDs []string
 	var snapshotCounts map[ghostbus.TripKey]int
-	err := gb.ExportSnapshot(ctx, 1, 0, func(counts map[ghostbus.TripKey]int, nextPage func(int64, int) ([]ghostbus.Report, error)) error {
+	err := gb.ExportWindowSnapshot(ctx, 1, ghostbus.ExportWindow{}, func(counts map[ghostbus.TripKey]int, nextPage func(int64, int) ([]ghostbus.Report, error)) error {
 		snapshotCounts = counts
 		first, pageErr := nextPage(0, 1)
 		if pageErr != nil {
@@ -88,21 +88,21 @@ func TestGhostBusExportSnapshot_IgnoresConcurrentInserts(t *testing.T) {
 		return nil
 	})
 	if err != nil {
-		t.Fatalf("ExportSnapshot: %v", err)
+		t.Fatalf("ExportWindowSnapshot: %v", err)
 	}
 	if len(snapshotIDs) != 2 {
 		t.Fatalf("snapshot exported %v (%d rows), want exactly 2 pre-snapshot rows", snapshotIDs, len(snapshotIDs))
 	}
 	for _, id := range snapshotIDs {
 		if id == "gb-concurrent-late" {
-			t.Fatalf("post-snapshot report %q leaked into active ExportSnapshot page", id)
+			t.Fatalf("post-snapshot report %q leaked into active ExportWindowSnapshot page", id)
 		}
 	}
 	key1 := ghostbus.TripKey{TripIdentifier: "trip-1", ServiceDate: base.UnixMilli()}
 	if snapshotCounts[key1] != 2 {
 		t.Errorf("snapshotCounts[trip-1] = %d, want 2", snapshotCounts[key1])
 	}
-	after, err := gb.ListForExport(ctx, 1, 0)
+	after, err := gb.ListForExport(ctx, 1, ghostbus.ExportWindow{})
 	if err != nil {
 		t.Fatalf("ListForExport after snapshot: %v", err)
 	}
@@ -221,9 +221,9 @@ func TestSnapshotPairedMethods(t *testing.T) {
 	}, base); err != nil {
 		t.Fatal(err)
 	}
-	snap, active, err := la.SnapshotWithActive(ctx, 1, base, base.Add(-time.Minute), 10, 0)
-	if err != nil || snap.Active != 1 || len(active) != 1 {
-		t.Fatalf("SnapshotWithActive = (%+v, %d, %v)", snap, len(active), err)
+	page, err := la.SnapshotWithActive(ctx, 1, base, base.Add(-time.Minute), liveactivities.ActivePageRequest{Limit: 10})
+	if err != nil || page.Snapshot.Active != 1 || len(page.Activities) != 1 {
+		t.Fatalf("SnapshotWithActive = (%+v, %v)", page, err)
 	}
 
 	// Alarms
@@ -296,7 +296,7 @@ func TestSnapshotPairedMethods(t *testing.T) {
 	}}, base); err != nil {
 		t.Fatal(err)
 	}
-	in, err := dl.SummaryInputs(ctx, 1, base.Add(-time.Hour), base.Add(time.Hour), 5*time.Minute, 10)
+	in, err := dl.SummaryInputs(ctx, 1, base.Add(-time.Hour), base.Add(time.Hour), 5*time.Minute, 10, "")
 	if err != nil || len(in.Counts) != 1 || len(in.Reasons) != 1 {
 		t.Fatalf("SummaryInputs = (%+v, %v)", in, err)
 	}

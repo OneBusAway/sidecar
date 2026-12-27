@@ -104,9 +104,27 @@ SELECT
 FROM live_activities
 WHERE region_id = sqlc.arg(region_id) AND expires_at > sqlc.arg(now);
 
+-- name: CountMatchingLiveActivities :one
+SELECT COUNT(*) FROM live_activities
+WHERE region_id = sqlc.arg(region_id) AND expires_at > sqlc.arg(now)
+  AND (length(CAST(sqlc.arg(activity_state) AS TEXT)) = 0
+       OR (CAST(sqlc.arg(activity_state) AS TEXT) = 'stale'
+           AND COALESCE(last_pushed_at, created_at) < sqlc.arg(stale_before))
+       OR (CAST(sqlc.arg(activity_state) AS TEXT) = 'failing'
+           AND consecutive_failures > 0))
+  AND (CAST(sqlc.narg(apns_sandbox) AS BOOLEAN) IS NULL
+       OR apns_sandbox = CAST(sqlc.narg(apns_sandbox) AS BOOLEAN));
+
 -- name: ListActiveLiveActivities :many
 SELECT * FROM live_activities
 WHERE region_id = sqlc.arg(region_id) AND expires_at > sqlc.arg(now)
+  AND (length(CAST(sqlc.arg(activity_state) AS TEXT)) = 0
+       OR (CAST(sqlc.arg(activity_state) AS TEXT) = 'stale'
+           AND COALESCE(last_pushed_at, created_at) < sqlc.arg(stale_before))
+       OR (CAST(sqlc.arg(activity_state) AS TEXT) = 'failing'
+           AND consecutive_failures > 0))
+  AND (CAST(sqlc.narg(apns_sandbox) AS BOOLEAN) IS NULL
+       OR apns_sandbox = CAST(sqlc.narg(apns_sandbox) AS BOOLEAN))
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(max_rows) OFFSET sqlc.arg(skip_rows);
 

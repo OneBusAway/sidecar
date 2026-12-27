@@ -45,6 +45,8 @@ func RunSurveyRepository(t *testing.T, newStore newSurveyStoreFunc) {
 	t.Run("UpdateEditsQuestionsAfterResponses", func(t *testing.T) { testUpdateQuestionsAfterResponses(t, newStore) })
 	t.Run("UpdateScalarsOnAnsweredSurvey", func(t *testing.T) { testUpdateScalarsOnFrozen(t, newStore) })
 	t.Run("DeleteCascadesResponses", func(t *testing.T) { testDeleteCascadesResponses(t, newStore) })
+	t.Run("DeleteSurveyIfEmpty", func(t *testing.T) { testDeleteSurveyIfEmpty(t, newStore) })
+	t.Run("DeleteSurveyIfEmptyConcurrentResponse", func(t *testing.T) { testDeleteSurveyIfEmptyConcurrentResponse(t, newStore) })
 	t.Run("DeleteStudyCascades", func(t *testing.T) { testDeleteStudyCascades(t, newStore) })
 	t.Run("DeleteCascadesQuestions", func(t *testing.T) { testDeleteCascadesQuestions(t, newStore) })
 	t.Run("ResponseCreateGet", func(t *testing.T) { testResponseCreateGet(t, newStore) })
@@ -62,11 +64,43 @@ func RunSurveyRepository(t *testing.T, newStore newSurveyStoreFunc) {
 	t.Run("ListSurveysWithCounts", func(t *testing.T) { testListSurveysWithCounts(t, newStore) })
 	t.Run("ExportResponsesSnapshot", func(t *testing.T) { testExportResponsesSnapshot(t, newStore) })
 	t.Run("CountResponses", func(t *testing.T) { testCountResponses(t, newStore) })
+	t.Run("DailyResponseCounts", func(t *testing.T) { testDailyResponseCounts(t, newStore) })
+	t.Run("ResponseCoverageAfterAmend", func(t *testing.T) { testResponseCoverageAfterAmend(t, newStore) })
 	t.Run("UpdateStudyIsRegionScoped", func(t *testing.T) { testUpdateStudyRegionScoped(t, newStore) })
 	t.Run("PatchStudyPreservesAndConcurrentDisjoint", func(t *testing.T) { testPatchStudy(t, newStore) })
 	t.Run("CreateSurveyInRegionRejectsForeignStudy", func(t *testing.T) { testCreateSurveyInRegion(t, newStore) })
 	t.Run("GetResponseInRegionIsScoped", func(t *testing.T) { testGetResponseInRegion(t, newStore) })
 	t.Run("CountResponsesByUser", func(t *testing.T) { testCountResponsesByUser(t, newStore) })
+}
+
+func testDailyResponseCounts(t *testing.T, newStore newSurveyStoreFunc) {
+	repo, regions := newStore(t)
+	ctx := t.Context()
+	study := seedStudy(t, repo, regions, 1)
+	survey := mustCreateSurvey(t, repo, study.ID, surveyDef("daily"))
+	other := mustCreateSurvey(t, repo, study.ID, surveyDef("other"))
+	boundaries := []time.Time{base, base.Add(23 * time.Hour), base.Add(47 * time.Hour), base.Add(71 * time.Hour)}
+	for i, sample := range []struct {
+		surveyID int64
+		at       time.Time
+	}{
+		{survey.ID, boundaries[0].Add(-time.Second)},
+		{survey.ID, boundaries[0]},
+		{survey.ID, boundaries[1].Add(-time.Second)},
+		{survey.ID, boundaries[1]},
+		{survey.ID, boundaries[3]},
+		{other.ID, boundaries[0]},
+	} {
+		if _, err := repo.CreateResponse(ctx, surveys.NewResponse{
+			SurveyID: sample.surveyID, PublicID: fmt.Sprintf("daily-%d", i), UserIdentifier: deviceID,
+		}, sample.at); err != nil {
+			t.Fatalf("create response %d: %v", i, err)
+		}
+	}
+	counts, err := repo.DailyResponseCounts(ctx, survey.ID, boundaries)
+	if want := []int64{2, 1, 0}; err != nil || !reflect.DeepEqual(counts, want) {
+		t.Fatalf("daily counts = %v, %v; want %v", counts, err, want)
+	}
 }
 
 // testCountResponsesByUser backs the per-rider response cap (SC-09).
@@ -715,6 +749,110 @@ func testDeleteCascadesResponses(t *testing.T, newStore newSurveyStoreFunc) {
 	}
 }
 
+// testDeleteSurveyIfEmpty: a survey with responses is refused and left
+// whole, one without is deleted, and a missing one is ErrNotFound. Only the
+// survey's own responses count: a sibling's neither block the delete nor go
+// with it.
+func testDeleteSurveyIfEmpty(t *testing.T, newStore newSurveyStoreFunc) {
+	t.Parallel()
+	repo, regs := newStore(t)
+	ctx := context.Background()
+	st := seedStudy(t, repo, regs, 1)
+	empty := mustCreateSurvey(t, repo, st.ID, surveyDef("empty"))
+	answered := mustCreateSurvey(t, repo, st.ID, surveyDef("answered"))
+	mustCreateResponse(t, repo, answered.ID, "a")
+	mustCreateResponse(t, repo, answered.ID, "b")
+
+	assertAnsweredIntact := func(when string) {
+		t.Helper()
+		if got, err := repo.GetSurvey(ctx, answered.ID); err != nil || !reflect.DeepEqual(got, answered) {
+			t.Fatalf("answered survey %s = %+v, %v; want it unchanged", when, got, err)
+		}
+		if n, err := repo.CountResponses(ctx, answered.ID); err != nil || n != 2 {
+			t.Fatalf("answered survey's responses %s = %d, %v; want 2", when, n, err)
+		}
+	}
+
+	if n, err := repo.DeleteSurveyIfEmpty(ctx, answered.ID); err != nil || n != 2 {
+		t.Fatalf("DeleteSurveyIfEmpty(answered) = %d, %v; want 2 responses and no error", n, err)
+	}
+	assertAnsweredIntact("after a refused delete")
+
+	if n, err := repo.DeleteSurveyIfEmpty(ctx, empty.ID); err != nil || n != 0 {
+		t.Fatalf("DeleteSurveyIfEmpty(empty) = %d, %v; want 0 responses and no error", n, err)
+	}
+	if _, err := repo.GetSurvey(ctx, empty.ID); !errors.Is(err, surveys.ErrNotFound) {
+		t.Fatalf("empty survey after delete: "+errWantNotFound, err)
+	}
+	assertAnsweredIntact("after its sibling was deleted")
+
+	for name, id := range map[string]int64{"already deleted": empty.ID, "never existed": 999} {
+		if n, err := repo.DeleteSurveyIfEmpty(ctx, id); !errors.Is(err, surveys.ErrNotFound) || n != 0 {
+			t.Errorf("DeleteSurveyIfEmpty(%s) = %d, %v; want 0 and ErrNotFound", name, n, err)
+		}
+	}
+}
+
+// testDeleteSurveyIfEmptyConcurrentResponse pins that the count and the
+// delete are atomic with respect to response creation: when a rider answers
+// while the survey is being deleted, either the response is stored and the
+// delete refused, or the survey is gone and the response refused. An
+// accepted response is never deleted. One race only rarely interleaves
+// badly, so it is run for many rounds, each on a fresh survey. Mutation to
+// trust this test: count the responses before the write transaction begins
+// instead of inside it, and the sqlite adapter fails in nearly every run.
+func testDeleteSurveyIfEmptyConcurrentResponse(t *testing.T, newStore newSurveyStoreFunc) {
+	t.Parallel()
+	repo, regs := newStore(t)
+	ctx := context.Background()
+	st := seedStudy(t, repo, regs, 1)
+
+	const rounds = 200
+	for round := range rounds {
+		s := mustCreateSurvey(t, repo, st.ID, surveyDef("concurrent"))
+		publicID := fmt.Sprintf("pub-%d", round)
+
+		var (
+			wg                   sync.WaitGroup
+			createErr, deleteErr error
+			refusedFor           int64
+			start                = make(chan struct{})
+		)
+		wg.Go(func() {
+			<-start
+			_, createErr = repo.CreateResponse(ctx, surveys.NewResponse{
+				SurveyID: s.ID, PublicID: publicID, UserIdentifier: deviceID,
+			}, base)
+		})
+		wg.Go(func() {
+			<-start
+			refusedFor, deleteErr = repo.DeleteSurveyIfEmpty(ctx, s.ID)
+		})
+		close(start)
+		wg.Wait()
+
+		if deleteErr != nil {
+			t.Fatalf("round %d: DeleteSurveyIfEmpty: %v", round, deleteErr)
+		}
+		_, surveyErr := repo.GetSurvey(ctx, s.ID)
+		_, responseErr := repo.GetResponse(ctx, publicID)
+		switch {
+		case createErr == nil:
+			if refusedFor != 1 || surveyErr != nil || responseErr != nil {
+				t.Fatalf("round %d: response accepted, but delete counted %d (want 1), survey err = %v, response err = %v",
+					round, refusedFor, surveyErr, responseErr)
+			}
+		case errors.Is(createErr, surveys.ErrNotFound):
+			if refusedFor != 0 || !errors.Is(surveyErr, surveys.ErrNotFound) {
+				t.Fatalf("round %d: response refused, but delete counted %d (want 0), survey err = %v, want ErrNotFound",
+					round, refusedFor, surveyErr)
+			}
+		default:
+			t.Fatalf("round %d: CreateResponse: %v", round, createErr)
+		}
+	}
+}
+
 // testDeleteStudyCascades: deleting a study removes its surveys, their
 // questions and their responses. The region is a query condition, so a
 // study addressed through another region is ErrNotFound and nothing goes.
@@ -792,6 +930,35 @@ func testCountResponses(t *testing.T, newStore newSurveyStoreFunc) {
 	mustCreateResponse(t, repo, s.ID, "b")
 	if n, err = repo.CountResponses(context.Background(), s.ID); err != nil || n != 2 {
 		t.Fatalf("count = %d, %v, want 2", n, err)
+	}
+}
+
+func testResponseCoverageAfterAmend(t *testing.T, newStore newSurveyStoreFunc) {
+	t.Parallel()
+	repo, regs := newStore(t)
+	study := seedStudy(t, repo, regs, 1)
+	survey := mustCreateSurvey(t, repo, study.ID, surveyDef("Coverage"))
+	first, second := survey.Questions[0].ID, survey.Questions[1].ID
+
+	empty, err := repo.ResponseCoverage(t.Context(), study.RegionID, survey.ID)
+	wantEmpty := surveys.ResponseCoverage{Questions: []surveys.QuestionCoverage{{QuestionID: first}, {QuestionID: second}}}
+	if err != nil || !reflect.DeepEqual(empty, wantEmpty) {
+		t.Fatalf("empty coverage = (%+v, %v), want %+v", empty, err, wantEmpty)
+	}
+
+	mustCreateResponse(t, repo, survey.ID, responseID, answerFor(first, "first answer"))
+	if _, amendErr := repo.AmendResponse(t.Context(), responseID, []surveys.Answer{
+		answerFor(first, ""), answerFor(second, "second answer"),
+	}, base.Add(time.Hour)); amendErr != nil {
+		t.Fatal(amendErr)
+	}
+
+	afterAmend, err := repo.ResponseCoverage(t.Context(), study.RegionID, survey.ID)
+	want := surveys.ResponseCoverage{Responses: 1, Questions: []surveys.QuestionCoverage{
+		{QuestionID: first}, {QuestionID: second, Answered: 1},
+	}}
+	if err != nil || !reflect.DeepEqual(afterAmend, want) {
+		t.Errorf("amended coverage = (%+v, %v), want %+v", afterAmend, err, want)
 	}
 }
 

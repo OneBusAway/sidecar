@@ -68,3 +68,32 @@ func DocumentFromSurvey(s Survey) Document {
 	}
 	return doc
 }
+
+// ResponseDocument is the JSON representation used by the admin response
+// endpoints and survey response exports.
+type ResponseDocument struct {
+	ID             int64    `json:"id"`
+	SurveyID       int64    `json:"survey_id"`
+	PublicID       string   `json:"public_id"`
+	UserIdentifier string   `json:"user_identifier"`
+	StopIdentifier string   `json:"stop_identifier"`
+	StopLatitude   *float64 `json:"stop_latitude"`
+	StopLongitude  *float64 `json:"stop_longitude"`
+	Answers        []Answer `json:"answers"`
+	CreatedAt      string   `json:"created_at"`
+	UpdatedAt      string   `json:"updated_at"`
+}
+
+// DocumentFromResponse keeps the rider's stored answers verbatim and renders
+// an unanswered submission with an empty array.
+func DocumentFromResponse(r Response) ResponseDocument {
+	answers := r.Answers
+	if answers == nil {
+		answers = []Answer{}
+	}
+	return ResponseDocument{
+		ID: r.ID, SurveyID: r.SurveyID, PublicID: r.PublicID, UserIdentifier: r.UserIdentifier,
+		StopIdentifier: r.StopIdentifier, StopLatitude: r.StopLatitude, StopLongitude: r.StopLongitude,
+		Answers: answers, CreatedAt: FormatTime(r.CreatedAt), UpdatedAt: FormatTime(r.UpdatedAt),
+	}
+}

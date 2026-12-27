@@ -44,6 +44,8 @@ func RunPushRegistrationRepository(t *testing.T, newStore newPushRegStoreFunc) {
 	t.Run("ConcurrentFirstRegistrationRaces", func(t *testing.T) { testConcurrentFirstRegistrationRaces(t, newStore) })
 	t.Run("ListAudiencePagesByID", func(t *testing.T) { testListAudiencePagesByID(t, newStore) })
 	t.Run("CountAudienceSplitsByPlatform", func(t *testing.T) { testCountAudienceSplitsByPlatform(t, newStore) })
+	t.Run("ActivityBandEdges", func(t *testing.T) { testPushRegActivityBandEdges(t, newStore) })
+	t.Run("CountAudienceLocaleGroups", func(t *testing.T) { testPushRegCountAudienceLocaleGroups(t, newStore) })
 	t.Run("ListTestDevicesMostRecentlySeenFirst", func(t *testing.T) { testListTestDevices(t, newStore) })
 	t.Run("RegisterEnforcesTestDeviceInvariants", func(t *testing.T) { testRegisterEnforcesTestDeviceInvariants(t, newStore) })
 }

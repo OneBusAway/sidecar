@@ -10,6 +10,53 @@ import (
 	"database/sql"
 )
 
+const countAnswersBySurveyQuestion = `-- name: CountAnswersBySurveyQuestion :many
+WITH answered AS (
+  SELECT q.id AS question_id, COUNT(DISTINCT r.id) AS responses
+  FROM survey_responses AS r
+  JOIN json_each(r.answers) AS answer
+  JOIN survey_questions AS q
+    ON q.id = CAST(json_extract(answer.value, '$.question_id') AS INTEGER)
+   AND q.survey_id = r.survey_id
+  WHERE r.survey_id = ?1
+    AND length(trim(CAST(json_extract(answer.value, '$.answer') AS TEXT), char(9, 10, 13, 32))) > 0
+  GROUP BY q.id
+)
+SELECT q.id AS question_id, CAST(COALESCE(answered.responses, 0) AS INTEGER) AS answered
+FROM survey_questions AS q
+LEFT JOIN answered ON answered.question_id = q.id
+WHERE q.survey_id = ?1
+ORDER BY q.position
+`
+
+type CountAnswersBySurveyQuestionRow struct {
+	QuestionID int64
+	Answered   int64
+}
+
+func (q *Queries) CountAnswersBySurveyQuestion(ctx context.Context, surveyID int64) ([]CountAnswersBySurveyQuestionRow, error) {
+	rows, err := q.db.QueryContext(ctx, countAnswersBySurveyQuestion, surveyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountAnswersBySurveyQuestionRow{}
+	for rows.Next() {
+		var i CountAnswersBySurveyQuestionRow
+		if err := rows.Scan(&i.QuestionID, &i.Answered); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countResponsesForSurvey = `-- name: CountResponsesForSurvey :one
 SELECT COUNT(*) FROM survey_responses WHERE survey_id = ?1
 `
@@ -33,6 +80,27 @@ type CountResponsesForSurveyByUserParams struct {
 
 func (q *Queries) CountResponsesForSurveyByUser(ctx context.Context, arg CountResponsesForSurveyByUserParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countResponsesForSurveyByUser, arg.SurveyID, arg.UserIdentifier)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countSurveyResponsesInWindow = `-- name: CountSurveyResponsesInWindow :one
+SELECT COUNT(*)
+FROM survey_responses
+WHERE survey_id = ?1
+  AND created_at >= ?2
+  AND created_at < ?3
+`
+
+type CountSurveyResponsesInWindowParams struct {
+	SurveyID int64
+	StartAt  int64
+	EndAt    int64
+}
+
+func (q *Queries) CountSurveyResponsesInWindow(ctx context.Context, arg CountSurveyResponsesInWindowParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countSurveyResponsesInWindow, arg.SurveyID, arg.StartAt, arg.EndAt)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -189,49 +257,6 @@ func (q *Queries) CreateSurvey(ctx context.Context, arg CreateSurveyParams) (Sur
 		&i.RequireStopIDInResponse,
 	)
 	return i, err
-}
-
-const dailySurveyResponseCounts = `-- name: DailySurveyResponseCounts :many
-SELECT CAST(date(created_at, 'unixepoch') AS TEXT) AS utc_day, COUNT(*) AS responses
-FROM survey_responses
-WHERE survey_id = ?1
-  AND created_at >= ?2
-  AND created_at < ?3
-GROUP BY utc_day
-`
-
-type DailySurveyResponseCountsParams struct {
-	SurveyID int64
-	StartAt  int64
-	EndAt    int64
-}
-
-type DailySurveyResponseCountsRow struct {
-	UtcDay    string
-	Responses int64
-}
-
-func (q *Queries) DailySurveyResponseCounts(ctx context.Context, arg DailySurveyResponseCountsParams) ([]DailySurveyResponseCountsRow, error) {
-	rows, err := q.db.QueryContext(ctx, dailySurveyResponseCounts, arg.SurveyID, arg.StartAt, arg.EndAt)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []DailySurveyResponseCountsRow{}
-	for rows.Next() {
-		var i DailySurveyResponseCountsRow
-		if err := rows.Scan(&i.UtcDay, &i.Responses); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const deleteQuestionsForSurvey = `-- name: DeleteQuestionsForSurvey :exec
@@ -797,6 +822,25 @@ func (q *Queries) ListSurveysByRegion(ctx context.Context, regionID int64) ([]Su
 		return nil, err
 	}
 	return items, nil
+}
+
+const surveyIDInRegion = `-- name: SurveyIDInRegion :one
+SELECT surveys.id
+FROM surveys
+JOIN studies ON studies.id = surveys.study_id
+WHERE surveys.id = ?1 AND studies.region_id = ?2
+`
+
+type SurveyIDInRegionParams struct {
+	SurveyID int64
+	RegionID int64
+}
+
+func (q *Queries) SurveyIDInRegion(ctx context.Context, arg SurveyIDInRegionParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, surveyIDInRegion, arg.SurveyID, arg.RegionID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }
 
 const updateResponseAnswers = `-- name: UpdateResponseAnswers :one

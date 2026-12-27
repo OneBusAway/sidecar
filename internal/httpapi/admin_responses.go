@@ -9,50 +9,6 @@ import (
 	"github.com/OneBusAway/sidecar/internal/surveys"
 )
 
-// answerJSON is one element of a response's answers array (design spec
-// section 2.14).
-type answerJSON struct {
-	QuestionID    int64  `json:"question_id"`
-	QuestionType  string `json:"question_type"`
-	QuestionLabel string `json:"question_label"`
-	Answer        string `json:"answer"`
-}
-
-// adminResponseJSON is one survey response, in full: everything the CSV
-// export's long format also carries, so the JSON and CSV routes agree on
-// what a response is (design spec section 2.14).
-type adminResponseJSON struct {
-	ID             int64        `json:"id"`
-	SurveyID       int64        `json:"survey_id"`
-	PublicID       string       `json:"public_id"`
-	UserIdentifier string       `json:"user_identifier"`
-	StopIdentifier string       `json:"stop_identifier"`
-	StopLatitude   *float64     `json:"stop_latitude"`
-	StopLongitude  *float64     `json:"stop_longitude"`
-	Answers        []answerJSON `json:"answers"`
-	CreatedAt      string       `json:"created_at"`
-	UpdatedAt      string       `json:"updated_at"`
-}
-
-// toAdminResponseJSON renders a stored response. Timestamps use
-// surveys.FormatTime, not formatInstant -- see toAdminStudyJSON in
-// admin_surveys.go for why the whole survey family keeps one date format.
-func toAdminResponseJSON(r surveys.Response) adminResponseJSON {
-	answers := make([]answerJSON, 0, len(r.Answers))
-	for _, a := range r.Answers {
-		answers = append(answers, answerJSON{
-			QuestionID: a.QuestionID, QuestionType: a.QuestionType,
-			QuestionLabel: a.QuestionLabel, Answer: a.Answer,
-		})
-	}
-	return adminResponseJSON{
-		ID: r.ID, SurveyID: r.SurveyID, PublicID: r.PublicID, UserIdentifier: r.UserIdentifier,
-		StopIdentifier: r.StopIdentifier, StopLatitude: r.StopLatitude, StopLongitude: r.StopLongitude,
-		Answers:   answers,
-		CreatedAt: surveys.FormatTime(r.CreatedAt), UpdatedAt: surveys.FormatTime(r.UpdatedAt),
-	}
-}
-
 // adminResponsesHandler serves the survey response read endpoints (region
 // API keys and admin API design spec section 5.2; CSV format is surveys
 // design spec section 2.14): the two views onto one survey's responses
@@ -70,6 +26,10 @@ type adminResponsesHandler struct {
 // than an empty array: the survey itself is the tenancy fence here, not a
 // per-row filter.
 func (h *adminResponsesHandler) listResponses(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("view") == "coverage" {
+		h.responseCoverage(w, r)
+		return
+	}
 	s, ok := loadSurvey(w, r, h.deps)
 	if !ok {
 		return
@@ -106,9 +66,9 @@ func (h *adminResponsesHandler) listResponses(w http.ResponseWriter, r *http.Req
 		})
 	}
 	setTotalCount(w, total)
-	out := make([]adminResponseJSON, 0, len(list))
+	out := make([]surveys.ResponseDocument, 0, len(list))
 	for _, resp := range list {
-		out = append(out, toAdminResponseJSON(resp))
+		out = append(out, surveys.DocumentFromResponse(resp))
 	}
 	writeJSON(w, h.deps.Logger, http.StatusOK, out)
 }
@@ -134,14 +94,16 @@ func responseDate(raw, label string, fallback time.Time) (time.Time, error) {
 	}
 	day, err := time.Parse(time.DateOnly, raw)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("%s must be a UTC date in YYYY-MM-DD format", label)
+		return time.Time{}, fmt.Errorf("%s must be a date in YYYY-MM-DD format", label)
 	}
 	return day, nil
 }
 
 func responseCountWindow(r *http.Request, now time.Time) (start, end time.Time, err error) {
 	query := r.URL.Query()
-	end, err = responseDate(query.Get("end_date"), "end_date", now.UTC().Truncate(24*time.Hour))
+	year, month, day := now.Date()
+	today := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+	end, err = responseDate(query.Get("end_date"), "end_date", today)
 	if err != nil {
 		return start, end, err
 	}
@@ -164,22 +126,38 @@ func (h *adminResponsesHandler) responseCounts(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	start, end, err := responseCountWindow(r, h.deps.Now())
+	region, ok := mustRegion(w, r, h.deps)
+	if !ok {
+		return
+	}
+	loc, err := time.LoadLocation(region.Timezone)
+	if err != nil {
+		loc = time.UTC
+	}
+	start, end, err := responseCountWindow(r, h.deps.Now().In(loc))
 	if err != nil {
 		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
 		return
 	}
-	daily, err := h.deps.Surveys.DailyResponseCounts(r.Context(), s.ID, start.Unix(), end.Unix())
+	var boundaries []time.Time
+	var buckets []responseCountBucket
+	// Advance calendar labels independently of the length of each local day.
+	for date := start; !date.After(end); date = date.AddDate(0, 0, 1) {
+		year, month, day := date.Date()
+		boundaries = append(boundaries, time.Date(year, month, day, 0, 0, 0, 0, loc))
+		if date.Before(end) {
+			buckets = append(buckets, responseCountBucket{Date: date.Format(time.DateOnly)})
+		}
+	}
+	daily, err := h.deps.Surveys.DailyResponseCounts(r.Context(), s.ID, boundaries)
 	if err != nil {
 		writeSurveyStoreError(r.Context(), w, h.deps.Logger, "count daily survey responses", err)
 		return
 	}
-	buckets := make([]responseCountBucket, 0, int(end.Sub(start)/(24*time.Hour)))
-	for day := start; day.Before(end); day = day.AddDate(0, 0, 1) {
-		date := day.Format(time.DateOnly)
-		buckets = append(buckets, responseCountBucket{Date: date, Responses: daily[date]})
+	for i, count := range daily {
+		buckets[i].Responses = count
 	}
-	writeJSON(w, h.deps.Logger, http.StatusOK, responseCountsJSON{Timezone: "UTC", Buckets: buckets})
+	writeJSON(w, h.deps.Logger, http.StatusOK, responseCountsJSON{Timezone: loc.String(), Buckets: buckets})
 }
 
 // responsesCSV handles
@@ -239,5 +217,43 @@ func (h *adminResponsesHandler) getResponse(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	writeJSON(w, h.deps.Logger, http.StatusOK, toAdminResponseJSON(resp))
+	writeJSON(w, h.deps.Logger, http.StatusOK, surveys.DocumentFromResponse(resp))
+}
+
+type questionCoverageJSON struct {
+	QuestionID int64 `json:"question_id"`
+	Answered   int64 `json:"answered"`
+	Unanswered int64 `json:"unanswered"`
+}
+
+type responseCoverageJSON struct {
+	Responses int64                  `json:"responses"`
+	Questions []questionCoverageJSON `json:"questions"`
+}
+
+// responseCoverage reports answer presence without retrieving answer values.
+func (h *adminResponsesHandler) responseCoverage(w http.ResponseWriter, r *http.Request) {
+	region, ok := mustRegion(w, r, h.deps)
+	if !ok {
+		return
+	}
+	id, err := pathInt64(r, "id")
+	if err != nil {
+		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
+		return
+	}
+	coverage, err := h.deps.Surveys.ResponseCoverage(r.Context(), region.ID, id)
+	if err != nil {
+		writeSurveyStoreError(r.Context(), w, h.deps.Logger, "survey response coverage", err)
+		return
+	}
+	out := responseCoverageJSON{
+		Responses: coverage.Responses, Questions: make([]questionCoverageJSON, 0, len(coverage.Questions)),
+	}
+	for _, q := range coverage.Questions {
+		out.Questions = append(out.Questions, questionCoverageJSON{
+			QuestionID: q.QuestionID, Answered: q.Answered, Unanswered: coverage.Responses - q.Answered,
+		})
+	}
+	writeJSON(w, h.deps.Logger, http.StatusOK, out)
 }

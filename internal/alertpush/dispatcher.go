@@ -141,7 +141,7 @@ func (d *Dispatcher) send(ctx context.Context, p Push) {
 		d.complete(ctx, log, p.ID, StatusCanceled, "alert deleted before send")
 		return
 	case err != nil:
-		log.Warn("alertpush: load alert", "err", err) // store blip: reclaimed as stuck later
+		d.recordAttempt(ctx, log, p.ID, fmt.Errorf("load alert: %w", err))
 		return
 	case !a.Published:
 		d.complete(ctx, log, p.ID, StatusCanceled, "alert unpublished before send")
@@ -294,7 +294,7 @@ func (d *Dispatcher) sendPage(ctx context.Context, log *slog.Logger, p Push, pag
 		}
 		tokens := groups[k]
 		msg := p.Messages.For(k.locale)
-		d.recordBatch(p, k.platform, tokens)
+		d.recordBatch(p, k, tokens)
 		res, err := d.Sender.SendBatch(ctx, push.Notification{
 			Tokens: tokens, Platform: k.platform, Sandbox: k.sandbox,
 			Title: msg.Title, Message: msg.Body,
@@ -331,20 +331,22 @@ func (d *Dispatcher) sendPage(ctx context.Context, log *slog.Logger, p Push, pag
 // its row (deliveries.Recorder applies in order). Rows share the batch's
 // notif_id, so they carry none; the token hash is what both the outcome
 // update and the feedback webhook find them by.
-func (d *Dispatcher) recordBatch(p Push, platform push.Platform, tokens []string) {
+func (d *Dispatcher) recordBatch(p Push, group groupKey, tokens []string) {
 	if d.Deliveries == nil {
 		return
 	}
 	plat := deliveries.PlatformIOS
-	if platform == push.PlatformAndroid {
+	if group.platform == push.PlatformAndroid {
 		plat = deliveries.PlatformAndroid
 	}
+	environment := d.Deliveries.APNSEnvironmentFor(plat, group.sandbox)
 	pushID := p.ID
 	rows := make([]deliveries.Delivery, 0, len(tokens))
 	for _, tok := range tokens {
 		rows = append(rows, deliveries.Delivery{
 			RegionID: p.RegionID, Kind: deliveries.KindAlert, Platform: plat, Status: deliveries.StatusSubmitted,
-			AlertPushID: &pushID, TokenSuffix: deliveries.TokenSuffix(tok), TokenHash: deliveries.TokenHash(tok),
+			APNSEnvironment: environment, AlertPushID: &pushID,
+			TokenSuffix: deliveries.TokenSuffix(tok), TokenHash: deliveries.TokenHash(tok),
 		})
 	}
 	d.Deliveries.Record(rows...)
@@ -427,12 +429,13 @@ func BatchOutcomes(tokens []string, res push.BatchResult, sendErr error) []deliv
 	return failureOutcomes(resolveBatchFailures(tokens, res))
 }
 
-// recordAttempt counts one failed attempt -- a transport error, or a store
-// write that lost a sent page's progress -- and gives up at MaxAttempts
-// (design spec §2.7). The push keeps its cursor either way. Counting is
-// best-effort: if the counter write fails too (the same broken store, most
-// likely), the attempt is only logged, at Error, with whatever context the
-// caller put on log -- the page's cursor range for a failed cursor commit.
+// recordAttempt counts one failed attempt -- a transport error, a store read
+// error while loading the alert or audience, or a store write that lost a
+// sent page's progress -- and gives up at MaxAttempts (design spec §2.7).
+// The push keeps its cursor either way. Counting is best-effort: if the
+// counter write fails too (the same broken store, most likely), the attempt
+// is only logged, at Error, with whatever context the caller put on log --
+// the page's cursor range for a failed cursor commit.
 func (d *Dispatcher) recordAttempt(ctx context.Context, log *slog.Logger, id int64, sendErr error) {
 	if ctx.Err() != nil {
 		return

@@ -216,7 +216,7 @@ func paramsFromDefinition(def surveys.Definition) (surveyParams, error) {
 // insertQuestions writes defs in document order; position is the 1-based
 // index (design spec 2.13). An entry carrying an id is re-inserted under
 // that id -- the caller has already proven it belongs to this survey
-// (checkQuestionIDs) and deleted the old rows -- so a kept question keeps
+// (surveys.PlanQuestionEdit) and deleted the old rows -- so a kept question keeps
 // the id apps have persisted; an entry without one gets a fresh
 // AUTOINCREMENT id.
 func insertQuestions(ctx context.Context, q *gen.Queries, surveyID int64, defs []surveys.QuestionDefinition, now int64) error {
@@ -239,27 +239,6 @@ func insertQuestions(ctx context.Context, q *gen.Queries, surveyID int64, defs [
 		if err != nil {
 			return fmt.Errorf("question %d: %w", i+1, err)
 		}
-	}
-	return nil
-}
-
-// checkQuestionIDs proves every id a document names is one of stored's and
-// is named once. Anything else is surveys.ErrUnknownQuestion, decided
-// before a single row is touched.
-func checkQuestionIDs(stored []surveys.Question, defs []surveys.QuestionDefinition) error {
-	own := make(map[int64]bool, len(stored))
-	for _, q := range stored {
-		own[q.ID] = true
-	}
-	seen := make(map[int64]bool, len(defs))
-	for i, qd := range defs {
-		if qd.ID == nil {
-			continue
-		}
-		if !own[*qd.ID] || seen[*qd.ID] {
-			return fmt.Errorf("question %d (id %d): %w", i+1, *qd.ID, surveys.ErrUnknownQuestion)
-		}
-		seen[*qd.ID] = true
 	}
 	return nil
 }
@@ -552,10 +531,10 @@ func (r *surveyRepo) UpdateSurvey(ctx context.Context, id int64, def surveys.Def
 	if err != nil {
 		return surveys.Survey{}, fmt.Errorf("sqlite: update survey: %w", err)
 	}
-	if err = checkQuestionIDs(stored.Questions, def.Questions); err != nil {
+	questionPlan, err := surveys.PlanQuestionEdit(stored.Questions, def.Questions)
+	if err != nil {
 		return surveys.Survey{}, fmt.Errorf("sqlite: update survey %d: %w", id, err)
 	}
-	replaceQuestions := !surveys.QuestionsEqual(stored.Questions, def.Questions)
 	row, err := q.UpdateSurvey(ctx, gen.UpdateSurveyParams{
 		ID: id, Name: def.Name, Available: def.Available,
 		StartTime: p.start, EndTime: p.end,
@@ -567,7 +546,7 @@ func (r *surveyRepo) UpdateSurvey(ctx context.Context, id int64, def surveys.Def
 	if err != nil {
 		return surveys.Survey{}, fmt.Errorf("sqlite: update survey %d: %w", id, err)
 	}
-	if replaceQuestions {
+	if questionPlan.Changed {
 		if err = q.DeleteQuestionsForSurvey(ctx, id); err != nil {
 			return surveys.Survey{}, fmt.Errorf("sqlite: update survey %d: delete questions: %w", id, err)
 		}
@@ -584,7 +563,7 @@ func (r *surveyRepo) UpdateSurvey(ctx context.Context, id int64, def surveys.Def
 	}
 	s.Study = stored.Study
 	s.Questions = stored.Questions
-	if replaceQuestions {
+	if questionPlan.Changed {
 		if s.Questions, err = loadQuestions(ctx, q, id); err != nil {
 			return surveys.Survey{}, fmt.Errorf("sqlite: update survey: %w", err)
 		}
@@ -648,18 +627,31 @@ func (r *surveyRepo) CountResponses(ctx context.Context, surveyID int64) (int64,
 	return countResponsesWith(ctx, r.q, surveyID)
 }
 
-func (r *surveyRepo) DailyResponseCounts(ctx context.Context, surveyID, start, end int64) (map[string]int64, error) {
-	rows, err := r.q.DailySurveyResponseCounts(ctx, gen.DailySurveyResponseCountsParams{
-		SurveyID: surveyID, StartAt: start, EndAt: end,
-	})
+func (r *surveyRepo) DailyResponseCounts(ctx context.Context, surveyID int64, boundaries []time.Time) ([]int64, error) {
+	if len(boundaries) < 2 {
+		return []int64{}, nil
+	}
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return nil, fmt.Errorf("sqlite: daily responses for survey %d: %w", surveyID, err)
+		return nil, fmt.Errorf("sqlite: daily responses for survey %d: begin tx: %w", surveyID, err)
 	}
-	out := make(map[string]int64, len(rows))
-	for _, row := range rows {
-		out[row.UtcDay] = row.Responses
+	//nolint:errcheck // rollback after commit is a no-op.
+	defer func() { _ = tx.Rollback() }()
+	q := r.q.WithTx(tx)
+	counts := make([]int64, len(boundaries)-1)
+	for i := range counts {
+		n, err := q.CountSurveyResponsesInWindow(ctx, gen.CountSurveyResponsesInWindowParams{
+			SurveyID: surveyID, StartAt: boundaries[i].Unix(), EndAt: boundaries[i+1].Unix(),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("sqlite: daily responses for survey %d: %w", surveyID, err)
+		}
+		counts[i] = n
 	}
-	return out, nil
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("sqlite: daily responses for survey %d: commit: %w", surveyID, err)
+	}
+	return counts, nil
 }
 
 func (r *surveyRepo) CountResponsesByUser(ctx context.Context, surveyID int64, userIdentifier string) (int64, error) {
@@ -953,6 +945,31 @@ func (r *surveyRepo) listResponsesWithCount(ctx context.Context, surveyID int64,
 		return nil, 0, err
 	}
 	return got.list, got.total, nil
+}
+
+func (r *surveyRepo) ResponseCoverage(ctx context.Context, regionID, surveyID int64) (surveys.ResponseCoverage, error) {
+	return readTx(ctx, r.db, r.q, fmt.Sprintf("response coverage for survey %d", surveyID), func(q *gen.Queries) (surveys.ResponseCoverage, error) {
+		_, err := q.SurveyIDInRegion(ctx, gen.SurveyIDInRegionParams{RegionID: regionID, SurveyID: surveyID})
+		if errors.Is(err, sql.ErrNoRows) {
+			return surveys.ResponseCoverage{}, surveys.ErrNotFound
+		}
+		if err != nil {
+			return surveys.ResponseCoverage{}, fmt.Errorf("sqlite: scope survey %d for response coverage: %w", surveyID, err)
+		}
+		total, err := countResponsesWith(ctx, q, surveyID)
+		if err != nil {
+			return surveys.ResponseCoverage{}, err
+		}
+		rows, err := q.CountAnswersBySurveyQuestion(ctx, surveyID)
+		if err != nil {
+			return surveys.ResponseCoverage{}, fmt.Errorf("sqlite: count answers by survey %d question: %w", surveyID, err)
+		}
+		out := surveys.ResponseCoverage{Responses: total, Questions: make([]surveys.QuestionCoverage, 0, len(rows))}
+		for _, row := range rows {
+			out.Questions = append(out.Questions, surveys.QuestionCoverage{QuestionID: row.QuestionID, Answered: row.Answered})
+		}
+		return out, nil
+	})
 }
 
 func (r *surveyRepo) ExportResponsesSnapshot(ctx context.Context, surveyID int64, fn func(nextPage func(after surveys.ResponseCursor, limit int) ([]surveys.Response, error)) error) error {

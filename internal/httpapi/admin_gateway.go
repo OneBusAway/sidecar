@@ -79,8 +79,7 @@ func fillLiveProbe(out *gatewayJSON, probe gateway.Probe) {
 	isUp := probe.Up
 	out.Up = &isUp
 	if s := probe.Stats; s != nil {
-		busy, queue := s.BusyWorkers, s.QueueUsage
-		out.BusyWorkers, out.QueueUsage = &busy, &queue
+		out.BusyWorkers, out.QueueUsage = &s.BusyWorkers, s.QueueUsage
 		out.Totals = &gatewayTotalsJSON{
 			IOSSuccess: s.IOSSuccess, IOSError: s.IOSError,
 			AndroidSuccess: s.AndroidSuccess, AndroidError: s.AndroidError,

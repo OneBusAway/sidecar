@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/sidecar/internal/alertpush"
+	"github.com/OneBusAway/sidecar/internal/backup"
 	"github.com/OneBusAway/sidecar/internal/httpapi"
 	"github.com/OneBusAway/sidecar/internal/store/sqlitetest"
 )
@@ -638,5 +639,62 @@ func TestRun_GorushWithoutWebhookSecretFailsClosed(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "log-format") {
 			t.Errorf("%s: err = %v, want it to reach the log-format check", name, err)
 		}
+	}
+}
+
+func TestBackupCheckIntervalConfig(t *testing.T) {
+	if backup.DefaultCheckInterval != 20*time.Minute {
+		t.Fatalf("backup.DefaultCheckInterval = %v, want 20m", backup.DefaultCheckInterval)
+	}
+
+	t.Run("default and valid override via env", func(t *testing.T) {
+		got, err := parseBackupCheckInterval(backup.DefaultCheckInterval.String())
+		if err != nil || got != 20*time.Minute {
+			t.Fatalf("default parse = (%v, %v), want (20m, nil)", got, err)
+		}
+
+		t.Setenv("SIDECAR_BACKUP_CHECK_INTERVAL", "5m")
+		// --log-format=yaml proves the valid env override passed interval
+		// validation and reached the next check without starting a server.
+		err = run(&bytes.Buffer{}, &bytes.Buffer{}, []string{"--log-format=yaml"})
+		if err == nil || !strings.Contains(err.Error(), "log-format") {
+			t.Fatalf("valid SIDECAR_BACKUP_CHECK_INTERVAL: err = %v, want log-format error", err)
+		}
+	})
+
+	for _, bad := range []string{"invalid", "0", "0s", "-5m"} {
+		t.Run("invalid env "+bad, func(t *testing.T) {
+			t.Setenv("SIDECAR_BACKUP_CHECK_INTERVAL", bad)
+			err := run(&bytes.Buffer{}, &bytes.Buffer{}, []string{"--log-format=yaml"})
+			if err == nil || !strings.Contains(err.Error(), "SIDECAR_BACKUP_CHECK_INTERVAL") {
+				t.Fatalf("SIDECAR_BACKUP_CHECK_INTERVAL=%q: err = %v, want interval validation error", bad, err)
+			}
+		})
+	}
+
+	for _, bad := range []string{"soon", "0", "-1m"} {
+		t.Run("invalid flag "+bad, func(t *testing.T) {
+			err := run(&bytes.Buffer{}, &bytes.Buffer{}, []string{"--backup-check-interval=" + bad, "--log-format=yaml"})
+			if err == nil || !strings.Contains(err.Error(), "--backup-check-interval") {
+				t.Fatalf("--backup-check-interval=%q: err = %v, want interval validation error", bad, err)
+			}
+		})
+	}
+}
+
+func TestNewBackupMonitorActivation(t *testing.T) {
+	t.Parallel()
+
+	logger := slog.New(slog.DiscardHandler)
+	dbPath := filepath.Join(t.TempDir(), "sidecar.db")
+
+	if m := newBackupMonitor("", dbPath, logger); m != nil {
+		t.Fatalf("empty bucket: got %v, want nil monitor", m)
+	}
+	if m := newBackupMonitor("   ", dbPath, logger); m != nil {
+		t.Fatalf("whitespace bucket: got %v, want nil monitor", m)
+	}
+	if m := newBackupMonitor("my-backup-bucket", dbPath, logger); m == nil {
+		t.Fatal("configured bucket: got nil, want non-nil monitor")
 	}
 }
