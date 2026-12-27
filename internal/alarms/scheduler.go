@@ -208,14 +208,22 @@ func (s *Scheduler) check(ctx context.Context, alarm Alarm, region regions.Regio
 	}
 
 	// dep.*DepartureTime is epoch ms; Decide and Now both work in seconds.
-	until := departureMs/1000 - s.Now().Unix()
+	checkedAt := s.Now().Unix()
+	until := departureMs/1000 - checkedAt
 
 	if ctx.Err() != nil {
 		return
 	}
 	switch Decide(until, alarm.SecondsBefore) {
 	case Wait:
-		s.deferCheck(ctx, alarm, until-alarm.SecondsBefore)
+		// A long predicted delay can disappear before the next check.
+		// Keep checking near the earlier scheduled window so a return
+		// to the timetable can still fire the alarm in time.
+		recheckDepartureMs := departureMs
+		if dep.ScheduledDepartureTime > 0 {
+			recheckDepartureMs = min(recheckDepartureMs, dep.ScheduledDepartureTime)
+		}
+		s.deferCheck(ctx, alarm, recheckDepartureMs/1000-checkedAt-alarm.SecondsBefore)
 		return
 	case Expire:
 		// The bus already left; waking the rider is worse than silence.

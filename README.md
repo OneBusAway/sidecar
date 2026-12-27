@@ -1599,12 +1599,11 @@ a rolling deploy, or a future multi-instance deployment on Postgres --
 safe to run against the same database without doubling every OBA lookup
 and push. The alarm checker also does not re-check every alarm every
 minute: after a lookup that says the fire window is still far off, the
-alarm is deferred (`alarms.check_after`) halfway to that window -- three
-hours out becomes 90 minutes, then 45, 22, ... -- and returns to the
-once-a-minute cadence once under four minutes of slack remain (a
-deferral is never shorter than two minutes nor longer than an hour), so
-an alarm set hours ahead
-costs a handful of lookups rather than hundreds. Alarm creation is bounded
+alarm is deferred (`alarms.check_after`) halfway to the earlier scheduled
+or predicted fire window. Each deferral lasts at least two minutes and at
+most an hour. The scheduler returns to a one-minute cadence once the
+earlier fire window is less than four minutes away. This saves lookups
+for alarms set hours ahead. Alarm creation is bounded
 on both API versions (spec §5.2): 60 creates per minute per client
 address (`429`), 50 live alarms per `user_push_id` across regions
 (`429`; a V1 idempotent re-POST still answers `201`), `user_push_id` at
