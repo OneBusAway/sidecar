@@ -253,9 +253,10 @@ func (r *pushRegRepo) CountAudienceLocaleGroups(ctx context.Context, regionID in
 	return groups, nil
 }
 
-func listTestDevicesWith(ctx context.Context, q *gen.Queries, regionID int64, limit, offset int) ([]pushreg.Registration, error) {
+func listTestDevicesWith(ctx context.Context, q *gen.Queries, regionID int64, request pushreg.TestDevicePageRequest, sandbox sql.NullBool) ([]pushreg.Registration, error) {
 	rows, err := q.ListTestDevices(ctx, gen.ListTestDevicesParams{
-		RegionID: regionID, MaxRows: int64(limit), SkipRows: int64(offset),
+		RegionID: regionID, Platform: request.Platform, Sandbox: sandbox,
+		MaxRows: int64(request.Limit), SkipRows: int64(request.Offset),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: list test devices (region %d): %w", regionID, err)
@@ -268,23 +269,29 @@ func listTestDevicesWith(ctx context.Context, q *gen.Queries, regionID int64, li
 }
 
 // ListTestDevicesWithCount returns one offset page of a region's test devices,
-// most recently seen first, paired with the total test-device count from one
+// most recently seen first, paired with the matching count from one
 // read transaction.
-func (r *pushRegRepo) ListTestDevicesWithCount(ctx context.Context, regionID int64, limit, offset int) ([]pushreg.Registration, int64, error) {
+func (r *pushRegRepo) ListTestDevicesWithCount(ctx context.Context, regionID int64, request pushreg.TestDevicePageRequest) ([]pushreg.Registration, int64, error) {
+	var sandbox sql.NullBool
+	if request.APNSSandbox != nil {
+		sandbox = sql.NullBool{Bool: *request.APNSSandbox, Valid: true}
+	}
 	type res struct {
 		list  []pushreg.Registration
 		total int64
 	}
 	got, err := readTx(ctx, r.db, r.q, fmt.Sprintf("list test devices (region %d)", regionID), func(q *gen.Queries) (res, error) {
-		counts, err := countAudienceWith(ctx, q, regionID, true)
+		total, err := q.CountMatchingTestDevices(ctx, gen.CountMatchingTestDevicesParams{
+			RegionID: regionID, Platform: request.Platform, Sandbox: sandbox,
+		})
+		if err != nil {
+			return res{}, fmt.Errorf("sqlite: count matching test devices (region %d): %w", regionID, err)
+		}
+		list, err := listTestDevicesWith(ctx, q, regionID, request, sandbox)
 		if err != nil {
 			return res{}, err
 		}
-		list, err := listTestDevicesWith(ctx, q, regionID, limit, offset)
-		if err != nil {
-			return res{}, err
-		}
-		return res{list: list, total: counts.Total}, nil
+		return res{list: list, total: total}, nil
 	})
 	if err != nil {
 		return nil, 0, err

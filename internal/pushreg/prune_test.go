@@ -82,7 +82,7 @@ func (r *fakePruneRepo) CountAudienceLocaleGroups(context.Context, int64) ([]pus
 	panic("Prune must not call CountAudienceLocaleGroups")
 }
 
-func (r *fakePruneRepo) ListTestDevicesWithCount(context.Context, int64, int, int) ([]pushreg.Registration, int64, error) {
+func (r *fakePruneRepo) ListTestDevicesWithCount(context.Context, int64, pushreg.TestDevicePageRequest) ([]pushreg.Registration, int64, error) {
 	panic("Prune must not call ListTestDevicesWithCount")
 }
 

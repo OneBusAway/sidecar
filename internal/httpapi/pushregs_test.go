@@ -446,7 +446,7 @@ func (erroringPushRepo) CountAudiences(context.Context, int64) (pushreg.Audience
 func (erroringPushRepo) CountAudienceLocaleGroups(context.Context, int64) ([]pushreg.AudienceLocaleGroup, error) {
 	panic("not used by these tests")
 }
-func (erroringPushRepo) ListTestDevicesWithCount(context.Context, int64, int, int) ([]pushreg.Registration, int64, error) {
+func (erroringPushRepo) ListTestDevicesWithCount(context.Context, int64, pushreg.TestDevicePageRequest) ([]pushreg.Registration, int64, error) {
 	return nil, 0, nil
 }
 

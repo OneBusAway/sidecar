@@ -104,12 +104,12 @@ func (h *adminPushRegsHandler) list(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, errTestDevicesOnly.Error())
 		return
 	}
-	limit, offset, err := offsetPage(r, testDeviceDefaultLimit, testDeviceMaxLimit)
+	request, err := parseTestDevicePage(r)
 	if err != nil {
 		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
 		return
 	}
-	list, total, err := h.deps.PushRegs.ListTestDevicesWithCount(r.Context(), region.ID, limit, offset)
+	list, total, err := h.deps.PushRegs.ListTestDevicesWithCount(r.Context(), region.ID, request)
 	if err != nil {
 		serverErrorJSON(r.Context(), w, h.deps.Logger, "list test devices", err)
 		return
@@ -124,4 +124,25 @@ func (h *adminPushRegsHandler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	setTotalCount(w, total)
 	writeJSON(w, h.deps.Logger, http.StatusOK, out)
+}
+
+func parseTestDevicePage(r *http.Request) (pushreg.TestDevicePageRequest, error) {
+	limit, offset, err := offsetPage(r, testDeviceDefaultLimit, testDeviceMaxLimit)
+	if err != nil {
+		return pushreg.TestDevicePageRequest{}, err
+	}
+	query := r.URL.Query()
+	request := pushreg.TestDevicePageRequest{Limit: limit, Offset: offset, Platform: query.Get("platform")}
+	if request.Platform != "" && !pushreg.ValidOS(request.Platform) {
+		return pushreg.TestDevicePageRequest{}, errors.New("platform must be ios or android")
+	}
+	switch value := query.Get("apns_sandbox"); value {
+	case "":
+	case "true", "false":
+		sandbox := value == "true"
+		request.APNSSandbox = &sandbox
+	default:
+		return pushreg.TestDevicePageRequest{}, errors.New("apns_sandbox must be true or false")
+	}
+	return request, nil
 }

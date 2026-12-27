@@ -361,6 +361,10 @@ Sidecar and uses one read for the activity groups and audience totals.
 `platform`, `description`, `locale`, `apns_sandbox`, `last_seen_at`,
 `created_at` and `token_suffix` -- the token's last eight characters, never the
 token. Without `test_device=true` it is a `400`: there is no full listing.
+Use `platform=ios` or `platform=android` for a platform-only page, and set
+`apns_sandbox=true` or `apns_sandbox=false` to match the stored flag on iOS
+devices. The latter selects iOS registrations using the gateway's default
+APNs route. Filters apply before pagination and to `X-Total-Count`.
 
 **Push delivery history.** Every push attempt -- an alarm, a Live Activity
 update or end, each device of an alert push -- writes one `push_deliveries`

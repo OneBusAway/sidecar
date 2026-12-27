@@ -52,6 +52,15 @@ func ValidOS(os string) bool {
 	return os == OSIOS || os == OSAndroid
 }
 
+// TestDevicePageRequest selects one region's test devices before pagination.
+// APNSSandbox, when set, only matches iOS registrations.
+type TestDevicePageRequest struct {
+	Limit       int
+	Offset      int
+	Platform    string
+	APNSSandbox *bool
+}
+
 // Registration is one registered mobile device, as stored.
 type Registration struct {
 	ID              int64 // row id; the alert push cursor pages on it (design spec §2.3)
@@ -197,10 +206,10 @@ type Repository interface {
 	// CountAudienceLocaleGroups returns counts by stored locale, platform,
 	// and test-device membership in one read, without fetching device rows.
 	CountAudienceLocaleGroups(ctx context.Context, regionID int64) ([]AudienceLocaleGroup, error)
-	// ListTestDevicesWithCount returns one offset page of a region's test
-	// devices, most recently seen first, paired with the total test-device
-	// count from a single consistent read snapshot.
-	ListTestDevicesWithCount(ctx context.Context, regionID int64, limit, offset int) ([]Registration, int64, error)
+	// ListTestDevicesWithCount filters a region's test devices before
+	// paging most recently seen first. The page and matching count share
+	// one read snapshot.
+	ListTestDevicesWithCount(ctx context.Context, regionID int64, request TestDevicePageRequest) ([]Registration, int64, error)
 }
 
 // AudienceCounts pairs a region's full and test-device counts from a single

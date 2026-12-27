@@ -94,7 +94,7 @@ func testListTestDevices(t *testing.T, newStore newPushRegStoreFunc) {
 		}
 		return out
 	}
-	page, total, err := repo.ListTestDevicesWithCount(ctx, 1, 2, 0)
+	page, total, err := repo.ListTestDevicesWithCount(ctx, 1, pushreg.TestDevicePageRequest{Limit: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func testListTestDevices(t *testing.T, newStore newPushRegStoreFunc) {
 	if page[0].Description != "Aaron's iPhone" || page[0].Locale != "es-MX" || !page[0].TestDevice {
 		t.Errorf("row = %+v, want the stored description, locale and test flag", page[0])
 	}
-	page, total, err = repo.ListTestDevicesWithCount(ctx, 1, 2, 2)
+	page, total, err = repo.ListTestDevicesWithCount(ctx, 1, pushreg.TestDevicePageRequest{Limit: 2, Offset: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,9 +117,15 @@ func testListTestDevices(t *testing.T, newStore newPushRegStoreFunc) {
 	if got := tokens(page); fmt.Sprint(got) != "[dev-old]" {
 		t.Fatalf("second page = %v, want [dev-old]", got)
 	}
-	empty, emptyTotal, err := repo.ListTestDevicesWithCount(ctx, 3, 10, 0)
+	empty, emptyTotal, err := repo.ListTestDevicesWithCount(ctx, 3, pushreg.TestDevicePageRequest{Limit: 10})
 	if err != nil || emptyTotal != 0 || len(empty) != 0 {
 		t.Fatalf("ListTestDevicesWithCount(3) = (%v, %d, %v); want empty, 0", empty, emptyTotal, err)
+	}
+
+	request := pushreg.TestDevicePageRequest{Limit: 2, Platform: pushreg.OSAndroid}
+	filtered, filteredTotal, err := repo.ListTestDevicesWithCount(ctx, 1, request)
+	if err != nil || filteredTotal != 0 || len(filtered) != 0 {
+		t.Errorf("Android-only ListTestDevicesWithCount = (%v, %d, %v); want empty, 0", filtered, filteredTotal, err)
 	}
 }
 

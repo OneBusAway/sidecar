@@ -705,7 +705,7 @@ func (failingPushRegs) CountAudiences(context.Context, int64) (pushreg.AudienceC
 func (failingPushRegs) CountAudienceLocaleGroups(context.Context, int64) ([]pushreg.AudienceLocaleGroup, error) {
 	return nil, errStoreBroken
 }
-func (failingPushRegs) ListTestDevicesWithCount(context.Context, int64, int, int) ([]pushreg.Registration, int64, error) {
+func (failingPushRegs) ListTestDevicesWithCount(context.Context, int64, pushreg.TestDevicePageRequest) ([]pushreg.Registration, int64, error) {
 	return nil, 0, errStoreBroken
 }
 

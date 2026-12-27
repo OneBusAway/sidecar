@@ -80,8 +80,8 @@ func (f *fakePushRepo) CountAudiences(ctx context.Context, regionID int64) (push
 func (f *fakePushRepo) CountAudienceLocaleGroups(ctx context.Context, regionID int64) ([]pushreg.AudienceLocaleGroup, error) {
 	return f.real.CountAudienceLocaleGroups(ctx, regionID)
 }
-func (f *fakePushRepo) ListTestDevicesWithCount(ctx context.Context, regionID int64, limit, offset int) ([]pushreg.Registration, int64, error) {
-	return f.real.ListTestDevicesWithCount(ctx, regionID, limit, offset)
+func (f *fakePushRepo) ListTestDevicesWithCount(ctx context.Context, regionID int64, request pushreg.TestDevicePageRequest) ([]pushreg.Registration, int64, error) {
+	return f.real.ListTestDevicesWithCount(ctx, regionID, request)
 }
 
 // feedbackRequest issues a POST to /webhooks/gorush with a JSON body.

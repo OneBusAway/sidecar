@@ -62,8 +62,16 @@ GROUP BY locale, operating_system, test_device;
 -- list, matching OBACloud's order).
 SELECT * FROM push_registrations
 WHERE region_id = sqlc.arg(region_id) AND test_device
+  AND (operating_system = sqlc.arg(platform) OR length(sqlc.arg(platform)) = 0)
+  AND (sqlc.narg(sandbox) IS NULL OR (operating_system = 'ios' AND apns_sandbox = sqlc.narg(sandbox)))
 ORDER BY last_seen_at DESC, id DESC
 LIMIT sqlc.arg(max_rows) OFFSET sqlc.arg(skip_rows);
+
+-- name: CountMatchingTestDevices :one
+SELECT COUNT(*) FROM push_registrations
+WHERE region_id = sqlc.arg(region_id) AND test_device
+  AND (operating_system = sqlc.arg(platform) OR length(sqlc.arg(platform)) = 0)
+  AND (sqlc.narg(sandbox) IS NULL OR (operating_system = 'ios' AND apns_sandbox = sqlc.narg(sandbox)));
 
 -- name: PushRegistrationActivity :many
 SELECT operating_system, test_device,

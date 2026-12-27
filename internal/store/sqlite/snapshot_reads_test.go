@@ -208,7 +208,7 @@ func TestSnapshotPairedMethods(t *testing.T) {
 	if err != nil || ac.All.Total != 2 || ac.Test.Total != 1 {
 		t.Fatalf("CountAudiences = (%+v, %v), want All=2 Test=1", ac, err)
 	}
-	td, tdTotal, err := pr.ListTestDevicesWithCount(ctx, 1, 10, 0)
+	td, tdTotal, err := pr.ListTestDevicesWithCount(ctx, 1, pushreg.TestDevicePageRequest{Limit: 10})
 	if err != nil || tdTotal != 1 || len(td) != 1 || td[0].Token != "t1" {
 		t.Fatalf("ListTestDevicesWithCount = (%v, %d, %v)", td, tdTotal, err)
 	}

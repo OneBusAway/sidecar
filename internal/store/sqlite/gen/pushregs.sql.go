@@ -9,6 +9,26 @@ import (
 	"context"
 )
 
+const countMatchingTestDevices = `-- name: CountMatchingTestDevices :one
+SELECT COUNT(*) FROM push_registrations
+WHERE region_id = ?1 AND test_device
+  AND (operating_system = ?2 OR length(?2) = 0)
+  AND (?3 IS NULL OR (operating_system = 'ios' AND apns_sandbox = ?3))
+`
+
+type CountMatchingTestDevicesParams struct {
+	RegionID int64
+	Platform string
+	Sandbox  interface{}
+}
+
+func (q *Queries) CountMatchingTestDevices(ctx context.Context, arg CountMatchingTestDevicesParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countMatchingTestDevices, arg.RegionID, arg.Platform, arg.Sandbox)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countPushAudience = `-- name: CountPushAudience :many
 SELECT operating_system, COUNT(*) AS n FROM push_registrations
 WHERE region_id = ?1
@@ -234,12 +254,16 @@ func (q *Queries) ListPushAudience(ctx context.Context, arg ListPushAudiencePara
 const listTestDevices = `-- name: ListTestDevices :many
 SELECT id, region_id, token, operating_system, apns_sandbox, locale, test_device, description, last_seen_at, created_at, updated_at FROM push_registrations
 WHERE region_id = ?1 AND test_device
+  AND (operating_system = ?2 OR length(?2) = 0)
+  AND (?3 IS NULL OR (operating_system = 'ios' AND apns_sandbox = ?3))
 ORDER BY last_seen_at DESC, id DESC
-LIMIT ?3 OFFSET ?2
+LIMIT ?5 OFFSET ?4
 `
 
 type ListTestDevicesParams struct {
 	RegionID int64
+	Platform string
+	Sandbox  interface{}
 	SkipRows int64
 	MaxRows  int64
 }
@@ -247,7 +271,13 @@ type ListTestDevicesParams struct {
 // One region's test devices, most recently seen first (the admin test-device
 // list, matching OBACloud's order).
 func (q *Queries) ListTestDevices(ctx context.Context, arg ListTestDevicesParams) ([]PushRegistration, error) {
-	rows, err := q.db.QueryContext(ctx, listTestDevices, arg.RegionID, arg.SkipRows, arg.MaxRows)
+	rows, err := q.db.QueryContext(ctx, listTestDevices,
+		arg.RegionID,
+		arg.Platform,
+		arg.Sandbox,
+		arg.SkipRows,
+		arg.MaxRows,
+	)
 	if err != nil {
 		return nil, err
 	}
