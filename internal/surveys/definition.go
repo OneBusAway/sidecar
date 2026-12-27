@@ -166,3 +166,49 @@ func QuestionsEqual(stored []Question, want []QuestionDefinition) bool {
 	}
 	return true
 }
+
+// QuestionEditPlan describes which question IDs an edit will preserve or
+// remove, and how many new IDs storage will assign to the proposed questions.
+type QuestionEditPlan struct {
+	Changed      bool
+	RetainedIDs  []int64
+	RemovedIDs   []int64
+	NewQuestions int
+}
+
+// PlanQuestionEdit checks question ownership and projects the result of editing
+// a survey. The stored and proposed questions must use normalized content.
+func PlanQuestionEdit(stored []Question, want []QuestionDefinition) (QuestionEditPlan, error) {
+	if QuestionsEqual(stored, want) {
+		// A legacy document may omit every ID while leaving the questions
+		// unchanged. In that case the existing IDs stay in place.
+		plan := QuestionEditPlan{}
+		for _, q := range stored {
+			plan.RetainedIDs = append(plan.RetainedIDs, q.ID)
+		}
+		return plan, nil
+	}
+
+	remaining := make(map[int64]bool, len(stored))
+	for _, q := range stored {
+		remaining[q.ID] = true
+	}
+	plan := QuestionEditPlan{Changed: true}
+	for i, q := range want {
+		if q.ID == nil {
+			plan.NewQuestions++
+			continue
+		}
+		if !remaining[*q.ID] {
+			return QuestionEditPlan{}, fmt.Errorf("question %d (id %d): %w", i+1, *q.ID, ErrUnknownQuestion)
+		}
+		plan.RetainedIDs = append(plan.RetainedIDs, *q.ID)
+		delete(remaining, *q.ID)
+	}
+	for _, q := range stored {
+		if remaining[q.ID] {
+			plan.RemovedIDs = append(plan.RemovedIDs, q.ID)
+		}
+	}
+	return plan, nil
+}

@@ -30,6 +30,14 @@ type AudienceReport struct {
 	All        pushreg.AudienceCount
 	Test       pushreg.AudienceCount
 	ForcedTest bool
+	ByLanguage map[string]LanguageAudienceCount
+}
+
+// LanguageAudienceCount is the full and test audience for one message
+// language after applying the dispatcher's locale fallback.
+type LanguageAudienceCount struct {
+	All  int64 `json:"all"`
+	Test int64 `json:"test"`
 }
 
 // Enqueue validates and inserts a queued push for alertID. Errors:
@@ -122,6 +130,46 @@ func (e *Enqueuer) AudienceFor(ctx context.Context, alertID int64) (AudienceRepo
 		return AudienceReport{}, fmt.Errorf("alertpush: count audiences: %w", err)
 	}
 	return AudienceReport{All: counts.All, Test: counts.Test, ForcedTest: a.IsTest}, nil
+}
+
+// AudienceByLanguage reports the regional audiences for the default copy
+// and assigns each device group to the language the dispatcher would use.
+func (e *Enqueuer) AudienceByLanguage(ctx context.Context, a alerts.Alert, catalog []string) (AudienceReport, error) {
+	groups, err := e.PushRegs.CountAudienceLocaleGroups(ctx, a.RegionID)
+	if err != nil {
+		return AudienceReport{}, fmt.Errorf("alertpush: count audience languages: %w", err)
+	}
+	byLanguage := make(map[string]LanguageAudienceCount, len(catalog)+1)
+	byLanguage[EnglishKey] = LanguageAudienceCount{}
+	for _, language := range catalog {
+		byLanguage[language] = LanguageAudienceCount{}
+	}
+	report := AudienceReport{ForcedTest: a.IsTest, ByLanguage: byLanguage}
+	for _, group := range groups {
+		language := pushreg.NormalizeLocale(group.Locale, catalog)
+		if language == "" {
+			language = EnglishKey
+		}
+		count := byLanguage[language]
+		count.All += group.Count
+		addAudienceGroup(&report.All, group)
+		if group.TestDevice {
+			count.Test += group.Count
+			addAudienceGroup(&report.Test, group)
+		}
+		byLanguage[language] = count
+	}
+	return report, nil
+}
+
+func addAudienceGroup(count *pushreg.AudienceCount, group pushreg.AudienceLocaleGroup) {
+	count.Total += group.Count
+	switch group.Platform {
+	case pushreg.OSIOS:
+		count.IOS += group.Count
+	case pushreg.OSAndroid:
+		count.Android += group.Count
+	}
 }
 
 // checkCooldown checks the per-alert AlertSpacing limit for an "all" push

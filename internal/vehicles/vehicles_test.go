@@ -46,7 +46,7 @@ func TestNormalize(t *testing.T) {
 // filterMatches wraps the unexported filter, discarding the truncation flag,
 // for the tests below that only care about the matched slice.
 func filterMatches(fleet []obaapi.Vehicle, q string) []Match {
-	matches, _ := filter(fleet, q)
+	matches, _ := filter(fleet, q, "")
 	return matches
 }
 
@@ -135,14 +135,14 @@ func TestFilterTruncationFlag(t *testing.T) {
 	}
 
 	t.Run("exactly MaxResults matches is not truncated", func(t *testing.T) {
-		_, truncated := filter(build(MaxResults), "999")
+		_, truncated := filter(build(MaxResults), "999", "")
 		if truncated {
 			t.Error("truncated = true for an exactly-at-cap result, want false")
 		}
 	})
 
 	t.Run("one more than MaxResults is truncated", func(t *testing.T) {
-		_, truncated := filter(build(MaxResults+1), "999")
+		_, truncated := filter(build(MaxResults+1), "999", "")
 		if !truncated {
 			t.Error("truncated = false for a result exceeding the cap, want true")
 		}

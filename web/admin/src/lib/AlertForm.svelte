@@ -55,6 +55,11 @@
 	// zone someone chose.
 	const zone = $derived(region.timezone);
 
+	export function hasUnsavedChanges(): boolean {
+		const fields = Object.keys(initialValues) as (keyof AlertFormValues)[];
+		return fields.some((field) => values[field] !== initialValues[field]);
+	}
+
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		busy = true;

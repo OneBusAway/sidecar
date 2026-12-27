@@ -5,9 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/url"
 	"path/filepath"
-	"strings"
 )
 
 // VerifyBackup checks an existing restored SQLite file and returns its
@@ -18,14 +16,13 @@ func VerifyBackup(ctx context.Context, path string) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("resolve database path: %w", err)
 	}
-	uri := url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(path), "/"), RawQuery: "mode=ro"}
-	db, err := sql.Open("sqlite", uri.String())
+	store, err := OpenReadOnly(path)
 	if err != nil {
 		return 0, fmt.Errorf("open restored database: %w", err)
 	}
-	defer func() { _ = db.Close() }()
+	defer func() { _ = store.Close() }()
 
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return 0, fmt.Errorf("read restored database: %w", err)
 	}

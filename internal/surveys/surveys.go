@@ -266,6 +266,9 @@ type Repository interface {
 	GetResponse(ctx context.Context, publicID string) (Response, error)                                     // ErrNotFound
 	AmendResponse(ctx context.Context, publicID string, incoming []Answer, now time.Time) (Response, error) // ErrNotFound, ErrTooManyAnswers
 	ListResponses(ctx context.Context, surveyID int64) ([]Response, error)
+	// ResponseCoverage counts non-blank answers for each current question
+	// and all submissions in one read snapshot. A foreign survey is ErrNotFound.
+	ResponseCoverage(ctx context.Context, regionID, surveyID int64) (ResponseCoverage, error)
 	// ListResponsesPageWithCount returns one bounded page of ListResponses
 	// (SC-21) -- at most limit responses strictly after the cursor in
 	// ListResponses' (CreatedAt, ID) order -- paired with the survey's total
@@ -281,6 +284,20 @@ type Repository interface {
 	// GetResponseInRegion resolves one response through its survey's study's
 	// region, in a single query.
 	GetResponseInRegion(ctx context.Context, regionID int64, publicID string) (Response, error)
+}
+
+// QuestionCoverage counts the responses with a non-blank answer for one
+// current survey question.
+type QuestionCoverage struct {
+	QuestionID int64
+	Answered   int64
+}
+
+// ResponseCoverage pairs the number of submissions with each current
+// question's coverage, in survey question order.
+type ResponseCoverage struct {
+	Responses int64
+	Questions []QuestionCoverage
 }
 
 // SurveyWithCount pairs a survey definition with its response count from a

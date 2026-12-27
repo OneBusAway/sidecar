@@ -47,6 +47,7 @@ type Cache[V any] struct {
 	failureTTL time.Duration
 
 	group singleflight.Group
+	stats statsCounters
 
 	mu    sync.Mutex
 	items map[string]*list.Element
@@ -116,6 +117,11 @@ func (c *Cache[V]) RememberFailures(d time.Duration) *Cache[V] {
 // (no values at all) is no more correct.
 func (c *Cache[V]) Get(ctx context.Context, key string, fetch func(context.Context) (V, error)) (V, error) {
 	if v, ok, err := c.lookup(key); ok {
+		if err != nil {
+			c.stats.failureHits.Add(1)
+		} else {
+			c.stats.valueHits.Add(1)
+		}
 		return v, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -140,6 +146,7 @@ func (c *Cache[V]) Get(ctx context.Context, key string, fetch func(context.Conte
 
 		v, err := fetch(fetchCtx)
 		if err != nil {
+			c.stats.fetchFailures.Add(1)
 			// The waiters on this fetch get the failure itself; only later
 			// Gets get the ErrRecentFailure replay.
 			// The zero value is stored, not whatever fetch returned beside
@@ -151,6 +158,7 @@ func (c *Cache[V]) Get(ctx context.Context, key string, fetch func(context.Conte
 			return nil, err
 		}
 		c.store(key, v, nil)
+		c.stats.fetchSuccesses.Add(1)
 		return v, nil
 	})
 

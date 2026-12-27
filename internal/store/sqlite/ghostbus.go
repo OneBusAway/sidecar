@@ -186,12 +186,12 @@ func (r *ghostBusRepo) RecordSnapshotFailure(ctx context.Context, id int64, now 
 	return n, nil
 }
 
-// ListForExport returns every report in regionID created at or after
-// sinceUnix (0 = all), for the agency CSV/JSON export.
-func (r *ghostBusRepo) ListForExport(ctx context.Context, regionID int64, sinceUnix int64) ([]ghostbus.Report, error) {
+// ListForExport returns all reports within the region and export window.
+func (r *ghostBusRepo) ListForExport(ctx context.Context, regionID int64, window ghostbus.ExportWindow) ([]ghostbus.Report, error) {
 	rows, err := r.q.ListGhostBusReportsForExport(ctx, gen.ListGhostBusReportsForExportParams{
 		RegionID: regionID,
-		Since:    sinceUnix,
+		Since:    window.Since,
+		BeforeAt: int64ToNullInt64(window.Before),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: list ghost bus reports for export (region %d): %w", regionID, err)
@@ -203,9 +203,9 @@ func (r *ghostBusRepo) ListForExport(ctx context.Context, regionID int64, sinceU
 	return out, nil
 }
 
-func listForExportPageWith(ctx context.Context, q *gen.Queries, regionID, sinceUnix, afterID int64, limit int) ([]ghostbus.Report, error) {
+func listForExportPageWith(ctx context.Context, q *gen.Queries, regionID int64, window ghostbus.ExportWindow, afterID int64, limit int) ([]ghostbus.Report, error) {
 	rows, err := q.ListGhostBusReportsForExportPage(ctx, gen.ListGhostBusReportsForExportPageParams{
-		RegionID: regionID, Since: sinceUnix, AfterID: afterID, MaxRows: int64(limit),
+		RegionID: regionID, Since: window.Since, BeforeAt: int64ToNullInt64(window.Before), AfterID: afterID, MaxRows: int64(limit),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: list ghost bus reports page (region %d): %w", regionID, err)
@@ -218,12 +218,16 @@ func listForExportPageWith(ctx context.Context, q *gen.Queries, regionID, sinceU
 }
 
 // ListForExportPage returns one bounded page of ListForExport after afterID.
-func (r *ghostBusRepo) ListForExportPage(ctx context.Context, regionID, sinceUnix, afterID int64, limit int) ([]ghostbus.Report, error) {
-	return listForExportPageWith(ctx, r.q, regionID, sinceUnix, afterID, limit)
+func (r *ghostBusRepo) ListForExportPage(ctx context.Context, regionID int64, window ghostbus.ExportWindow, afterID int64, limit int) ([]ghostbus.Report, error) {
+	return listForExportPageWith(ctx, r.q, regionID, window, afterID, limit)
 }
 
-func tripReportCountsWith(ctx context.Context, q *gen.Queries, regionID, sinceUnix int64) (map[ghostbus.TripKey]int, error) {
-	rows, err := q.CountGhostBusReportsByTrip(ctx, gen.CountGhostBusReportsByTripParams{RegionID: regionID, Since: sinceUnix})
+func tripReportCountsWith(ctx context.Context, q *gen.Queries, regionID, sinceUnix int64, before ...*int64) (map[ghostbus.TripKey]int, error) {
+	var until *int64
+	if len(before) > 0 {
+		until = before[0]
+	}
+	rows, err := q.CountGhostBusReportsByTrip(ctx, gen.CountGhostBusReportsByTripParams{RegionID: regionID, Since: sinceUnix, BeforeAt: int64ToNullInt64(until)})
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: count ghost bus reports by trip (region %d): %w", regionID, err)
 	}
@@ -234,16 +238,14 @@ func tripReportCountsWith(ctx context.Context, q *gen.Queries, regionID, sinceUn
 	return out, nil
 }
 
-// ExportSnapshot runs fn with per-trip counts and a snapshot-bound page
-// reader inside one read-only transaction.
-func (r *ghostBusRepo) ExportSnapshot(ctx context.Context, regionID, sinceUnix int64, fn func(counts map[ghostbus.TripKey]int, nextPage func(afterID int64, limit int) ([]ghostbus.Report, error)) error) error {
+func (r *ghostBusRepo) ExportWindowSnapshot(ctx context.Context, regionID int64, window ghostbus.ExportWindow, fn func(counts map[ghostbus.TripKey]int, nextPage func(afterID int64, limit int) ([]ghostbus.Report, error)) error) error {
 	return readTxErr(ctx, r.db, r.q, fmt.Sprintf("export ghost bus reports (region %d)", regionID), func(q *gen.Queries) error {
-		counts, err := tripReportCountsWith(ctx, q, regionID, sinceUnix)
+		counts, err := tripReportCountsWith(ctx, q, regionID, window.Since, window.Before)
 		if err != nil {
 			return err
 		}
 		return fn(counts, func(afterID int64, limit int) ([]ghostbus.Report, error) {
-			return listForExportPageWith(ctx, q, regionID, sinceUnix, afterID, limit)
+			return listForExportPageWith(ctx, q, regionID, window, afterID, limit)
 		})
 	})
 }

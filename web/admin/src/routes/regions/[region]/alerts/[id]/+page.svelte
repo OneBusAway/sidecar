@@ -2,6 +2,7 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import AlertForm from '$lib/AlertForm.svelte';
+	import RiderAlertPreview from '$lib/RiderAlertPreview.svelte';
 	import { api, ApiError, regionPath } from '$lib/api';
 	import {
 		alertBadges,
@@ -46,6 +47,7 @@
 	 * and the server agreeing without throwing away unsaved work.
 	 */
 	let savedRevision = $state(0);
+	let detailsForm = $state<ReturnType<typeof AlertForm>>();
 
 	function message(err: unknown, fallback: string): string {
 		if (err instanceof ApiError) return err.message;
@@ -72,6 +74,30 @@
 			await reload();
 		} catch (err) {
 			actionError = message(err, 'could not change published state');
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function copyAsDraft() {
+		if (
+			detailsForm?.hasUnsavedChanges() &&
+			!confirm('Copy the saved alert and discard your unsaved changes?')
+		) {
+			return;
+		}
+		busy = true;
+		actionError = '';
+		try {
+			const copy = await api.post<Alert>(`${alertPath}/copy`);
+			await goto(
+				resolve('/regions/[region]/alerts/[id]', {
+					region: String(copy.region_id),
+					id: String(copy.id),
+				}),
+			);
+		} catch (err) {
+			actionError = message(err, 'could not copy alert as a draft');
 		} finally {
 			busy = false;
 		}
@@ -351,6 +377,10 @@
 	<dd>{alert.updated_at}</dd>
 </dl>
 
+{#if alert.feed_preview}
+	<RiderAlertPreview feed={alert.feed_preview} timezone={zone} />
+{/if}
+
 {#if actionError}<p class="error" role="alert">{actionError}</p>{/if}
 
 <div class="actions">
@@ -360,6 +390,9 @@
 		onclick={() => setPublished(!alert.published)}
 	>
 		{alert.published ? 'Unpublish' : 'Publish'}
+	</button>
+	<button type="button" disabled={busy} onclick={copyAsDraft}>
+		Copy as draft
 	</button>
 	<button type="button" class="danger" disabled={busy} onclick={remove}>
 		Delete
@@ -516,6 +549,7 @@
 -->
 {#key `${alert.id}:${savedRevision}`}
 	<AlertForm
+		bind:this={detailsForm}
 		region={data.region}
 		initial={alert}
 		submitLabel="Save changes"

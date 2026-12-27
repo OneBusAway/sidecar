@@ -10,6 +10,53 @@ import (
 	"database/sql"
 )
 
+const countAnswersBySurveyQuestion = `-- name: CountAnswersBySurveyQuestion :many
+WITH answered AS (
+  SELECT q.id AS question_id, COUNT(DISTINCT r.id) AS responses
+  FROM survey_responses AS r
+  JOIN json_each(r.answers) AS answer
+  JOIN survey_questions AS q
+    ON q.id = CAST(json_extract(answer.value, '$.question_id') AS INTEGER)
+   AND q.survey_id = r.survey_id
+  WHERE r.survey_id = ?1
+    AND length(trim(CAST(json_extract(answer.value, '$.answer') AS TEXT), char(9, 10, 13, 32))) > 0
+  GROUP BY q.id
+)
+SELECT q.id AS question_id, CAST(COALESCE(answered.responses, 0) AS INTEGER) AS answered
+FROM survey_questions AS q
+LEFT JOIN answered ON answered.question_id = q.id
+WHERE q.survey_id = ?1
+ORDER BY q.position
+`
+
+type CountAnswersBySurveyQuestionRow struct {
+	QuestionID int64
+	Answered   int64
+}
+
+func (q *Queries) CountAnswersBySurveyQuestion(ctx context.Context, surveyID int64) ([]CountAnswersBySurveyQuestionRow, error) {
+	rows, err := q.db.QueryContext(ctx, countAnswersBySurveyQuestion, surveyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountAnswersBySurveyQuestionRow{}
+	for rows.Next() {
+		var i CountAnswersBySurveyQuestionRow
+		if err := rows.Scan(&i.QuestionID, &i.Answered); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countResponsesForSurvey = `-- name: CountResponsesForSurvey :one
 SELECT COUNT(*) FROM survey_responses WHERE survey_id = ?1
 `
@@ -754,6 +801,25 @@ func (q *Queries) ListSurveysByRegion(ctx context.Context, regionID int64) ([]Su
 		return nil, err
 	}
 	return items, nil
+}
+
+const surveyIDInRegion = `-- name: SurveyIDInRegion :one
+SELECT surveys.id
+FROM surveys
+JOIN studies ON studies.id = surveys.study_id
+WHERE surveys.id = ?1 AND studies.region_id = ?2
+`
+
+type SurveyIDInRegionParams struct {
+	SurveyID int64
+	RegionID int64
+}
+
+func (q *Queries) SurveyIDInRegion(ctx context.Context, arg SurveyIDInRegionParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, surveyIDInRegion, arg.SurveyID, arg.RegionID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }
 
 const updateResponseAnswers = `-- name: UpdateResponseAnswers :one

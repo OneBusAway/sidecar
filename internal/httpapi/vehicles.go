@@ -20,7 +20,8 @@ func (h *vehiclesHandler) search(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 
-	matches, err := h.deps.Vehicles.Search(ctx, region, r.URL.Query().Get("query"))
+	query := r.URL.Query()
+	matches, err := h.deps.Vehicles.Search(ctx, region, query.Get("query"), query.Get("agency_id"))
 	if err != nil {
 		// 502, not an empty 200: an empty list is indistinguishable from "no
 		// such vehicle", so a rider searching for a bus that exists would be
