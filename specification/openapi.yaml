@@ -1021,6 +1021,10 @@ components:
               description: Raw APNs device token (iOS) or FCM registration token (Android).
             apns_sandbox:
               $ref: '#/components/schemas/ApnsSandboxParam'
+              description: >-
+                APNs environment for an iOS departure alarm. When omitted, the
+                alarm uses the device's existing iOS registration in this region.
+                An unregistered token defaults to production.
 
     LiveActivityCreateRequest:
       type: object

@@ -379,7 +379,7 @@ func TestCreateV2_SideEffectSandboxCarriedOrPreserved(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			h, _, pushRepo, regionRepo := newAlarmsTestServer(t, &fakeAlarmsOBA{})
+			h, alarmRepo, pushRepo, regionRepo := newAlarmsTestServer(t, &fakeAlarmsOBA{})
 			putRegionWithBaseURL(t, regionRepo, 1, "https://sidecar.example.org")
 			if err := pushRepo.Upsert(context.Background(), pushreg.Upsert{
 				RegionID: 1, Token: "push1", OperatingSystem: pushreg.OSIOS, APNSSandbox: tt.seedSandbox,
@@ -395,7 +395,14 @@ func TestCreateV2_SideEffectSandboxCarriedOrPreserved(t *testing.T) {
 				t.Fatalf("Get(push1): %v", err)
 			}
 			if reg.APNSSandbox != tt.want {
-				t.Errorf("APNSSandbox = %v, want %v", reg.APNSSandbox, tt.want)
+				t.Errorf("registration APNSSandbox = %v, want %v", reg.APNSSandbox, tt.want)
+			}
+			queued, err := alarmRepo.ListDue(t.Context(), base, 10)
+			if err != nil || len(queued) != 1 {
+				t.Fatalf("queued alarms = %+v, err = %v; want one alarm", queued, err)
+			}
+			if queued[0].APNSSandbox != tt.want {
+				t.Errorf("queued alarm APNSSandbox = %v, want %v", queued[0].APNSSandbox, tt.want)
 			}
 		})
 	}

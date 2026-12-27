@@ -77,11 +77,6 @@ func (h *alarmsHandler) create(version int) http.HandlerFunc {
 			return
 		}
 
-		sandbox := false
-		if version == 2 && os == pushreg.OSIOS {
-			sandbox = parseAPNSSandbox(p, h.deps.Logger)
-		}
-
 		tripID, serviceDate, vehicleID, stopSeq := trip.TripID, trip.ServiceDate, trip.VehicleID, trip.StopSequence
 		sb, sbOK := p.int64("seconds_before")
 		secondsBefore := alarms.NormalizeSecondsBefore(sb, sbOK)
@@ -102,6 +97,15 @@ func (h *alarmsHandler) create(version int) http.HandlerFunc {
 		} else if full {
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
+		}
+
+		var sandbox, sandboxGiven bool
+		if version == 2 && os == pushreg.OSIOS {
+			sandbox, sandboxGiven, err = h.alarmSandbox(r.Context(), region.ID, userPushID, p)
+			if err != nil {
+				writeServerError(r.Context(), w, h.deps.Logger, region.ID, "read iOS alarm environment", sanitizeToken(err, userPushID))
+				return
+			}
 		}
 
 		message := h.composeMessage(r.Context(), region, stopID, tripID, serviceDate, vehicleID, stopSeq, secondsBefore)
@@ -152,10 +156,6 @@ func (h *alarmsHandler) create(version int) http.HandlerFunc {
 			// while alarmBoundsMessages enforces the same token cap
 			// (maxTokenLen, spec §2.6) on user_push_id upfront for 422
 			// responses and the alarm throttle bounds how often this runs.
-			sandboxGiven := false
-			if raw, ok := p.str("apns_sandbox"); ok && raw != "" {
-				sandboxGiven = true
-			}
 			if err := h.deps.PushRegs.Upsert(r.Context(), pushreg.Upsert{
 				RegionID: region.ID, Token: userPushID, OperatingSystem: os,
 				APNSSandbox:           sandbox,
@@ -171,6 +171,23 @@ func (h *alarmsHandler) create(version int) http.HandlerFunc {
 
 		writeJSON(w, h.deps.Logger, http.StatusCreated,
 			map[string]string{"url": alarmURL(region, r, version, created.Token)})
+	}
+}
+
+// alarmSandbox resolves the environment for a v2 iOS alarm. An omitted
+// flag inherits the device's regional registration when available.
+func (h *alarmsHandler) alarmSandbox(ctx context.Context, regionID int64, token string, p params) (sandbox, given bool, err error) {
+	if raw, ok := p.str("apns_sandbox"); ok && raw != "" {
+		return parseAPNSSandbox(p, h.deps.Logger), true, nil
+	}
+	registration, err := h.deps.PushRegs.Get(ctx, regionID, token)
+	switch {
+	case errors.Is(err, pushreg.ErrNotFound):
+		return false, false, nil
+	case err != nil:
+		return false, false, err
+	default:
+		return registration.OperatingSystem == pushreg.OSIOS && registration.APNSSandbox, false, nil
 	}
 }
 
