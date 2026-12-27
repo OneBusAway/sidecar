@@ -136,7 +136,7 @@ WHERE survey_id = @survey_id AND user_identifier = @user_identifier;
 -- name: ListResponsesBySurveyPage :many
 SELECT * FROM survey_responses
 WHERE survey_id = @survey_id
-  AND (created_at > @after_created_at OR (created_at = @after_created_at AND id > @after_id))
+  AND (created_at, id) > (@after_created_at, @after_id)
 ORDER BY created_at ASC, id ASC
 LIMIT @max_rows;
 
