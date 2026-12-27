@@ -54,6 +54,7 @@ ORDER BY start_time DESC, id DESC;
 -- nonexistent fourth placeholder and every Feed call fail.
 SELECT * FROM alerts
 WHERE region_id = sqlc.arg(region_id)
+  AND (CAST(sqlc.narg(agency_id) AS TEXT) IS NULL OR agency_id = sqlc.narg(agency_id))
   AND published = TRUE
   AND (is_test = FALSE OR CAST(sqlc.arg(include_test) AS BOOLEAN))
 ORDER BY start_time DESC, id DESC
@@ -70,6 +71,7 @@ LIMIT sqlc.arg(limit);
 SELECT * FROM alert_translations WHERE alert_id IN (
   SELECT id FROM alerts
   WHERE region_id = sqlc.arg(region_id)
+    AND (CAST(sqlc.narg(agency_id) AS TEXT) IS NULL OR agency_id = sqlc.narg(agency_id))
     AND published = TRUE
     AND (is_test = FALSE OR CAST(sqlc.arg(include_test) AS BOOLEAN))
   ORDER BY start_time DESC, id DESC

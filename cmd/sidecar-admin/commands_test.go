@@ -125,7 +125,7 @@ func TestRoundTrip_CreatePublishAppearsInFeed(t *testing.T) {
 		t.Fatalf("alert publish: %v", pubErr)
 	}
 
-	feed, err := store.Alerts().Feed(context.Background(), 1, false, alerts.FeedLimit)
+	feed, err := store.Alerts().Feed(context.Background(), 1, "", false, alerts.FeedLimit)
 	if err != nil {
 		t.Fatalf("Feed: %v", err)
 	}
@@ -152,7 +152,7 @@ func TestDraftNotInFeed(t *testing.T) {
 		t.Fatalf("alert create: %v", err)
 	}
 
-	feed, err := store.Alerts().Feed(context.Background(), 1, false, alerts.FeedLimit)
+	feed, err := store.Alerts().Feed(context.Background(), 1, "", false, alerts.FeedLimit)
 	if err != nil {
 		t.Fatalf("Feed: %v", err)
 	}
@@ -575,7 +575,7 @@ func TestTranslateThenEditWithholdsStaleTranslation(t *testing.T) {
 			t.Errorf("CLI translation %s/%s provenance = %q %v, want edited with a time", tr.Language, tr.Field, tr.Status, tr.TranslatedAt)
 		}
 	}
-	feed, err := store.Alerts().Feed(ctx, 1, false, alerts.FeedLimit)
+	feed, err := store.Alerts().Feed(ctx, 1, "", false, alerts.FeedLimit)
 	if err != nil {
 		t.Fatalf("Feed: %v", err)
 	}
@@ -588,7 +588,7 @@ func TestTranslateThenEditWithholdsStaleTranslation(t *testing.T) {
 		t.Fatalf("alert edit: %v", editErr)
 	}
 
-	feed2, err := store.Alerts().Feed(ctx, 1, false, alerts.FeedLimit)
+	feed2, err := store.Alerts().Feed(ctx, 1, "", false, alerts.FeedLimit)
 	if err != nil {
 		t.Fatalf("Feed: %v", err)
 	}

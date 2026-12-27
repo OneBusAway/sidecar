@@ -894,11 +894,12 @@ func (r *alertRepo) List(ctx context.Context, f alerts.ListFilter) ([]alerts.Ale
 }
 
 // Feed returns published alerts for one region, newest first, capped at
-// limit, with translations attached. Both queries run inside a single read
-// transaction: on separate pool connections a concurrent publish could shift
+// limit, with translations attached. The optional agency filter is applied
+// before the limit. Both queries run inside a single read transaction:
+// on separate pool connections a concurrent publish could shift
 // the top-N set between the two queries, silently dropping translations from
 // an alert in the response.
-func (r *alertRepo) Feed(ctx context.Context, regionID int64, includeTest bool, limit int) ([]alerts.Alert, error) {
+func (r *alertRepo) Feed(ctx context.Context, regionID int64, agencyID string, includeTest bool, limit int) ([]alerts.Alert, error) {
 	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: feed: begin tx: %w", err)
@@ -907,9 +908,11 @@ func (r *alertRepo) Feed(ctx context.Context, regionID int64, includeTest bool, 
 	defer func() { _ = tx.Rollback() }()
 
 	q := r.q.WithTx(tx)
+	agency := sql.NullString{String: agencyID, Valid: agencyID != ""}
 
 	alertRows, err := q.FeedAlerts(ctx, gen.FeedAlertsParams{
 		RegionID:    regionID,
+		AgencyID:    agency,
 		IncludeTest: includeTest,
 		Limit:       int64(limit),
 	})
@@ -919,6 +922,7 @@ func (r *alertRepo) Feed(ctx context.Context, regionID int64, includeTest bool, 
 
 	translationRows, err := q.FeedTranslations(ctx, gen.FeedTranslationsParams{
 		RegionID:    regionID,
+		AgencyID:    agency,
 		IncludeTest: includeTest,
 		Limit:       int64(limit),
 	})

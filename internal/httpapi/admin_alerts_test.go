@@ -1907,7 +1907,7 @@ func (failingAlerts) Delete(context.Context, int64) error { return errStoreBroke
 func (failingAlerts) List(context.Context, alerts.ListFilter) ([]alerts.Alert, error) {
 	return nil, errStoreBroken
 }
-func (failingAlerts) Feed(context.Context, int64, bool, int) ([]alerts.Alert, error) {
+func (failingAlerts) Feed(context.Context, int64, string, bool, int) ([]alerts.Alert, error) {
 	return nil, errStoreBroken
 }
 func (failingAlerts) UpsertTranslation(context.Context, int64, alerts.Translation, time.Time) error {

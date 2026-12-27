@@ -83,7 +83,7 @@ func (h *alertsHandler) buildFeed(w http.ResponseWriter, r *http.Request) (msg *
 	}
 	id, ctx := region.ID, r.Context()
 
-	rows, err := h.deps.Alerts.Feed(ctx, id, includeTest(r), alerts.FeedLimit)
+	rows, err := h.deps.Alerts.Feed(ctx, id, r.URL.Query().Get("agency_id"), includeTest(r), alerts.FeedLimit)
 	if err != nil {
 		writeServerError(r.Context(), w, h.deps.Logger, id, "feed alerts", err)
 		return nil, 0, false

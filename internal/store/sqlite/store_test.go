@@ -451,7 +451,7 @@ func TestFeed(t *testing.T) {
 		t.Fatalf("UpsertTranslation(second): %v", err)
 	}
 
-	feed, feedErr := repo.Feed(ctx, 1, false, 10)
+	feed, feedErr := repo.Feed(ctx, 1, "", false, 10)
 	if feedErr != nil {
 		t.Fatalf("Feed: %v", feedErr)
 	}

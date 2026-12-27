@@ -101,9 +101,9 @@ type Repository interface {
 	List(ctx context.Context, f ListFilter) ([]Alert, error)
 
 	// Feed returns published alerts for one region, newest first, capped at
-	// limit, with translations attached. Implementations run both queries in a
-	// single read transaction.
-	Feed(ctx context.Context, regionID int64, includeTest bool, limit int) ([]Alert, error)
+	// limit, with translations attached. A nonempty agencyID filters before
+	// the limit. Implementations run both queries in a single read transaction.
+	Feed(ctx context.Context, regionID int64, agencyID string, includeTest bool, limit int) ([]Alert, error)
 
 	UpsertTranslation(ctx context.Context, alertID int64, t Translation, now time.Time) error
 	// UpsertTranslations saves one edit atomically, including when it updates both fields.

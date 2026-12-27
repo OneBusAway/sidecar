@@ -244,7 +244,7 @@ func TestImport_CrossRegionConflict(t *testing.T) {
 	if !errors.Is(err, sqlite.ErrImportConflict) {
 		t.Fatalf("survey re-parented: err %v", err)
 	}
-	if _, err := store.Alerts().Feed(ctx, 1, true, 10); err != nil {
+	if _, err := store.Alerts().Feed(ctx, 1, "", true, 10); err != nil {
 		t.Fatal(err)
 	}
 }

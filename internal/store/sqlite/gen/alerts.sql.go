@@ -109,14 +109,16 @@ func (q *Queries) DeleteAlertTranslations(ctx context.Context, arg DeleteAlertTr
 const feedAlerts = `-- name: FeedAlerts :many
 SELECT id, region_id, agency_id, header_text, description_text, url, cause, effect, severity_level, start_time, end_time, published, is_test, created_at, updated_at, imported_at FROM alerts
 WHERE region_id = ?1
+  AND (CAST(?2 AS TEXT) IS NULL OR agency_id = ?2)
   AND published = TRUE
-  AND (is_test = FALSE OR CAST(?2 AS BOOLEAN))
+  AND (is_test = FALSE OR CAST(?3 AS BOOLEAN))
 ORDER BY start_time DESC, id DESC
-LIMIT ?3
+LIMIT ?4
 `
 
 type FeedAlertsParams struct {
 	RegionID    int64
+	AgencyID    sql.NullString
 	IncludeTest bool
 	Limit       int64
 }
@@ -131,7 +133,12 @@ type FeedAlertsParams struct {
 // that mismatch made the third Go argument (limit) silently target a
 // nonexistent fourth placeholder and every Feed call fail.
 func (q *Queries) FeedAlerts(ctx context.Context, arg FeedAlertsParams) ([]Alert, error) {
-	rows, err := q.db.QueryContext(ctx, feedAlerts, arg.RegionID, arg.IncludeTest, arg.Limit)
+	rows, err := q.db.QueryContext(ctx, feedAlerts,
+		arg.RegionID,
+		arg.AgencyID,
+		arg.IncludeTest,
+		arg.Limit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -174,15 +181,17 @@ const feedTranslations = `-- name: FeedTranslations :many
 SELECT id, alert_id, language, field, text, source_sha256, created_at, updated_at, status, translated_at FROM alert_translations WHERE alert_id IN (
   SELECT id FROM alerts
   WHERE region_id = ?1
+    AND (CAST(?2 AS TEXT) IS NULL OR agency_id = ?2)
     AND published = TRUE
-    AND (is_test = FALSE OR CAST(?2 AS BOOLEAN))
+    AND (is_test = FALSE OR CAST(?3 AS BOOLEAN))
   ORDER BY start_time DESC, id DESC
-  LIMIT ?3
+  LIMIT ?4
 )
 `
 
 type FeedTranslationsParams struct {
 	RegionID    int64
+	AgencyID    sql.NullString
 	IncludeTest bool
 	Limit       int64
 }
@@ -195,7 +204,12 @@ type FeedTranslationsParams struct {
 // As in FeedAlerts, every parameter is an explicit sqlc.arg so none is left
 // to be numbered positionally.
 func (q *Queries) FeedTranslations(ctx context.Context, arg FeedTranslationsParams) ([]AlertTranslation, error) {
-	rows, err := q.db.QueryContext(ctx, feedTranslations, arg.RegionID, arg.IncludeTest, arg.Limit)
+	rows, err := q.db.QueryContext(ctx, feedTranslations,
+		arg.RegionID,
+		arg.AgencyID,
+		arg.IncludeTest,
+		arg.Limit,
+	)
 	if err != nil {
 		return nil, err
 	}

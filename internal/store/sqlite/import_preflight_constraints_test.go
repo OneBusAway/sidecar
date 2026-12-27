@@ -24,7 +24,7 @@ func TestImportDryRunExercisesDatabaseConstraints(t *testing.T) {
 	if err := store.ValidateImport(ctx, good, importBase); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := store.Alerts().Feed(ctx, good.RegionID, true, 10)
+	rows, err := store.Alerts().Feed(ctx, good.RegionID, "", true, 10)
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("preflight left committed alerts: %v, %v", rows, err)
 	}

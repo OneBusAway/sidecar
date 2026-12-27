@@ -248,6 +248,9 @@ admin UI's problem. What is in scope is the feed contract:
   infrastructure without showing riders the test.
 - Order by start time descending; cap the feed (the reference caps at 20). The apps
   re-fetch frequently; this is a "current conditions" feed, not an archive.
+- Implementations MAY accept `agency_id` on each feed variant to restrict
+  results to an exact agency ID before applying the feed limit. Omitting
+  the parameter or supplying an empty value retains the regional feed.
 - Each alert's `informed_entity` carries one `EntitySelector` with the `agency_id` the
   region's OBA server uses, so apps can match alerts to the agency.
 - `active_period`: `start` is the alert's start time; if the author set no end time,

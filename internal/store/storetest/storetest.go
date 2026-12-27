@@ -347,7 +347,7 @@ func testDraftsInvisibleUntilPublished(t *testing.T, newStore newStoreFunc) {
 		t.Fatalf("Create: %v", err)
 	}
 
-	feed, err := repo.Feed(ctx, 1, true, 20)
+	feed, err := repo.Feed(ctx, 1, "", true, 20)
 	if err != nil {
 		t.Fatalf("Feed (draft): %v", err)
 	}
@@ -358,7 +358,7 @@ func testDraftsInvisibleUntilPublished(t *testing.T, newStore newStoreFunc) {
 	if err = repo.SetPublished(ctx, a.ID, true, base); err != nil {
 		t.Fatalf("SetPublished(true): %v", err)
 	}
-	feed, err = repo.Feed(ctx, 1, true, 20)
+	feed, err = repo.Feed(ctx, 1, "", true, 20)
 	if err != nil {
 		t.Fatalf("Feed (published): %v", err)
 	}
@@ -369,7 +369,7 @@ func testDraftsInvisibleUntilPublished(t *testing.T, newStore newStoreFunc) {
 	if err = repo.SetPublished(ctx, a.ID, false, base); err != nil {
 		t.Fatalf("SetPublished(false): %v", err)
 	}
-	feed, err = repo.Feed(ctx, 1, true, 20)
+	feed, err = repo.Feed(ctx, 1, "", true, 20)
 	if err != nil {
 		t.Fatalf("Feed (unpublished): %v", err)
 	}
@@ -404,7 +404,7 @@ func testTestAlertsExcludedByDefault(t *testing.T, newStore newStoreFunc) {
 		t.Fatalf("SetPublished(test): %v", err)
 	}
 
-	excluded, err := repo.Feed(ctx, 1, false, 20)
+	excluded, err := repo.Feed(ctx, 1, "", false, 20)
 	if err != nil {
 		t.Fatalf("Feed(includeTest=false): %v", err)
 	}
@@ -412,7 +412,7 @@ func testTestAlertsExcludedByDefault(t *testing.T, newStore newStoreFunc) {
 		t.Fatalf("Feed(includeTest=false) = %+v, want only [%d]", excluded, normal.ID)
 	}
 
-	included, err := repo.Feed(ctx, 1, true, 20)
+	included, err := repo.Feed(ctx, 1, "", true, 20)
 	if err != nil {
 		t.Fatalf("Feed(includeTest=true): %v", err)
 	}
@@ -468,7 +468,7 @@ func testOrderingIsDeterministic(t *testing.T, newStore newStoreFunc) {
 
 	want := []int64{c.ID, b.ID, a.ID}
 	for i := range 2 {
-		feed, err := repo.Feed(ctx, 1, false, 20)
+		feed, err := repo.Feed(ctx, 1, "", false, 20)
 		if err != nil {
 			t.Fatalf("Feed (call %d): %v", i, err)
 		}
@@ -501,7 +501,7 @@ func testFeedCapReturnsNewest20(t *testing.T, newStore newStoreFunc) {
 		ids[i] = a.ID
 	}
 
-	feed, err := repo.Feed(ctx, 1, false, 20)
+	feed, err := repo.Feed(ctx, 1, "", false, 20)
 	if err != nil {
 		t.Fatalf("Feed: %v", err)
 	}
@@ -547,7 +547,7 @@ func testRegionScoping(t *testing.T, newStore newStoreFunc) {
 		t.Fatalf("SetPublished(region 1): %v", err)
 	}
 
-	zeroFeed, err := repo.Feed(ctx, 0, true, 20)
+	zeroFeed, err := repo.Feed(ctx, 0, "", true, 20)
 	if err != nil {
 		t.Fatalf("Feed(0): %v", err)
 	}
@@ -555,7 +555,7 @@ func testRegionScoping(t *testing.T, newStore newStoreFunc) {
 		t.Fatalf("Feed(0) = %+v, want only [%d]", zeroFeed, zeroAlert.ID)
 	}
 
-	oneFeed, err := repo.Feed(ctx, 1, true, 20)
+	oneFeed, err := repo.Feed(ctx, 1, "", true, 20)
 	if err != nil {
 		t.Fatalf("Feed(1): %v", err)
 	}
@@ -809,7 +809,7 @@ func testFeedAttachesTranslations(t *testing.T, newStore newStoreFunc) {
 		t.Fatalf("UpsertTranslation(b): %v", err)
 	}
 
-	feed, err := repo.Feed(ctx, 1, false, 20)
+	feed, err := repo.Feed(ctx, 1, "", false, 20)
 	if err != nil {
 		t.Fatalf("Feed: %v", err)
 	}

@@ -84,6 +84,14 @@ paths:
           description: >
             Any non-blank value includes alerts flagged as test alerts, for
             verifying end-to-end delivery on production infrastructure.
+        - name: agency_id
+          in: query
+          required: false
+          schema:
+            type: string
+          description: >-
+            Restrict the feed to this case-sensitive agency ID before applying
+            the feed limit. Omit it or send an empty value for the regional feed.
       responses:
         '200':
           description: GTFS-realtime FeedMessage.
