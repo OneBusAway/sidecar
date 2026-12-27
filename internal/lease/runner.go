@@ -56,6 +56,9 @@ type Runner struct {
 	Poll time.Duration
 
 	wg sync.WaitGroup
+
+	workerMu sync.RWMutex
+	workers  map[string]WorkerRun
 }
 
 // Go runs l on its own goroutine, tracked so Wait can block on it. It
@@ -111,6 +114,7 @@ func (r *Runner) validate(l Loop) error {
 // residual overlap is the at-least-once duplicate every loop tolerates
 // (spec section 12).
 func (r *Runner) Run(ctx context.Context, l Loop) {
+	r.registerWorker(l.Name)
 	interval := l.Interval
 	if interval <= 0 {
 		r.Logger.Error("lease: invalid loop interval, using fallback", "loop", l.Name, "interval", interval, "fallback", DefaultPoll)
@@ -254,6 +258,7 @@ func (st *loopState) startTick(ctx context.Context) {
 	}
 	st.running = make(chan struct{})
 	st.tickStarted = st.r.Now()
+	st.r.updateWorkerRun(st.l.Name, st.tickStarted, true)
 	tickCtx, cancel := context.WithCancel(ctx)
 	st.cancelTick = cancel
 	running := st.running
@@ -282,7 +287,9 @@ func (st *loopState) tickDone() {
 		st.cancelTick()
 		st.cancelTick = nil
 	}
-	if took := st.r.Now().Sub(st.tickStarted); took > st.interval {
+	finishedAt := st.r.Now()
+	st.r.updateWorkerRun(st.l.Name, finishedAt, false)
+	if took := finishedAt.Sub(st.tickStarted); took > st.interval {
 		st.r.Logger.Warn("lease: cycle outlived its interval; ticks were skipped", "loop", st.l.Name, "took", took, "interval", st.interval)
 	}
 }
@@ -308,6 +315,7 @@ func (st *loopState) wake(ctx context.Context, ok bool) {
 func (st *loopState) finish() {
 	if st.running != nil {
 		<-st.running
+		st.r.updateWorkerRun(st.l.Name, st.r.Now(), false)
 	}
 	st.r.release(st.l.Name)
 }

@@ -26,6 +26,7 @@ import (
 	"github.com/OneBusAway/sidecar/internal/donations"
 	"github.com/OneBusAway/sidecar/internal/gateway"
 	"github.com/OneBusAway/sidecar/internal/ghostbus"
+	"github.com/OneBusAway/sidecar/internal/lease"
 	"github.com/OneBusAway/sidecar/internal/liveactivities"
 	"github.com/OneBusAway/sidecar/internal/obaapi"
 	"github.com/OneBusAway/sidecar/internal/pushreg"
@@ -120,6 +121,9 @@ type Deps struct {
 	// as the prober last recorded it. Nil means the route is not
 	// registered; main sets it only when a gorush URL is configured.
 	Gateway gateway.Repository
+
+	// WorkerRuns reads the process-local state of registered background loops.
+	WorkerRuns func() []lease.WorkerRun
 
 	// FeedbackSecret, when non-empty, is the bearer token /webhooks/gorush
 	// requires. Empty keeps the endpoint open, because a deployment whose
@@ -546,6 +550,11 @@ func adminRoutes(deps Deps) []adminRoute {
 		{"POST /api/admin/v1/regions/{regionId}/alerts/{id}/unpublish", alertsAdmin.setPublished(false), operatorOrKey, scopeRegion},
 		{"PUT /api/admin/v1/regions/{regionId}/alerts/{id}/translations/{lang}", alertsAdmin.putTranslation, operatorOrKey, scopeRegion},
 		{"DELETE /api/admin/v1/regions/{regionId}/alerts/{id}/translations/{lang}", alertsAdmin.deleteTranslation, operatorOrKey, scopeRegion},
+	}
+
+	if deps.WorkerRuns != nil {
+		workerAdmin := &adminWorkerHandler{deps: deps}
+		routes = append(routes, adminRoute{"GET /api/admin/v1/worker_runs", workerAdmin.list, operatorOnly, scopeNone})
 	}
 
 	if deps.Weather != nil || deps.Vehicles != nil {

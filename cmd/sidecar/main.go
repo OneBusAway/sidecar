@@ -466,6 +466,8 @@ func run(stdout, stderr io.Writer, args []string) (err error) {
 		loops.Go(ctx, lease.Loop{Name: "backup-check", Interval: backupInterval, Tick: backupMonitor.RunOnce})
 	}
 
+	deps.WorkerRuns = loops.WorkerRuns
+
 	server := httpapi.NewServer(httpapi.ServerConfig{
 		Addr: *addr,
 		Deps: deps,

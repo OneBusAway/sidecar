@@ -251,6 +251,7 @@ GET    /api/admin/v1/regions/{regionId}/push_deliveries/summary     push console
 GET    /api/admin/v1/regions/{regionId}/push_deliveries             push failure log: status, platform, kind, q filters (token_suffix only)
 GET    /api/admin/v1/regions/{regionId}/push_deliveries.csv         download the filtered failure log
 GET    /api/admin/v1/gateway                                        push gateway health; not region-scoped, any credential (needs SIDECAR_GORUSH_URL)
+GET    /api/admin/v1/worker_runs                                    background worker timing in this process, operator only
 GET    /api/admin/v1/regions/{regionId}/api_keys                    region API keys: list with scopes (also POST {name, scopes?} to mint, DELETE .../{keyId} to revoke)
 ```
 
@@ -305,6 +306,12 @@ from that refresh remains available and keeps its earlier timestamp, even
 after a local configuration edit. The single-region GET accepts the same
 option and returns the timestamp for its own region. The Regions page shows
 these values beside each region.
+
+**Background worker timing.** Operators can call
+`GET /api/admin/v1/worker_runs` to inspect registered background loops in
+the responding process. Each loop reports whether a cycle is running and
+the last start and finish times in UTC. A loop that has not started or
+finished a cycle returns a null time for that event.
 
 **Upstream cache diagnostics.** Operators can call `GET /api/admin/v1/cache`
 to inspect the configured weather, vehicle fleet and vehicle search caches.
