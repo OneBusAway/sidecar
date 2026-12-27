@@ -61,11 +61,12 @@ type audienceCountJSON struct {
 // the alert's own test flag overrules the audience choice, so the SPA can
 // hide a control the server would ignore.
 type audienceJSON struct {
-	All        audienceCountJSON                          `json:"all"`
-	Test       audienceCountJSON                          `json:"test"`
-	ForcedTest bool                                       `json:"forced_test"`
-	Messages   alertpush.Messages                         `json:"messages,omitempty"`
-	ByLanguage map[string]alertpush.LanguageAudienceCount `json:"by_language,omitempty"`
+	All         audienceCountJSON                        `json:"all"`
+	Test        audienceCountJSON                        `json:"test"`
+	ForcedTest  bool                                     `json:"forced_test"`
+	Messages    alertpush.Messages                       `json:"messages,omitempty"`
+	ByLanguage  map[string]alertpush.AudienceSubsetCount `json:"by_language,omitempty"`
+	ByAPNSRoute map[string]alertpush.AudienceSubsetCount `json:"by_apns_route,omitempty"`
 }
 
 // createPushRequest is the POST /alerts/{id}/pushes body. An absent audience
@@ -275,6 +276,7 @@ func (h *adminPushesHandler) audience(w http.ResponseWriter, r *http.Request) {
 	include := r.URL.Query()["include"]
 	includeMessages := slices.Contains(include, "messages")
 	includeLanguages := slices.Contains(include, "languages")
+	includeAPNS := slices.Contains(include, "apns")
 	var messages alertpush.Messages
 	if includeMessages || includeLanguages {
 		messages = alertpush.BuildMessages(alert)
@@ -282,8 +284,12 @@ func (h *adminPushesHandler) audience(w http.ResponseWriter, r *http.Request) {
 	enqueuer := h.enqueuer()
 	var report alertpush.AudienceReport
 	var err error
-	if includeLanguages {
-		report, err = enqueuer.AudienceByLanguage(r.Context(), alert, messages.Catalog())
+	if includeLanguages || includeAPNS {
+		var catalog []string
+		if includeLanguages {
+			catalog = messages.Catalog()
+		}
+		report, err = enqueuer.AudienceBreakdown(r.Context(), alert, catalog, includeAPNS)
 	} else {
 		report, err = enqueuer.AudienceFor(r.Context(), alert.ID)
 	}
@@ -389,10 +395,11 @@ func toPushJSON(p alertpush.Push) pushJSON {
 // toAudienceJSON renders a reach preview.
 func toAudienceJSON(report alertpush.AudienceReport) audienceJSON {
 	return audienceJSON{
-		All:        toAudienceCountJSON(report.All),
-		Test:       toAudienceCountJSON(report.Test),
-		ForcedTest: report.ForcedTest,
-		ByLanguage: report.ByLanguage,
+		All:         toAudienceCountJSON(report.All),
+		Test:        toAudienceCountJSON(report.Test),
+		ForcedTest:  report.ForcedTest,
+		ByLanguage:  report.ByLanguage,
+		ByAPNSRoute: report.ByAPNSRoute,
 	}
 }
 

@@ -27,15 +27,15 @@ type Enqueuer struct {
 // AudienceReport is the reach preview for one alert: both audiences'
 // counts, and whether the alert's test flag forces the test audience.
 type AudienceReport struct {
-	All        pushreg.AudienceCount
-	Test       pushreg.AudienceCount
-	ForcedTest bool
-	ByLanguage map[string]LanguageAudienceCount
+	All         pushreg.AudienceCount
+	Test        pushreg.AudienceCount
+	ForcedTest  bool
+	ByLanguage  map[string]AudienceSubsetCount
+	ByAPNSRoute map[string]AudienceSubsetCount
 }
 
-// LanguageAudienceCount is the full and test audience for one message
-// language after applying the dispatcher's locale fallback.
-type LanguageAudienceCount struct {
+// AudienceSubsetCount is the full and test audience for one group.
+type AudienceSubsetCount struct {
 	All  int64 `json:"all"`
 	Test int64 `json:"test"`
 }
@@ -131,34 +131,57 @@ func (e *Enqueuer) AudienceFor(ctx context.Context, alertID int64) (AudienceRepo
 	return AudienceReport{All: counts.All, Test: counts.Test, ForcedTest: a.IsTest}, nil
 }
 
-// AudienceByLanguage reports the regional audiences for the default copy
-// and assigns each device group to the language the dispatcher would use.
-func (e *Enqueuer) AudienceByLanguage(ctx context.Context, a alerts.Alert, catalog []string) (AudienceReport, error) {
+// AudienceBreakdown reports regional reach and optionally groups it by
+// message language, requested APNs route, or both from one database read.
+// A nil catalog omits message languages; an empty catalog includes English.
+func (e *Enqueuer) AudienceBreakdown(ctx context.Context, a alerts.Alert, catalog []string, includeAPNS bool) (AudienceReport, error) {
 	groups, err := e.PushRegs.CountAudienceLocaleGroups(ctx, a.RegionID)
 	if err != nil {
-		return AudienceReport{}, fmt.Errorf("alertpush: count audience languages: %w", err)
+		return AudienceReport{}, fmt.Errorf("alertpush: count audience groups: %w", err)
 	}
-	byLanguage := make(map[string]LanguageAudienceCount, len(catalog)+1)
-	byLanguage[EnglishKey] = LanguageAudienceCount{}
-	for _, language := range catalog {
-		byLanguage[language] = LanguageAudienceCount{}
-	}
-	report := AudienceReport{ForcedTest: a.IsTest, ByLanguage: byLanguage}
-	for _, group := range groups {
-		language := pushreg.NormalizeLocale(group.Locale, catalog)
-		if language == "" {
-			language = EnglishKey
+	report := AudienceReport{ForcedTest: a.IsTest}
+	if catalog != nil {
+		report.ByLanguage = make(map[string]AudienceSubsetCount, len(catalog)+1)
+		report.ByLanguage[EnglishKey] = AudienceSubsetCount{}
+		for _, language := range catalog {
+			report.ByLanguage[language] = AudienceSubsetCount{}
 		}
-		count := byLanguage[language]
-		count.All += group.Count
+	}
+	const sandbox = "sandbox"
+	const gatewayDefault = "gateway_default"
+	if includeAPNS {
+		report.ByAPNSRoute = map[string]AudienceSubsetCount{sandbox: {}, gatewayDefault: {}}
+	}
+	for _, group := range groups {
 		addAudienceGroup(&report.All, group)
 		if group.TestDevice {
-			count.Test += group.Count
 			addAudienceGroup(&report.Test, group)
 		}
-		byLanguage[language] = count
+		if catalog != nil {
+			language := pushreg.NormalizeLocale(group.Locale, catalog)
+			if language == "" {
+				language = EnglishKey
+			}
+			addAudienceSubset(report.ByLanguage, language, group)
+		}
+		if includeAPNS && group.Platform == pushreg.OSIOS {
+			route := gatewayDefault
+			if group.APNSSandbox {
+				route = sandbox
+			}
+			addAudienceSubset(report.ByAPNSRoute, route, group)
+		}
 	}
 	return report, nil
+}
+
+func addAudienceSubset(counts map[string]AudienceSubsetCount, key string, group pushreg.AudienceLocaleGroup) {
+	count := counts[key]
+	count.All += group.Count
+	if group.TestDevice {
+		count.Test += group.Count
+	}
+	counts[key] = count
 }
 
 func addAudienceGroup(count *pushreg.AudienceCount, group pushreg.AudienceLocaleGroup) {

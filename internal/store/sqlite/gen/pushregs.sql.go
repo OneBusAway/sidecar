@@ -53,15 +53,16 @@ func (q *Queries) CountPushAudience(ctx context.Context, arg CountPushAudiencePa
 }
 
 const countPushAudienceLocaleGroups = `-- name: CountPushAudienceLocaleGroups :many
-SELECT locale, operating_system, test_device, COUNT(*) AS n
+SELECT locale, operating_system, apns_sandbox, test_device, COUNT(*) AS n
 FROM push_registrations
 WHERE region_id = ?1
-GROUP BY locale, operating_system, test_device
+GROUP BY locale, operating_system, apns_sandbox, test_device
 `
 
 type CountPushAudienceLocaleGroupsRow struct {
 	Locale          string
 	OperatingSystem string
+	ApnsSandbox     bool
 	TestDevice      bool
 	N               int64
 }
@@ -78,6 +79,7 @@ func (q *Queries) CountPushAudienceLocaleGroups(ctx context.Context, regionID in
 		if err := rows.Scan(
 			&i.Locale,
 			&i.OperatingSystem,
+			&i.ApnsSandbox,
 			&i.TestDevice,
 			&i.N,
 		); err != nil {

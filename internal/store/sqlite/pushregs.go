@@ -242,12 +242,13 @@ func (r *pushRegRepo) CountAudiences(ctx context.Context, regionID int64) (pushr
 func (r *pushRegRepo) CountAudienceLocaleGroups(ctx context.Context, regionID int64) ([]pushreg.AudienceLocaleGroup, error) {
 	rows, err := r.q.CountPushAudienceLocaleGroups(ctx, regionID)
 	if err != nil {
-		return nil, fmt.Errorf("sqlite: count push audience languages (region %d): %w", regionID, err)
+		return nil, fmt.Errorf("sqlite: count push audience groups (region %d): %w", regionID, err)
 	}
 	groups := make([]pushreg.AudienceLocaleGroup, 0, len(rows))
 	for _, row := range rows {
 		groups = append(groups, pushreg.AudienceLocaleGroup{
-			Locale: row.Locale, Platform: row.OperatingSystem, TestDevice: row.TestDevice, Count: row.N,
+			Locale: row.Locale, Platform: row.OperatingSystem, APNSSandbox: row.ApnsSandbox,
+			TestDevice: row.TestDevice, Count: row.N,
 		})
 	}
 	return groups, nil

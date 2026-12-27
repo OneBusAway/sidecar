@@ -199,7 +199,10 @@ admin push card shows this preview before an alert is published or sent.
 Add `?include=languages` for `by_language` with aggregate `all` and `test`
 counts by the default message language each device would receive. The counts
 apply the same locale aliases and fallback to English as the dispatcher.
-Combine both previews with `?include=messages&include=languages`.
+Add `?include=apns` for `by_apns_route` with the iOS `all` and `test`
+counts for `sandbox` and `gateway_default`. Registrations that request the
+gateway default use the deployment's configured APNs environment. Combine
+previews by repeating `include` in the query.
 `POST` may carry `messages` in the same per-language
 `{"en": {"title","body"}, …}` shape the response emits; when present it is
 stored as the push's copy snapshot verbatim instead of being derived from the

@@ -210,11 +210,12 @@ type AudienceCounts struct {
 	Test AudienceCount
 }
 
-// AudienceLocaleGroup counts registrations that share a reported locale,
-// platform and test-device flag. Locale has not been matched to a translation.
+// AudienceLocaleGroup counts registrations sharing a locale, platform,
+// sandbox setting and test-device flag. Locale is the reported tag.
 type AudienceLocaleGroup struct {
-	Locale     string
-	Platform   string
-	TestDevice bool
-	Count      int64
+	Locale      string
+	Platform    string
+	APNSSandbox bool
+	TestDevice  bool
+	Count       int64
 }
