@@ -251,6 +251,18 @@ func New(defaultKey string, httpClient *http.Client, logger *slog.Logger) Client
 	return newClient(defaultKey, httpClient, logger, MaxResponseBytes)
 }
 
+// CheckAgencyCoverage lists the agencies reported by one region's configured
+// upstream. It uses the same key, timeout, and error handling as Fleet without
+// also requesting every agency's vehicle positions.
+func CheckAgencyCoverage(ctx context.Context, region regions.Region, defaultKey string) ([]Agency, error) {
+	client := newClient(defaultKey, http.DefaultClient, nil, MaxResponseBytes)
+	sdk, err := client.sdkFor(region)
+	if err != nil {
+		return nil, err
+	}
+	return client.agencies(ctx, sdk)
+}
+
 // MaxResponseBytes caps any one OBA response body. The region's OBA server
 // comes from the regions directory, so it is an external host; the largest
 // legitimate response, vehicles-for-agency for a big agency, runs to a few

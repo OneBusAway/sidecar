@@ -37,11 +37,11 @@ const (
 // prompt, `region set`'s --oba-api-key-stdin, and the document for `survey
 // create/edit --file -` and `import --file -`; every other command ignores it.
 //
-// Database commands usually run against a freshly migrated schema. Survey
-// previews and `backup verify` open an existing database read-only.
-// `migrate status` reports the existing schema. `backup check` and
-// `region inspect` can run without opening the database. `migrate up`
-// remains useful for explicit migration steps in deployment scripts.
+// Database commands usually run against a freshly migrated schema.
+// Survey previews, `backup verify`, and `region check-upstream`
+// open an existing database read-only. `migrate status` reports the existing
+// schema. `backup check` and `region inspect` run without opening a database.
+// `migrate up` remains useful for explicit migration steps in deployments.
 func run(stdin io.Reader, stdout, stderr io.Writer, args []string) error {
 	fs := flag.NewFlagSet("sidecar-admin", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -68,8 +68,13 @@ func run(stdin io.Reader, stdout, stderr io.Writer, args []string) error {
 		return writeSubcommandHelp(stdout, backupCommand(ctx, stdout, *dbPath, cmdArgs))
 	}
 
-	if cmd == "region" && len(cmdArgs) > 0 && cmdArgs[0] == "inspect" {
-		return writeSubcommandHelp(stdout, regionInspect(ctx, stdout, *regionsURL, cmdArgs[1:]))
+	if cmd == "region" && len(cmdArgs) > 0 {
+		switch cmdArgs[0] {
+		case "inspect":
+			return writeSubcommandHelp(stdout, regionInspect(ctx, stdout, *regionsURL, cmdArgs[1:]))
+		case "check-upstream":
+			return writeSubcommandHelp(stdout, regionCheckUpstream(ctx, stdout, *dbPath, cmdArgs[1:]))
+		}
 	}
 
 	var edit *surveyEditOptions
@@ -331,7 +336,7 @@ func formatInZone(t time.Time, tz string) string {
 
 func runRegion(ctx context.Context, stdin io.Reader, stdout io.Writer, store *sqlite.Store, regionsURL string, now time.Time, args []string) error {
 	if len(args) == 0 {
-		return errors.New("region requires a subcommand: list, set, sync, inspect")
+		return errors.New("region requires a subcommand: list, set, sync, inspect, check-upstream")
 	}
 	switch args[0] {
 	case "list":
@@ -347,7 +352,7 @@ func runRegion(ctx context.Context, stdin io.Reader, stdout io.Writer, store *sq
 		}
 		return regionSync(ctx, store.Regions(), regionsURL, now)
 	default:
-		return fmt.Errorf("unknown region subcommand %q; expected list, set, sync, or inspect", args[0])
+		return fmt.Errorf("unknown region subcommand %q; expected list, set, sync, inspect, or check-upstream", args[0])
 	}
 }
 

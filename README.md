@@ -869,6 +869,20 @@ as a command-line argument puts it in shell history and in `ps` output visible t
 other users on the same host, so use `--oba-api-key-stdin` to keep it off the
 command line.
 
+To verify a region's stored OneBusAway URL and effective API key during
+deployment, check the upstream's agency coverage:
+
+```sh
+./bin/sidecar-admin --db ./sidecar.db region check-upstream --id 1
+```
+
+The check opens the existing database read-only and requests only
+`agencies-with-coverage`. It uses the stored region key or
+`SIDECAR_OBA_API_KEY`, prints the region ID and number of agencies, and
+exits nonzero if the request fails or returns no agencies. When the region
+has a default agency, the result must include it. Use `--expect-agency` to
+check a different agency.
+
 Weather needs no separate coordinate configuration -- a region's centroid arrives
 automatically as part of `region sync`, computed from the regions directory's
 `bounds` rectangles for that region.
