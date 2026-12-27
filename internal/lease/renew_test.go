@@ -101,7 +101,7 @@ func (h *renewHarness) acquireFirstTick(t *testing.T) {
 	if h.st.running != nil {
 		<-h.st.running
 	}
-	h.st.tickDone()
+	h.st.tickDone(context.Background())
 }
 
 // TestRenewTransientAcquireErrorDoesNotReacquire pins that a transient
@@ -251,7 +251,7 @@ func TestRenewRunsIntervalFireSkippedDuringBlip(t *testing.T) {
 		t.Fatalf("lease: acquired logged %d times, want 1; logs:\n%s", got, h.logs.String())
 	}
 	<-h.st.running
-	h.st.tickDone()
+	h.st.tickDone(context.Background())
 	h.renew(h.base.Add(30 * time.Second))
 	select {
 	case <-h.ticked:

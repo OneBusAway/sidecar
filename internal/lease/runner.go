@@ -133,7 +133,7 @@ func (r *Runner) Run(ctx context.Context, l Loop) {
 			st.finish()
 			return
 		case <-st.running:
-			st.tickDone()
+			st.tickDone(ctx)
 		case <-poller.C:
 			st.renew(ctx)
 		case <-st.ticker.C:
@@ -163,6 +163,9 @@ type loopState struct {
 	// tickMissed is set when an interval fire lands while a transient
 	// Acquire error has paused the loop, so recovery runs it at once.
 	tickMissed bool
+	// acquiredTickPending records the first tick of a newly acquired lease.
+	// It can wait for a canceled tick from the previous lease to return.
+	acquiredTickPending bool
 	// running is non-nil while a cycle is in flight (a nil channel never
 	// selects). A cycle runs on its own goroutine so Run keeps renewing the
 	// lease underneath it: a holder that is busy is alive, and a cycle
@@ -176,10 +179,10 @@ type loopState struct {
 	cancelTick context.CancelFunc
 }
 
-// renew acquires or renews the lease. On acquiring it, the loop ticks at
-// once and the interval restarts from that tick -- otherwise a poll and an
-// interval fire that coincide (both start from the same instant and 60s
-// divides both) would tick twice in the same moment.
+// renew acquires or renews the lease. A newly acquired lease starts a
+// tick as soon as any canceled tick has returned. The ticker interval
+// restarts from that first tick so a coincident interval fire cannot
+// immediately trigger a second one.
 func (st *loopState) renew(ctx context.Context) {
 	now := st.r.Now()
 	ok, err := st.r.Repo.Acquire(ctx, st.l.Name, st.r.Holder, now, st.ttl)
@@ -226,14 +229,17 @@ func (st *loopState) renew(ctx context.Context) {
 	if st.holding && !was {
 		st.r.Logger.Info("lease: acquired", "loop", st.l.Name, "holder", st.r.Holder)
 		st.tickMissed = false
-		st.startTick(ctx)
-		st.ticker.Reset(st.interval)
-	} else if st.holding && st.tickMissed {
-		st.tickMissed = false
-		st.startTick(ctx)
+		st.acquiredTickPending = true
 	}
-	if !st.leaseHeld {
+	switch {
+	case !st.leaseHeld:
 		st.tickMissed = false
+		st.acquiredTickPending = false
+	case st.holding && st.acquiredTickPending:
+		st.startAcquiredTick(ctx)
+	case st.holding && st.tickMissed:
+		st.tickMissed = false
+		st.startTick(ctx)
 	}
 }
 
@@ -246,6 +252,16 @@ func (st *loopState) intervalFire(ctx context.Context) {
 	if st.leaseHeld {
 		st.tickMissed = true
 	}
+}
+
+func (st *loopState) startAcquiredTick(ctx context.Context) {
+	if !st.acquiredTickPending || !st.holding || st.running != nil || ctx.Err() != nil {
+		return
+	}
+	st.acquiredTickPending = false
+	st.tickMissed = false
+	st.startTick(ctx)
+	st.ticker.Reset(st.interval)
 }
 
 func (st *loopState) startTick(ctx context.Context) {
@@ -276,7 +292,7 @@ func (st *loopState) stopTick() {
 	st.cancelTick = nil
 }
 
-func (st *loopState) tickDone() {
+func (st *loopState) tickDone(ctx context.Context) {
 	st.running = nil
 	if st.cancelTick != nil {
 		st.cancelTick()
@@ -285,6 +301,7 @@ func (st *loopState) tickDone() {
 	if took := st.r.Now().Sub(st.tickStarted); took > st.interval {
 		st.r.Logger.Warn("lease: cycle outlived its interval; ticks were skipped", "loop", st.l.Name, "took", took, "interval", st.interval)
 	}
+	st.startAcquiredTick(ctx)
 }
 
 // wake handles a receive on Loop.Wake. A closed channel is always ready,
