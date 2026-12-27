@@ -10,6 +10,39 @@ import (
 	"database/sql"
 )
 
+const countMatchingLiveActivities = `-- name: CountMatchingLiveActivities :one
+SELECT COUNT(*) FROM live_activities
+WHERE region_id = ?1 AND expires_at > ?2
+  AND (length(CAST(?3 AS TEXT)) = 0
+       OR (CAST(?3 AS TEXT) = 'stale'
+           AND COALESCE(last_pushed_at, created_at) < ?4)
+       OR (CAST(?3 AS TEXT) = 'failing'
+           AND consecutive_failures > 0))
+  AND (CAST(?5 AS BOOLEAN) IS NULL
+       OR apns_sandbox = CAST(?5 AS BOOLEAN))
+`
+
+type CountMatchingLiveActivitiesParams struct {
+	RegionID      int64
+	Now           int64
+	ActivityState string
+	StaleBefore   sql.NullInt64
+	ApnsSandbox   sql.NullBool
+}
+
+func (q *Queries) CountMatchingLiveActivities(ctx context.Context, arg CountMatchingLiveActivitiesParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countMatchingLiveActivities,
+		arg.RegionID,
+		arg.Now,
+		arg.ActivityState,
+		arg.StaleBefore,
+		arg.ApnsSandbox,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteLiveActivitiesByPushToken = `-- name: DeleteLiveActivitiesByPushToken :execrows
 DELETE FROM live_activities WHERE push_token = ?1
 `
@@ -183,21 +216,34 @@ func (q *Queries) InsertLiveActivity(ctx context.Context, arg InsertLiveActivity
 const listActiveLiveActivities = `-- name: ListActiveLiveActivities :many
 SELECT id, region_id, token, activity_id, push_token, apns_sandbox, stop_id, route_short_name, trip_headsign, trip_id, service_date, vehicle_id, stop_sequence, last_content_state, last_pushed_at, consecutive_failures, revision, expires_at, created_at, updated_at FROM live_activities
 WHERE region_id = ?1 AND expires_at > ?2
+  AND (length(CAST(?3 AS TEXT)) = 0
+       OR (CAST(?3 AS TEXT) = 'stale'
+           AND COALESCE(last_pushed_at, created_at) < ?4)
+       OR (CAST(?3 AS TEXT) = 'failing'
+           AND consecutive_failures > 0))
+  AND (CAST(?5 AS BOOLEAN) IS NULL
+       OR apns_sandbox = CAST(?5 AS BOOLEAN))
 ORDER BY created_at DESC, id DESC
-LIMIT ?4 OFFSET ?3
+LIMIT ?7 OFFSET ?6
 `
 
 type ListActiveLiveActivitiesParams struct {
-	RegionID int64
-	Now      int64
-	SkipRows int64
-	MaxRows  int64
+	RegionID      int64
+	Now           int64
+	ActivityState string
+	StaleBefore   sql.NullInt64
+	ApnsSandbox   sql.NullBool
+	SkipRows      int64
+	MaxRows       int64
 }
 
 func (q *Queries) ListActiveLiveActivities(ctx context.Context, arg ListActiveLiveActivitiesParams) ([]LiveActivity, error) {
 	rows, err := q.db.QueryContext(ctx, listActiveLiveActivities,
 		arg.RegionID,
 		arg.Now,
+		arg.ActivityState,
+		arg.StaleBefore,
+		arg.ApnsSandbox,
 		arg.SkipRows,
 		arg.MaxRows,
 	)

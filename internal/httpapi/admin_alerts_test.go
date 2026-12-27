@@ -14,6 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MobilityData/gtfs-realtime-bindings/golang/gtfs"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+
 	"github.com/OneBusAway/sidecar/internal/alarms"
 	"github.com/OneBusAway/sidecar/internal/alerts"
 	"github.com/OneBusAway/sidecar/internal/apikey"
@@ -415,8 +419,8 @@ func TestAdminRoutes_EveryRouteRequiresAPrincipal(t *testing.T) {
 	// route registered without requirePrincipal would ship open with every
 	// test in this file still green.
 	routes := adminRoutes(f.deps)
-	if want := 48; len(routes) != want {
-		t.Errorf("admin route table has %d routes, want %d (3 session + 9 alerts + 3 regions + 5 pushes + 3 api_keys + 10 surveys + 3 responses + 3 ghost bus reports + 2 alarms + 2 push registrations + 1 live activities + 3 push deliveries + 1 gateway)",
+	if want := 49; len(routes) != want {
+		t.Errorf("admin route table has %d routes, want %d (3 session + 10 alerts + 3 regions + 5 pushes + 3 api_keys + 10 surveys + 3 responses + 3 ghost bus reports + 2 alarms + 2 push registrations + 1 live activities + 3 push deliveries + 1 gateway)",
 			len(routes), want)
 	}
 
@@ -1054,6 +1058,72 @@ func TestAdminAlerts_Get(t *testing.T) {
 
 // TestAdminAlerts_PatchAppliesOnlyWhatWasSent is the pointer-field contract:
 // an absent field leaves the stored value alone.
+func TestAdminAlerts_DraftFeedPreviewMatchesPublication(t *testing.T) {
+	t.Parallel()
+	f := newAdminFixture(t)
+	start := testNow.Add(time.Hour)
+	id := f.createAlertIn(t, regionPuget, fmt.Sprintf(`{
+		"header":"Old header", "description":"Use Pine Street", "agency_id":"KCM", "start_time":%q
+	}`, start.Format(time.RFC3339)))
+	path := alertPath(regionPuget, id, "")
+	object(t, f.do(http.MethodPut, path+"/translations/es",
+		`{"header":"Texto anterior","description":"Usa Pine Street"}`), http.StatusOK)
+	object(t, f.do(http.MethodPatch, path, `{"header":"Bridge closure"}`), http.StatusOK)
+
+	previewResponse := f.do(http.MethodGet, path+"?include=feed_preview", "")
+	var preview struct {
+		Feed json.RawMessage `json:"feed_preview"`
+	}
+	if err := json.Unmarshal(previewResponse.Body.Bytes(), &preview); err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.Feed) == 0 {
+		t.Fatalf("GET draft feed preview returned %d without a feed: %s", previewResponse.Code, previewResponse.Body.String())
+	}
+	if got := previewResponse.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("draft Cache-Control = %q, want no-store", got)
+	}
+	var staged gtfs.FeedMessage
+	if err := protojson.Unmarshal(preview.Feed, &staged); err != nil {
+		t.Fatalf("invalid feed preview: %v", err)
+	}
+	if len(staged.Entity) != 1 {
+		t.Fatalf("preview entities = %v, want one", staged.Entity)
+	}
+	rendered := staged.Entity[0].GetAlert()
+	periods := rendered.GetActivePeriod()
+	if len(periods) != 1 || periods[0].GetEnd() != uint64(start.Add(alerts.DefaultDuration).Unix()) {
+		t.Errorf("preview active periods = %v, want the feed's default duration", periods)
+	}
+	if got := rendered.GetHeaderText().GetTranslation(); len(got) != 1 || got[0].GetText() != "Bridge closure" {
+		t.Errorf("preview header contains incorrect or stale text: %v", got)
+	}
+	if got := rendered.GetDescriptionText().GetTranslation(); len(got) != 2 {
+		t.Errorf("preview description = %v, want English and current Spanish", got)
+	}
+	regular := object(t, f.do(http.MethodGet, path, ""), http.StatusOK)
+	if _, present := regular["feed_preview"]; present {
+		t.Errorf("ordinary alert detail included the optional preview")
+	}
+
+	const publicPath = "/api/v1/regions/1/alerts.pbtext"
+	var before gtfs.FeedMessage
+	if err := protojson.Unmarshal(f.do(http.MethodGet, publicPath, "").Body.Bytes(), &before); err != nil {
+		t.Fatal(err)
+	}
+	if len(before.Entity) != 0 {
+		t.Error("preview made the draft visible in the rider feed")
+	}
+	object(t, f.do(http.MethodPost, path+"/publish", ""), http.StatusOK)
+	var published gtfs.FeedMessage
+	if err := protojson.Unmarshal(f.do(http.MethodGet, publicPath, "").Body.Bytes(), &published); err != nil {
+		t.Fatal(err)
+	}
+	if !proto.Equal(&staged, &published) {
+		t.Errorf("preview differs from published feed: %v vs %v", &staged, &published)
+	}
+}
+
 func TestAdminAlerts_PatchAppliesOnlyWhatWasSent(t *testing.T) {
 	t.Parallel()
 
@@ -1271,6 +1341,48 @@ func TestAdminAlerts_PublishUnpublish(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Errorf("POST /regions/1/alerts/99999%s: status = %d, want 404; body = %s", suffix, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+func TestAdminAlerts_CopyAsDraft(t *testing.T) {
+	t.Parallel()
+
+	f := newFullAdminFixture(t)
+	source := f.createAlertIn(t, regionPuget, `{
+		"header":"Weekend closure", "description":"Original description", "agency_id":"KCM",
+		"start_time":"2026-08-11T09:00:00Z", "end_time":"2026-08-12T09:00:00Z",
+		"cause":"CONSTRUCTION", "effect":"DETOUR", "severity":"WARNING", "is_test":true
+	}`)
+	object(t, f.do(http.MethodPut, alertPath(regionPuget, source, "/translations/es"),
+		`{"header":"Cierre de fin de semana","description":"Texto anterior"}`), http.StatusOK)
+	object(t, f.do(http.MethodPatch, alertPath(regionPuget, source, ""),
+		`{"description":"Current description"}`), http.StatusOK)
+	object(t, f.do(http.MethodPost, alertPath(regionPuget, source, "/publish"), ""), http.StatusOK)
+
+	response := f.do(http.MethodPost, alertPath(regionPuget, source, "/copy"), "")
+	body := object(t, response, http.StatusCreated)
+	copied := jsonID(t, body)
+	if copied == source || response.Header().Get("Location") != alertPath(regionPuget, copied, "") {
+		t.Fatalf("copy ID = %d, Location = %q, source ID = %d", copied, response.Header().Get("Location"), source)
+	}
+	got := f.storedAlert(t, copied)
+	if got.Published || !got.IsTest || !got.StartTime.Equal(f.deps.Now()) || got.EndTime != nil {
+		t.Fatalf("copy does not have a fresh draft schedule: %+v", got)
+	}
+	if got.HeaderText != "Weekend closure" || got.DescriptionText != "Current description" || got.AgencyID != "KCM" ||
+		got.Cause != "CONSTRUCTION" || got.Effect != "DETOUR" || got.Severity != "WARNING" {
+		t.Errorf("copy lost alert content: %+v", got)
+	}
+	copies := got.Translations
+	if len(copies) != 1 || copies[0].Language != "es" || copies[0].Field != alerts.FieldHeader ||
+		copies[0].Text != "Cierre de fin de semana" || got.TranslationStale(copies[0]) {
+		t.Errorf("copy translations = %+v, want just the fresh Spanish header", copies)
+	}
+	if original := f.storedAlert(t, source); !original.Published || original.EndTime == nil || len(original.Translations) != 2 {
+		t.Errorf("source changed when copied: %+v", original)
+	}
+	if f.waker.calls != 0 {
+		t.Errorf("copy scheduled a push")
 	}
 }
 
@@ -1742,6 +1854,9 @@ type failingAlerts struct{}
 func (failingAlerts) Create(context.Context, alerts.NewAlert, time.Time) (alerts.Alert, error) {
 	return alerts.Alert{}, errStoreBroken
 }
+func (failingAlerts) CopyAsDraft(context.Context, int64, int64, time.Time) (alerts.Alert, error) {
+	return alerts.Alert{}, errStoreBroken
+}
 func (failingAlerts) Get(context.Context, int64) (alerts.Alert, error) {
 	return alerts.Alert{}, errStoreBroken
 }
@@ -1804,8 +1919,8 @@ func (scopedRegions) Get(_ context.Context, id int64) (regions.Region, error) {
 // rider-facing and updater methods are never reached by the sweep.
 type failingLiveActivities struct{ liveactivities.Repository }
 
-func (failingLiveActivities) SnapshotWithActive(context.Context, int64, time.Time, time.Time, int, int) (liveactivities.Snapshot, []liveactivities.LiveActivity, error) {
-	return liveactivities.Snapshot{}, nil, errStoreBroken
+func (failingLiveActivities) SnapshotWithActive(context.Context, int64, time.Time, time.Time, liveactivities.ActivePageRequest) (liveactivities.ActivePage, error) {
+	return liveactivities.ActivePage{}, errStoreBroken
 }
 
 // failingGateway fails every read.
@@ -1821,7 +1936,7 @@ func (failingGateway) Uptime(context.Context, time.Time, time.Time) (int64, int6
 // failingDeliveries fails every console read.
 type failingDeliveries struct{ deliveries.Repository }
 
-func (failingDeliveries) SummaryInputs(context.Context, int64, time.Time, time.Time, time.Duration, int) (deliveries.SummaryInputs, error) {
+func (failingDeliveries) SummaryInputs(context.Context, int64, time.Time, time.Time, time.Duration, int, deliveries.APNSEnvironment) (deliveries.SummaryInputs, error) {
 	return deliveries.SummaryInputs{}, errStoreBroken
 }
 func (failingDeliveries) ListWithCount(context.Context, deliveries.Filter, int, int) ([]deliveries.Row, int64, error) {
@@ -1899,6 +2014,9 @@ func (failingSurveys) AmendResponse(context.Context, string, []surveys.Answer, t
 func (failingSurveys) ListResponses(context.Context, int64) ([]surveys.Response, error) {
 	return nil, errStoreBroken
 }
+func (failingSurveys) ResponseCoverage(context.Context, int64, int64) (surveys.ResponseCoverage, error) {
+	return surveys.ResponseCoverage{}, errStoreBroken
+}
 func (failingSurveys) ListResponsesPageWithCount(context.Context, int64, surveys.ResponseCursor, int) ([]surveys.Response, int64, error) {
 	return nil, 0, errStoreBroken
 }
@@ -1932,14 +2050,11 @@ func (failingGhostBus) MarkSnapshotUnavailable(context.Context, int64, time.Time
 func (failingGhostBus) RecordSnapshotFailure(context.Context, int64, time.Time) (int64, error) {
 	return 0, errStoreBroken
 }
-func (failingGhostBus) ListForExport(context.Context, int64, int64) ([]ghostbus.Report, error) {
+func (failingGhostBus) ListForExport(context.Context, int64, ghostbus.ExportWindow) ([]ghostbus.Report, error) {
 	return nil, errStoreBroken
 }
-func (failingGhostBus) ListForExportPage(context.Context, int64, int64, int64, int) ([]ghostbus.Report, error) {
+func (failingGhostBus) ListForExportPage(context.Context, int64, ghostbus.ExportWindow, int64, int) ([]ghostbus.Report, error) {
 	return nil, errStoreBroken
-}
-func (failingGhostBus) ExportSnapshot(context.Context, int64, int64, func(map[ghostbus.TripKey]int, func(int64, int) ([]ghostbus.Report, error)) error) error {
-	return errStoreBroken
 }
 func (failingGhostBus) GetByPublicID(context.Context, int64, string) (ghostbus.Report, error) {
 	return ghostbus.Report{}, errStoreBroken
@@ -1951,6 +2066,9 @@ func (failingGhostBus) GetByPublicID(context.Context, int64, string) (ghostbus.R
 type failingAlarms struct{}
 
 func (failingAlarms) Create(context.Context, alarms.NewAlarm, time.Time) (alarms.Alarm, error) {
+	return alarms.Alarm{}, errStoreBroken
+}
+func (failingAlarms) CreateWithDeviceLimit(context.Context, alarms.NewAlarm, int64, time.Time) (alarms.Alarm, error) {
 	return alarms.Alarm{}, errStoreBroken
 }
 func (failingAlarms) FindV1(context.Context, alarms.V1Key) (alarms.Alarm, error) {
@@ -2557,4 +2675,8 @@ func TestAdminAlerts_ConcurrentDisjointWindowPatch(t *testing.T) {
 			}
 		}
 	})
+}
+
+func (failingGhostBus) ExportWindowSnapshot(context.Context, int64, ghostbus.ExportWindow, func(map[ghostbus.TripKey]int, func(int64, int) ([]ghostbus.Report, error)) error) error {
+	return errStoreBroken
 }

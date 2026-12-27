@@ -294,8 +294,11 @@ paths:
         then matched against raw vehicle ids (effectively case-insensitive
         for the usual lowercase/numeric fleet ids; replicate this exactly
         rather than lowercasing both sides). Queries shorter than
-        3 characters return an empty array. `/vehicles.json` is served
-        identically.
+        3 characters return an empty array. When `agency_id` is omitted (or
+        empty), searches across all agencies in the region; when provided,
+        restricts matches to that exact agency id (case-sensitive, as
+        reported by the fleet). Results are capped at 250 after applying the
+        agency filter. `/vehicles.json` is served identically.
       parameters:
         - $ref: '#/components/parameters/RegionId'
         - name: query
@@ -304,6 +307,16 @@ paths:
           schema:
             type: string
           description: Substring to match against vehicle ids; minimum 3 characters.
+        - name: agency_id
+          in: query
+          required: false
+          schema:
+            type: string
+          description: >
+            Optional agency identifier to filter results. When omitted (or
+            empty), searches across all regional agencies; when provided,
+            matches the fleet's agency id exactly (case-sensitive) before
+            applying the 250-result limit.
       responses:
         '200':
           description: Matching vehicles (empty array for short/absent queries).

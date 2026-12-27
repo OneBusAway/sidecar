@@ -260,40 +260,43 @@ func snapshotWith(ctx context.Context, q *gen.Queries, regionID int64, now, stal
 	return liveactivities.Snapshot{Active: row.Active, Stale: row.Stale, Failing: row.Failing, Sandbox: row.Sandbox}, nil
 }
 
-func (r *liveActivityRepo) listActiveWith(ctx context.Context, q *gen.Queries, regionID int64, now time.Time, limit, offset int) ([]liveactivities.LiveActivity, error) {
-	rows, err := q.ListActiveLiveActivities(ctx, gen.ListActiveLiveActivitiesParams{
-		RegionID: regionID, Now: now.Unix(), MaxRows: int64(limit), SkipRows: int64(offset),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("sqlite: list active live activities (region %d): %w", regionID, err)
-	}
-	out := make([]liveactivities.LiveActivity, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, r.fromRow(row))
-	}
-	return out, nil
-}
-
-// SnapshotWithActive counts one region's unexpired activities and returns one
-// offset page, newest created first, from one read transaction.
-func (r *liveActivityRepo) SnapshotWithActive(ctx context.Context, regionID int64, now, staleBefore time.Time, limit, offset int) (liveactivities.Snapshot, []liveactivities.LiveActivity, error) {
-	type res struct {
-		snap liveactivities.Snapshot
-		list []liveactivities.LiveActivity
-	}
-	got, err := readTx(ctx, r.db, r.q, fmt.Sprintf("snapshot live activities (region %d)", regionID), func(q *gen.Queries) (res, error) {
-		snap, err := snapshotWith(ctx, q, regionID, now, staleBefore)
+// SnapshotWithActive reads the overall summary, matching total and page
+// from the same transaction so the counts cannot describe different rows.
+func (r *liveActivityRepo) SnapshotWithActive(ctx context.Context, regionID int64, now, staleBefore time.Time, request liveactivities.ActivePageRequest) (liveactivities.ActivePage, error) {
+	return readTx(ctx, r.db, r.q, fmt.Sprintf("snapshot live activities (region %d)", regionID), func(q *gen.Queries) (liveactivities.ActivePage, error) {
+		snapshot, err := snapshotWith(ctx, q, regionID, now, staleBefore)
 		if err != nil {
-			return res{}, err
+			return liveactivities.ActivePage{}, err
 		}
-		list, err := r.listActiveWith(ctx, q, regionID, now, limit, offset)
+		var sandbox sql.NullBool
+		if request.APNSSandbox != nil {
+			sandbox = sql.NullBool{Bool: *request.APNSSandbox, Valid: true}
+		}
+		cutoff := timeToNullUnix(&staleBefore)
+		total := snapshot.Active
+		if request.State != "" || sandbox.Valid {
+			total, err = q.CountMatchingLiveActivities(ctx, gen.CountMatchingLiveActivitiesParams{
+				RegionID: regionID, Now: now.Unix(), StaleBefore: cutoff,
+				ActivityState: request.State, ApnsSandbox: sandbox,
+			})
+			if err != nil {
+				return liveactivities.ActivePage{}, fmt.Errorf("sqlite: count matching live activities (region %d): %w", regionID, err)
+			}
+		}
+		rows, err := q.ListActiveLiveActivities(ctx, gen.ListActiveLiveActivitiesParams{
+			RegionID: regionID, Now: now.Unix(), StaleBefore: cutoff,
+			ActivityState: request.State, ApnsSandbox: sandbox,
+			MaxRows: int64(request.Limit), SkipRows: int64(request.Offset),
+		})
 		if err != nil {
-			return res{}, err
+			return liveactivities.ActivePage{}, fmt.Errorf("sqlite: list active live activities (region %d): %w", regionID, err)
 		}
-		return res{snap: snap, list: list}, nil
+		out := liveactivities.ActivePage{
+			Snapshot: snapshot, Matching: total, Activities: make([]liveactivities.LiveActivity, 0, len(rows)),
+		}
+		for _, row := range rows {
+			out.Activities = append(out.Activities, r.fromRow(row))
+		}
+		return out, nil
 	})
-	if err != nil {
-		return liveactivities.Snapshot{}, nil, err
-	}
-	return got.snap, got.list, nil
 }

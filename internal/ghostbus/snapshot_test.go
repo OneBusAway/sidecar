@@ -70,15 +70,11 @@ func (r *fakeSnapRepo) RecordSnapshotFailure(_ context.Context, id int64, _ time
 	return r.failureReturn, r.failureErr
 }
 
-func (r *fakeSnapRepo) ListForExport(context.Context, int64, int64) ([]Report, error) {
+func (r *fakeSnapRepo) ListForExport(context.Context, int64, ExportWindow) ([]Report, error) {
 	panic("not used by the scheduler")
 }
 
-func (r *fakeSnapRepo) ListForExportPage(context.Context, int64, int64, int64, int) ([]Report, error) {
-	panic("not used by the scheduler")
-}
-
-func (r *fakeSnapRepo) ExportSnapshot(context.Context, int64, int64, func(map[TripKey]int, func(int64, int) ([]Report, error)) error) error {
+func (r *fakeSnapRepo) ListForExportPage(context.Context, int64, ExportWindow, int64, int) ([]Report, error) {
 	panic("not used by the scheduler")
 }
 
@@ -591,4 +587,8 @@ func TestObservationRetainsCaptureTimeAndExpiresWithinSlowSweep(t *testing.T) {
 	if fresh := lookup(); fresh.at != now || len(oba.queries) != 2 {
 		t.Errorf("fresh capture time = %v, calls = %d; want %v, 2", fresh.at, len(oba.queries), now)
 	}
+}
+
+func (r *fakeSnapRepo) ExportWindowSnapshot(context.Context, int64, ExportWindow, func(map[TripKey]int, func(int64, int) ([]Report, error)) error) error {
+	panic("not used by the scheduler")
 }

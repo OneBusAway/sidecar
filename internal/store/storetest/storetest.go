@@ -72,6 +72,7 @@ func RunAlertRepository(t *testing.T, newStore newStoreFunc) {
 	t.Run("UpdateRejectsBlankDescription", func(t *testing.T) { testUpdateRejectsBlankDescription(t, newStore) })
 	t.Run("UpsertTranslationNormalizesLanguage", func(t *testing.T) { testUpsertTranslationNormalizesLanguage(t, newStore) })
 	t.Run("UpsertTranslationRejectsBlank", func(t *testing.T) { testUpsertTranslationRejectsBlank(t, newStore) })
+	t.Run("UpsertTranslationsIsAtomic", func(t *testing.T) { testUpsertTranslationsIsAtomic(t, newStore) })
 	t.Run("AlertTimestampsPopulated", func(t *testing.T) { testAlertTimestampsPopulated(t, newStore) })
 	t.Run("DeleteTranslationRemovesBothFields", func(t *testing.T) { testDeleteTranslationRemovesBothFields(t, newStore) })
 	t.Run("TranslationProvenanceRoundTrips", func(t *testing.T) { testTranslationProvenanceRoundTrips(t, newStore) })
@@ -1227,6 +1228,50 @@ func testUpsertTranslationNormalizesLanguage(t *testing.T, newStore newStoreFunc
 	if matches[0].Text != "Segundo" {
 		t.Errorf("Text = %q, want %q (second upsert should win)", matches[0].Text, "Segundo")
 	}
+}
+
+// testUpsertTranslationsIsAtomic pins that UpsertTranslations saves every
+// field of an edit, and none of them when one is refused.
+func testUpsertTranslationsIsAtomic(t *testing.T, newStore newStoreFunc) {
+	repo, regionRepo := newStore(t)
+	ctx := context.Background()
+	putRegion(t, regionRepo, 1)
+
+	a, err := repo.Create(ctx, newAlertIn(1, base), base)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	edit := func(header, description string) []alerts.Translation {
+		return []alerts.Translation{
+			{Language: "es", Field: alerts.FieldHeader, Text: header, SourceSHA256: alerts.SourceHash("Alert")},
+			{Language: "es", Field: alerts.FieldDescription, Text: description, SourceSHA256: alerts.SourceHash("Alert")},
+		}
+	}
+	assertStored := func(when string) {
+		t.Helper()
+		got, getErr := repo.Get(ctx, a.ID)
+		if getErr != nil {
+			t.Fatalf("Get %s: %v", when, getErr)
+		}
+		stored := map[alerts.Field]string{}
+		for _, tr := range got.Translations {
+			stored[tr.Field] = tr.Text
+		}
+		if len(got.Translations) != 2 || stored[alerts.FieldHeader] != "Primero" || stored[alerts.FieldDescription] != "Detalle" {
+			t.Errorf("translations %s = %+v, want header %q and description %q", when, got.Translations, "Primero", "Detalle")
+		}
+	}
+
+	if err = repo.UpsertTranslations(ctx, a.ID, edit("Primero", "Detalle"), base); err != nil {
+		t.Fatalf("UpsertTranslations: %v", err)
+	}
+	assertStored("after a valid edit")
+
+	// The header is valid and comes first, so only a rollback can undo it.
+	if err = repo.UpsertTranslations(ctx, a.ID, edit("Segundo", ""), base.Add(time.Minute)); err == nil {
+		t.Error("UpsertTranslations with a blank description: want error, got nil")
+	}
+	assertStored("after a refused edit")
 }
 
 // testUpsertTranslationRejectsBlank pins that UpsertTranslation refuses a

@@ -18,8 +18,8 @@ type midExportGhostBus struct {
 	hook func()
 }
 
-func (g *midExportGhostBus) ExportSnapshot(ctx context.Context, regionID, since int64, fn func(map[ghostbus.TripKey]int, func(int64, int) ([]ghostbus.Report, error)) error) error {
-	return g.Repository.ExportSnapshot(ctx, regionID, since, func(counts map[ghostbus.TripKey]int, nextPage func(int64, int) ([]ghostbus.Report, error)) error {
+func (g *midExportGhostBus) ExportWindowSnapshot(ctx context.Context, regionID int64, window ghostbus.ExportWindow, fn func(map[ghostbus.TripKey]int, func(int64, int) ([]ghostbus.Report, error)) error) error {
+	return g.Repository.ExportWindowSnapshot(ctx, regionID, window, func(counts map[ghostbus.TripKey]int, nextPage func(int64, int) ([]ghostbus.Report, error)) error {
 		return fn(counts, func(afterID int64, limit int) ([]ghostbus.Report, error) {
 			if afterID > 0 && g.hook != nil {
 				g.once.Do(g.hook)

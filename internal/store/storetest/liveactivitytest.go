@@ -34,6 +34,7 @@ func RunLiveActivityRepository(t *testing.T, newStore newLiveActivityStoreFunc) 
 	t.Run("UsageCountsForRegistrationCaps", func(t *testing.T) { testLAUsage(t, newStore) })
 	t.Run("UsageIgnoresExpiredRows", func(t *testing.T) { testLAUsageIgnoresExpired(t, newStore) })
 	t.Run("AdminSnapshotAndActiveList", func(t *testing.T) { testLAAdminSnapshot(t, newStore) })
+	t.Run("AdminSnapshotFilters", func(t *testing.T) { testLAAdminSnapshotFilters(t, newStore) })
 }
 
 // testLAAdminSnapshot pins the admin read: Snapshot counts one region's
@@ -83,13 +84,14 @@ func testLAAdminSnapshot(t *testing.T, newStore newLiveActivityStoreFunc) {
 
 	staleBefore := now.Add(-2 * time.Minute)
 	want := liveactivities.Snapshot{Active: 4, Stale: 2, Failing: 1, Sandbox: 3}
-	snap, page, err := repo.SnapshotWithActive(ctx, 1, now, staleBefore, 3, 0)
+	first, err := repo.SnapshotWithActive(ctx, 1, now, staleBefore, liveactivities.ActivePageRequest{Limit: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snap != want {
-		t.Fatalf("SnapshotWithActive.snap = %+v, want %+v", snap, want)
+	if first.Snapshot != want || first.Matching != 4 {
+		t.Fatalf("first summary = %+v, matching = %d, want %+v and 4", first.Snapshot, first.Matching, want)
 	}
+	page := first.Activities
 	if len(page) != 3 || page[0].ID != newcomer.ID || page[1].ID != old.ID || page[2].ID != failing.ID {
 		t.Fatalf("first page = %+v, want [newcomer old failing]", page)
 	}
@@ -97,16 +99,25 @@ func testLAAdminSnapshot(t *testing.T, newStore newLiveActivityStoreFunc) {
 	if page[1].LastPushedAt == nil || page[1].ConsecutiveFailures != 1 || page[1].APNSSandbox {
 		t.Errorf("failing row = %+v", page[1])
 	}
-	snap2, page2, err := repo.SnapshotWithActive(ctx, 1, now, staleBefore, 3, 3)
+	second, err := repo.SnapshotWithActive(ctx, 1, now, staleBefore, liveactivities.ActivePageRequest{Limit: 3, Offset: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snap2 != want || len(page2) != 1 || page2[0].ID != stale.ID {
-		t.Fatalf("second page = (%+v, %+v), want (%+v, [stale])", snap2, page2, want)
+	if second.Snapshot != want || second.Matching != 4 || len(second.Activities) != 1 || second.Activities[0].ID != stale.ID {
+		t.Fatalf("second page = %+v, want %+v and one stale row", second, want)
 	}
-	emptySnap, emptyPage, err := repo.SnapshotWithActive(ctx, 3, now, staleBefore, 10, 0)
-	if err != nil || emptySnap != (liveactivities.Snapshot{}) || len(emptyPage) != 0 {
-		t.Fatalf("SnapshotWithActive(3) = (%+v, %+v, %v); want zero", emptySnap, emptyPage, err)
+	empty, err := repo.SnapshotWithActive(ctx, 3, now, staleBefore, liveactivities.ActivePageRequest{Limit: 10})
+	if err != nil || empty.Snapshot != (liveactivities.Snapshot{}) || empty.Matching != 0 || len(empty.Activities) != 0 {
+		t.Fatalf("SnapshotWithActive(3) = (%+v, %v); want zero", empty, err)
+	}
+
+	sandbox := false
+	filtered, err := repo.SnapshotWithActive(ctx, 1, now, staleBefore, liveactivities.ActivePageRequest{
+		Limit: 1, State: "failing", APNSSandbox: &sandbox,
+	})
+	if err != nil || filtered.Snapshot != want || filtered.Matching != 1 ||
+		len(filtered.Activities) != 1 || filtered.Activities[0].ID != failing.ID {
+		t.Errorf("filtered = (%+v, %v), want unchanged summary and one failing production activity", filtered, err)
 	}
 }
 

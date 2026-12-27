@@ -92,26 +92,41 @@ func NewGorush(baseURL, apnsTopic string, httpClient *http.Client) *Gorush {
 }
 
 // Send posts n to gorush as a single-notification batch and reports a
-// non-2xx response or transport failure as an error. A nil return means
+// response that refuses it or a transport failure as an error. A nil return means
 // gorush accepted the notification, not that the device received it --
 // delivery failures come back asynchronously via the feedback webhook
 // (§6.5).
 func (g *Gorush) Send(ctx context.Context, n Notification) error {
-	// Same request as a batch send with no notif_id; the field is omitempty,
-	// so the wire format is unchanged and the inline logs are simply unused.
-	_, err := g.SendBatch(ctx, n, "")
-	return err
+	resp, err := g.sendNotification(ctx, n, n.NotifID)
+	if err != nil {
+		return err
+	}
+	return resp.acceptanceError()
 }
 
 // gorushResponse is the subset of gorush's /api/push response this sidecar
 // reads. Logs is populated only in core.sync mode, and may carry
 // succeeded-push entries as well as failed-push ones.
 type gorushResponse struct {
-	Logs []struct {
+	Counts *int64 `json:"counts"`
+	Logs   []struct {
 		Type  string `json:"type"`
 		Token string `json:"token"`
 		Error string `json:"error"`
 	} `json:"logs"`
+}
+
+var errGorushNoTargets = errors.New("push: gorush did not accept any notification targets")
+
+// acceptanceError detects an explicit refusal of the entire notification.
+// Gorush omits disabled platforms before counting targets and returns HTTP
+// 200 with counts: 0 and empty logs. A gateway that omits counts still uses
+// the HTTP status as its acknowledgement.
+func (r gorushResponse) acceptanceError() error {
+	if r.Counts != nil && *r.Counts == 0 {
+		return errGorushNoTargets
+	}
+	return nil
 }
 
 // gorushFailedPush is the log entry type gorush uses for a rejected token.
@@ -119,9 +134,33 @@ const gorushFailedPush = "failed-push"
 
 // SendBatch posts n to gorush with notifID stamped on the request and
 // returns every inline rejection from the response logs (design spec §2.5).
-// An empty, non-JSON, or log-less body is the async-mode normal case and
-// yields no rejections, not an error.
+// If gorush explicitly refused the entire notification, mark each token as
+// rejected so the dispatcher can still send other platform groups in the page.
 func (g *Gorush) SendBatch(ctx context.Context, n Notification, notifID string) (BatchResult, error) {
+	resp, err := g.sendNotification(ctx, n, notifID)
+	if err != nil {
+		return BatchResult{}, err
+	}
+	var res BatchResult
+	if refusal := resp.acceptanceError(); refusal != nil {
+		for _, token := range n.Tokens {
+			res.Rejected = append(res.Rejected, Rejection{Token: token, Reason: refusal.Error()})
+		}
+		return res, nil
+	}
+	for _, l := range resp.Logs {
+		if l.Type != gorushFailedPush || l.Token == "" {
+			continue
+		}
+		if IsMaskedToken(l.Token) {
+			g.warnMasked()
+		}
+		res.Rejected = append(res.Rejected, Rejection{Token: l.Token, Reason: l.Error})
+	}
+	return res, nil
+}
+
+func (g *Gorush) sendNotification(ctx context.Context, n Notification, notifID string) (gorushResponse, error) {
 	if notifID == "" {
 		notifID = n.NotifID
 	}
@@ -138,29 +177,7 @@ func (g *Gorush) SendBatch(ctx context.Context, n Notification, notifID string) 
 		gn.Development = n.Sandbox
 		gn.Topic = g.apnsTopic
 	}
-	body, err := g.post(ctx, map[string]any{"notifications": []gorushNotification{gn}})
-	if err != nil {
-		return BatchResult{}, err
-	}
-	// An empty, non-JSON, or log-less body is the async-mode normal case:
-	// there are simply no inline rejections to report, so a decode failure
-	// is deliberately not an error. Logs is cleared because a truncated body
-	// can leave a partial decode behind.
-	var resp gorushResponse
-	if err := json.Unmarshal(body, &resp); err != nil {
-		resp.Logs = nil
-	}
-	var res BatchResult
-	for _, l := range resp.Logs {
-		if l.Type != gorushFailedPush || l.Token == "" {
-			continue
-		}
-		if IsMaskedToken(l.Token) {
-			g.warnMasked()
-		}
-		res.Rejected = append(res.Rejected, Rejection{Token: l.Token, Reason: l.Error})
-	}
-	return res, nil
+	return g.post(ctx, map[string]any{"notifications": []gorushNotification{gn}})
 }
 
 // gorushMaxResponse caps how much of a gorush response body is read. In
@@ -168,31 +185,35 @@ func (g *Gorush) SendBatch(ctx context.Context, n Notification, notifID string) 
 // or hostile body from being buffered whole.
 const gorushMaxResponse = 1 << 20
 
-// post submits one /api/push batch and returns the (bounded) response body
-// so callers can read gorush's sync-mode logs. Never include that body in
+// post submits one /api/push batch and reads its bounded acknowledgement
+// and any sync-mode logs. Never include the response body in
 // an error: gorush error bodies echo the notification, tokens included.
-func (g *Gorush) post(ctx context.Context, batch any) ([]byte, error) {
+func (g *Gorush) post(ctx context.Context, batch any) (gorushResponse, error) {
 	body, err := json.Marshal(batch)
 	if err != nil {
-		return nil, fmt.Errorf("push: marshal notification: %w", err)
+		return gorushResponse{}, fmt.Errorf("push: marshal notification: %w", err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.pushURL, bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("push: build request: %w", err)
+		return gorushResponse{}, fmt.Errorf("push: build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := g.http.Do(req)
 	if err != nil {
-		return nil, &transportError{err: err}
+		return gorushResponse{}, &transportError{err: err}
 	}
 	defer resp.Body.Close()
-	// Read (rather than discard) the body so the connection is reused and
-	// SendBatch can parse it; a read error is not fatal on its own.
+	// Read the body so the connection is reused. A read or decode failure
+	// means there is no reliable acknowledgement beyond the HTTP status.
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, gorushMaxResponse)) //nolint:errcheck // a truncated body only costs rejection detail
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, fmt.Errorf("push: gorush returned status %d", resp.StatusCode)
+		return gorushResponse{}, fmt.Errorf("push: gorush returned status %d", resp.StatusCode)
 	}
-	return respBody, nil
+	var result gorushResponse
+	if err := json.Unmarshal(respBody, &result); err != nil {
+		return gorushResponse{}, nil
+	}
+	return result, nil
 }
 
 // liveActivityTopicSuffix is appended to the app bundle id to form the APNs
@@ -249,8 +270,11 @@ func (g *Gorush) SendLiveActivity(ctx context.Context, p LiveActivityPush) error
 	if !p.DismissalDate.IsZero() {
 		n.DismissalDate = p.DismissalDate.Unix()
 	}
-	_, err := g.post(ctx, map[string]any{"notifications": []gorushLiveActivity{n}})
-	return err
+	resp, err := g.post(ctx, map[string]any{"notifications": []gorushLiveActivity{n}})
+	if err != nil {
+		return err
+	}
+	return resp.acceptanceError()
 }
 
 // transportError is a failed request to gorush with the gateway's address

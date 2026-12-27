@@ -331,3 +331,58 @@ func TestValidationErrorUnwrap(t *testing.T) {
 		t.Errorf("err.Error() = %q, want %q", got, inner.Error())
 	}
 }
+
+func TestQuestionsEqualSDKObjects(t *testing.T) {
+	t.Parallel()
+	stored := surveys.Content{Type: "external_survey", LabelText: "Go", URL: "https://e.org",
+		SDKConfigurationValues: json.RawMessage(`{"settings":{"tags":["regional","bus"],"id":9007199254740993},"ref":"app"}`)}
+	for _, tc := range []struct {
+		name   string
+		values string
+		want   bool
+	}{
+		{"reordered objects", `{"ref":"app","settings":{"id":9007199254740993,"tags":["regional","bus"]}}`, true},
+		{"changed id", `{"ref":"app","settings":{"id":9007199254740992,"tags":["regional","bus"]}}`, false},
+		{"reordered array", `{"ref":"app","settings":{"id":9007199254740993,"tags":["bus","regional"]}}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := validDefinition()
+			edit := stored
+			edit.SDKConfigurationValues = json.RawMessage(tc.values)
+			d.Questions = []surveys.QuestionDefinition{{Content: edit}}
+			if err := d.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			if got := surveys.QuestionsEqual([]surveys.Question{{Content: stored}}, d.Questions); got != tc.want {
+				t.Errorf("QuestionsEqual = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPlanQuestionEditWithLegacyDocument(t *testing.T) {
+	t.Parallel()
+
+	content := surveys.Content{Type: surveys.TypeText, LabelText: "Your trip"}
+	stored := []surveys.Question{{ID: 31, Content: content}, {ID: 76, Content: content}}
+	want := []surveys.QuestionDefinition{{Content: content}, {Content: content}}
+
+	plan, err := surveys.PlanQuestionEdit(stored, want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Changed || len(plan.RetainedIDs) != 2 || plan.RetainedIDs[0] != 31 ||
+		plan.RetainedIDs[1] != 76 || len(plan.RemovedIDs) != 0 || plan.NewQuestions != 0 {
+		t.Fatalf("unchanged legacy questions produced plan %+v", plan)
+	}
+
+	want[0].Content.LabelText = "Your stop"
+	plan, err = surveys.PlanQuestionEdit(stored, want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.Changed || len(plan.RetainedIDs) != 0 || len(plan.RemovedIDs) != 2 ||
+		plan.RemovedIDs[0] != 31 || plan.RemovedIDs[1] != 76 || plan.NewQuestions != 2 {
+		t.Fatalf("edited legacy questions produced plan %+v", plan)
+	}
+}

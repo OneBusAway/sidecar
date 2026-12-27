@@ -77,6 +77,9 @@ func (f *fakePushRepo) CountAudiences(ctx context.Context, regionID int64) (push
 	return f.real.CountAudiences(ctx, regionID)
 }
 
+func (f *fakePushRepo) CountAudienceLocaleGroups(ctx context.Context, regionID int64) ([]pushreg.AudienceLocaleGroup, error) {
+	return f.real.CountAudienceLocaleGroups(ctx, regionID)
+}
 func (f *fakePushRepo) ListTestDevicesWithCount(ctx context.Context, regionID int64, limit, offset int) ([]pushreg.Registration, int64, error) {
 	return f.real.ListTestDevicesWithCount(ctx, regionID, limit, offset)
 }
@@ -963,4 +966,8 @@ func TestFeedbackLiveActivityPruneSurvivesRequestCancellation(t *testing.T) {
 	if list, _ := store.LiveActivities().List(context.Background()); len(list) != 0 {
 		t.Errorf("live activity survived a terminal bounce whose request was cancelled: %+v", list)
 	}
+}
+
+func (f *fakePushRepo) Activity(ctx context.Context, regionID int64, now time.Time) (pushreg.Activity, error) {
+	return f.real.Activity(ctx, regionID, now)
 }

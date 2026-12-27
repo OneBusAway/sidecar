@@ -85,11 +85,11 @@ func TestServiceIsolatesRegionsByID(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("query cache key includes region id", func(t *testing.T) {
-		gotA, err := svc.Search(ctx, regionA, "436")
+		gotA, err := svc.Search(ctx, regionA, "436", "")
 		if err != nil {
 			t.Fatalf("Search(region A): %v", err)
 		}
-		gotB, err := svc.Search(ctx, regionB, "436")
+		gotB, err := svc.Search(ctx, regionB, "436", "")
 		if err != nil {
 			t.Fatalf("Search(region B): %v", err)
 		}
@@ -105,7 +105,7 @@ func TestServiceIsolatesRegionsByID(t *testing.T) {
 		// A different query string than the sub-test above: the query-result
 		// cache cannot possibly short-circuit this lookup, so a match here
 		// can only come from the fleet cache returning the right fleet.
-		gotB, err := svc.Search(ctx, regionB, "2_43")
+		gotB, err := svc.Search(ctx, regionB, "2_43", "")
 		if err != nil {
 			t.Fatalf("Search(region B, distinct query): %v", err)
 		}
@@ -130,10 +130,10 @@ func TestServiceCachesFleetAcrossQueries(t *testing.T) {
 	svc := newTestService(t, oba)
 	ctx := context.Background()
 
-	if _, err := svc.Search(ctx, region, "436"); err != nil {
+	if _, err := svc.Search(ctx, region, "436", ""); err != nil {
 		t.Fatalf("Search #1: %v", err)
 	}
-	if _, err := svc.Search(ctx, region, "999"); err != nil {
+	if _, err := svc.Search(ctx, region, "999", ""); err != nil {
 		t.Fatalf("Search #2: %v", err)
 	}
 	if got := oba.calls[region.ID].Load(); got != 1 {
@@ -161,7 +161,7 @@ func TestServiceRefetchesFleetWhenUpstreamChanges(t *testing.T) {
 	}
 	for _, step := range steps {
 		step.mutate(&region)
-		if _, err := svc.Search(ctx, region, "436"); err != nil {
+		if _, err := svc.Search(ctx, region, "436", ""); err != nil {
 			t.Fatalf("%s: Search: %v", step.name, err)
 		}
 		if got := oba.calls[region.ID].Load(); got != step.want {
