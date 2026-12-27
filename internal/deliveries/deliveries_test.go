@@ -434,3 +434,27 @@ func TestBuildSummaryInvertedWindow(t *testing.T) {
 		t.Errorf("KindSeries = %#v, want empty map", got.KindSeries)
 	}
 }
+
+func TestAPNSEnvironmentForGatewayDefault(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		fallback deliveries.APNSEnvironment
+		platform deliveries.Platform
+		sandbox  bool
+		want     deliveries.APNSEnvironment
+	}{
+		{"unspecified", "", deliveries.PlatformIOS, false, ""},
+		{"production gateway", deliveries.APNSProduction, deliveries.PlatformIOS, false, deliveries.APNSProduction},
+		{"sandbox gateway", deliveries.APNSSandbox, deliveries.PlatformIOS, false, deliveries.APNSSandbox},
+		{"sandbox override", deliveries.APNSProduction, deliveries.PlatformIOS, true, deliveries.APNSSandbox},
+		{"Android has no APNs route", deliveries.APNSProduction, deliveries.PlatformAndroid, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &deliveries.Recorder{DefaultAPNSEnvironment: tc.fallback}
+			if got := r.APNSEnvironmentFor(tc.platform, tc.sandbox); got != tc.want {
+				t.Errorf("APNs environment = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

@@ -443,6 +443,9 @@ func (erroringPushRepo) CountAudience(context.Context, int64, bool) (pushreg.Aud
 func (erroringPushRepo) CountAudiences(context.Context, int64) (pushreg.AudienceCounts, error) {
 	return pushreg.AudienceCounts{}, nil
 }
+func (erroringPushRepo) CountAudienceLocaleGroups(context.Context, int64) ([]pushreg.AudienceLocaleGroup, error) {
+	panic("not used by these tests")
+}
 func (erroringPushRepo) ListTestDevicesWithCount(context.Context, int64, int, int) ([]pushreg.Registration, int64, error) {
 	return nil, 0, nil
 }
@@ -646,4 +649,8 @@ func TestRegister_ConcurrentTestDeviceAndDescriptionPreservesInvariant(t *testin
 			t.Fatalf("cleanup Delete: %v", err)
 		}
 	}
+}
+
+func (erroringPushRepo) Activity(context.Context, int64, time.Time) (pushreg.Activity, error) {
+	return pushreg.Activity{}, nil
 }

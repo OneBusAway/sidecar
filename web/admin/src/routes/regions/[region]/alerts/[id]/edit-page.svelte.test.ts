@@ -8,20 +8,27 @@
 // project test green, which is exactly why this file exists. The stale badge
 // in the translations table is markup too, so it is tested here as well.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/svelte';
+import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 
-const { patchMock, invalidateAllMock, postMock, putMock, deleteMock } =
-	vi.hoisted(() => ({
-		patchMock: vi.fn(),
-		putMock: vi.fn(),
-		deleteMock: vi.fn(),
-		invalidateAllMock: vi.fn(),
-		postMock: vi.fn(),
-	}));
+const {
+	gotoMock,
+	patchMock,
+	invalidateAllMock,
+	postMock,
+	putMock,
+	deleteMock,
+} = vi.hoisted(() => ({
+	gotoMock: vi.fn(),
+	patchMock: vi.fn(),
+	putMock: vi.fn(),
+	deleteMock: vi.fn(),
+	invalidateAllMock: vi.fn(),
+	postMock: vi.fn(),
+}));
 
 vi.mock('$app/navigation', () => ({
-	goto: vi.fn(),
+	goto: gotoMock,
 	invalidateAll: invalidateAllMock,
 }));
 vi.mock('$lib/api', async () => {
@@ -379,4 +386,43 @@ describe('edit page: returning to the alert with a pending translation mutation'
 			expect(form.getByLabelText('Header')).toHaveValue('Pont');
 		},
 	);
+});
+
+it('opens a new draft when the operator copies a saved alert', async () => {
+	const user = userEvent.setup();
+	postMock.mockClear();
+	gotoMock.mockClear();
+	postMock.mockResolvedValue(afterMutation({ id: 42, published: false }));
+	mount(alert({ published: true }));
+
+	await user.click(screen.getByRole('button', { name: 'Copy as draft' }));
+
+	expect(postMock).toHaveBeenCalledExactlyOnceWith('/regions/1/alerts/7/copy');
+	await waitFor(() =>
+		expect(gotoMock).toHaveBeenCalledExactlyOnceWith(
+			expect.stringMatching(/\/regions\/1\/alerts\/42$/),
+		),
+	);
+});
+
+it('keeps unsaved details when the operator declines to copy', async () => {
+	const user = userEvent.setup();
+	postMock.mockClear();
+	gotoMock.mockClear();
+	const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+	try {
+		mount(alert());
+		await user.clear(headerField());
+		await user.type(headerField(), 'Unsaved bridge update');
+		await user.click(screen.getByRole('button', { name: 'Copy as draft' }));
+
+		expect(confirm).toHaveBeenCalledExactlyOnceWith(
+			'Copy the saved alert and discard your unsaved changes?',
+		);
+		expect(postMock).not.toHaveBeenCalled();
+		expect(gotoMock).not.toHaveBeenCalled();
+		expect(headerField()).toHaveValue('Unsaved bridge update');
+	} finally {
+		confirm.mockRestore();
+	}
 });
