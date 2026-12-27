@@ -711,9 +711,11 @@ the report itself, its trip/route/stop display fields, and the snapshot
 (vehicle position, distance from stop, trip phase, and the raw snapshot
 JSON). Use optional `--since` and `--before` bounds to export reports created
 at or after the start and strictly before the end. Supply RFC 3339 timestamps
-with explicit UTC offsets. The admin JSON and CSV routes accept the same
-bounds as `since` and `before` query parameters. CSV per-trip counts reflect
-the selected window. Rider-sourced and GTFS-derived cells go
+with explicit UTC offsets. Use `--route-id` and `--stop-id` to select the
+exact IDs recorded on the reports. The admin JSON and CSV routes take the
+same filters as `since`, `before`, `route_id` and `stop_id` query parameters.
+CSV per-trip counts reflect all matching reports. Rider-sourced and
+GTFS-derived cells go
 through the same formula-injection guard as `survey responses`: a leading
 apostrophe when a cell would otherwise open with `=`, `+`, `-`, `@`, a tab,
 or a carriage return (or a full-width/small-form variant, after any leading

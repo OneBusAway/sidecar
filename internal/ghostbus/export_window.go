@@ -6,11 +6,23 @@ import (
 	"time"
 )
 
-// ExportWindow bounds report creation time using the store's whole-second
-// precision. Since is inclusive. Before is exclusive when set.
+// ExportWindow selects reports by creation time and reported route or stop.
+// Since is inclusive and Before is exclusive at whole-second precision.
+// An empty route or stop ID leaves that field unrestricted.
 type ExportWindow struct {
-	Since  int64
-	Before *int64
+	Since   int64
+	Before  *int64
+	RouteID string
+	StopID  string
+}
+
+// WithLocation adds exact reported route and stop IDs to the export window.
+func (w ExportWindow) WithLocation(routeID, stopID string) (ExportWindow, error) {
+	if len(routeID) > MaxIdentifierLen || len(stopID) > MaxIdentifierLen {
+		return ExportWindow{}, fmt.Errorf("route_id and stop_id must be at most %d bytes", MaxIdentifierLen)
+	}
+	w.RouteID, w.StopID = routeID, stopID
+	return w, nil
 }
 
 // ParseExportWindow parses optional RFC 3339 bounds shared by the admin

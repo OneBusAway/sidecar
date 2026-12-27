@@ -3,6 +3,7 @@ package httpapi
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -87,20 +88,16 @@ func toGhostBusReportJSON(r ghostbus.Report) ghostBusReportJSON {
 	return out
 }
 
-// parseSinceQuery reads the existing lower-bound-only report filter.
-func parseSinceQuery(r *http.Request) (int64, error) {
-	window, err := ghostbus.ParseExportWindow(r.URL.Query().Get("since"), "")
-	return window.Since, err
-}
-
 func parseGhostBusExportWindow(r *http.Request) (ghostbus.ExportWindow, error) {
 	query := r.URL.Query()
-	before := query.Get("before")
-	if before == "" {
-		since, err := parseSinceQuery(r)
-		return ghostbus.ExportWindow{Since: since}, err
+	if len(query["route_id"]) > 1 || len(query["stop_id"]) > 1 {
+		return ghostbus.ExportWindow{}, errors.New("route_id and stop_id each accept one value")
 	}
-	return ghostbus.ParseExportWindow(query.Get("since"), before)
+	window, err := ghostbus.ParseExportWindow(query.Get("since"), query.Get("before"))
+	if err != nil {
+		return ghostbus.ExportWindow{}, err
+	}
+	return window.WithLocation(query.Get("route_id"), query.Get("stop_id"))
 }
 
 // adminGhostBusHandler serves the read-only ghost bus report endpoints

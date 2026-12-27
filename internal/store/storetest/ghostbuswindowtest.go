@@ -26,6 +26,7 @@ func testGhostBusExportWindowBounds(t *testing.T, newStore newGhostBusStoreFunc)
 	create := func(name string, region int64, trip string, at time.Time) {
 		t.Helper()
 		in := ghostBusFixture(region, "tok_window_"+name, "user-"+name, trip, 1000)
+		in.RouteIdentifier = trip
 		rep, err := repo.Create(ctx, in, at)
 		if err != nil {
 			t.Fatalf("Create(%s): %v", name, err)
@@ -53,6 +54,15 @@ func testGhostBusExportWindowBounds(t *testing.T, newStore newGhostBusStoreFunc)
 	}
 	if got := ghostBusIDs(all); !reflect.DeepEqual(got, wantIDs) {
 		t.Errorf("ListForExport(window) ids = %v, want %v (at-since, last-in)", got, wantIDs)
+	}
+
+	filteredWindow, err := window.WithLocation("trip-a", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	filtered, err := repo.ListForExport(ctx, regionID, filteredWindow)
+	if err != nil || len(filtered) != 1 || filtered[0].ID != ids["at-since"] {
+		t.Errorf("ListForExport(route and bounds) ids = %v, err = %v", ghostBusIDs(filtered), err)
 	}
 
 	first, err := repo.ListForExportPage(ctx, regionID, window, 0, 1)

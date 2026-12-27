@@ -50,6 +50,8 @@ RETURNING snapshot_attempts;
 SELECT * FROM ghost_bus_reports
 WHERE region_id = @region_id AND created_at >= @since
   AND (sqlc.narg(before_at) IS NULL OR created_at < sqlc.narg(before_at))
+  AND (route_identifier = @route_id OR @route_id = '')
+  AND (stop_identifier = @stop_id OR @stop_id = '')
 ORDER BY id;
 
 -- name: GetGhostBusReportByPublicID :one
@@ -62,7 +64,10 @@ WHERE region_id = @region_id AND public_identifier = @public_identifier;
 -- name: ListGhostBusReportsForExportPage :many
 SELECT * FROM ghost_bus_reports
 WHERE region_id = @region_id AND created_at >= @since
-  AND (sqlc.narg(before_at) IS NULL OR created_at < sqlc.narg(before_at)) AND id > @after_id
+  AND (sqlc.narg(before_at) IS NULL OR created_at < sqlc.narg(before_at))
+  AND (route_identifier = @route_id OR @route_id = '')
+  AND (stop_identifier = @stop_id OR @stop_id = '')
+  AND id > @after_id
 ORDER BY id
 LIMIT @max_rows;
 
@@ -73,4 +78,6 @@ LIMIT @max_rows;
 SELECT trip_identifier, service_date, COUNT(*) AS reports FROM ghost_bus_reports
 WHERE region_id = @region_id AND created_at >= @since
   AND (sqlc.narg(before_at) IS NULL OR created_at < sqlc.narg(before_at))
+  AND (route_identifier = @route_id OR @route_id = '')
+  AND (stop_identifier = @stop_id OR @stop_id = '')
 GROUP BY trip_identifier, service_date;

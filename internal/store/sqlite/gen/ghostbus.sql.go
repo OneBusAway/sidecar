@@ -15,6 +15,8 @@ const countGhostBusReportsByTrip = `-- name: CountGhostBusReportsByTrip :many
 SELECT trip_identifier, service_date, COUNT(*) AS reports FROM ghost_bus_reports
 WHERE region_id = ?1 AND created_at >= ?2
   AND (?3 IS NULL OR created_at < ?3)
+  AND (route_identifier = ?4 OR ?4 = '')
+  AND (stop_identifier = ?5 OR ?5 = '')
 GROUP BY trip_identifier, service_date
 `
 
@@ -22,6 +24,8 @@ type CountGhostBusReportsByTripParams struct {
 	RegionID int64
 	Since    int64
 	BeforeAt interface{}
+	RouteID  string
+	StopID   string
 }
 
 type CountGhostBusReportsByTripRow struct {
@@ -33,7 +37,13 @@ type CountGhostBusReportsByTripRow struct {
 // CountGhostBusReportsByTrip is the CSV export's reports-per-trip-instance
 // column, computed in SQL so the export can stream its rows in pages.
 func (q *Queries) CountGhostBusReportsByTrip(ctx context.Context, arg CountGhostBusReportsByTripParams) ([]CountGhostBusReportsByTripRow, error) {
-	rows, err := q.db.QueryContext(ctx, countGhostBusReportsByTrip, arg.RegionID, arg.Since, arg.BeforeAt)
+	rows, err := q.db.QueryContext(ctx, countGhostBusReportsByTrip,
+		arg.RegionID,
+		arg.Since,
+		arg.BeforeAt,
+		arg.RouteID,
+		arg.StopID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -196,6 +206,8 @@ const listGhostBusReportsForExport = `-- name: ListGhostBusReportsForExport :man
 SELECT id, region_id, public_identifier, user_identifier, trip_identifier, service_date, route_identifier, stop_identifier, vehicle_identifier, stop_sequence, predicted, schedule_deviation_minutes, wait_duration_minutes, comment, user_latitude, user_longitude, scheduled_arrival_at, predicted_arrival_at, prediction_last_updated_at, snapshot_status, snapshot_json, snapshot_captured_at, snapshot_attempts, created_at, updated_at FROM ghost_bus_reports
 WHERE region_id = ?1 AND created_at >= ?2
   AND (?3 IS NULL OR created_at < ?3)
+  AND (route_identifier = ?4 OR ?4 = '')
+  AND (stop_identifier = ?5 OR ?5 = '')
 ORDER BY id
 `
 
@@ -203,10 +215,18 @@ type ListGhostBusReportsForExportParams struct {
 	RegionID int64
 	Since    int64
 	BeforeAt interface{}
+	RouteID  string
+	StopID   string
 }
 
 func (q *Queries) ListGhostBusReportsForExport(ctx context.Context, arg ListGhostBusReportsForExportParams) ([]GhostBusReport, error) {
-	rows, err := q.db.QueryContext(ctx, listGhostBusReportsForExport, arg.RegionID, arg.Since, arg.BeforeAt)
+	rows, err := q.db.QueryContext(ctx, listGhostBusReportsForExport,
+		arg.RegionID,
+		arg.Since,
+		arg.BeforeAt,
+		arg.RouteID,
+		arg.StopID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -258,15 +278,20 @@ const listGhostBusReportsForExportPage = `-- name: ListGhostBusReportsForExportP
 
 SELECT id, region_id, public_identifier, user_identifier, trip_identifier, service_date, route_identifier, stop_identifier, vehicle_identifier, stop_sequence, predicted, schedule_deviation_minutes, wait_duration_minutes, comment, user_latitude, user_longitude, scheduled_arrival_at, predicted_arrival_at, prediction_last_updated_at, snapshot_status, snapshot_json, snapshot_captured_at, snapshot_attempts, created_at, updated_at FROM ghost_bus_reports
 WHERE region_id = ?1 AND created_at >= ?2
-  AND (?3 IS NULL OR created_at < ?3) AND id > ?4
+  AND (?3 IS NULL OR created_at < ?3)
+  AND (route_identifier = ?4 OR ?4 = '')
+  AND (stop_identifier = ?5 OR ?5 = '')
+  AND id > ?6
 ORDER BY id
-LIMIT ?5
+LIMIT ?7
 `
 
 type ListGhostBusReportsForExportPageParams struct {
 	RegionID int64
 	Since    int64
 	BeforeAt interface{}
+	RouteID  string
+	StopID   string
 	AfterID  int64
 	MaxRows  int64
 }
@@ -278,6 +303,8 @@ func (q *Queries) ListGhostBusReportsForExportPage(ctx context.Context, arg List
 		arg.RegionID,
 		arg.Since,
 		arg.BeforeAt,
+		arg.RouteID,
+		arg.StopID,
 		arg.AfterID,
 		arg.MaxRows,
 	)

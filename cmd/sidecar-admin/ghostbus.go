@@ -14,7 +14,7 @@ import (
 // ghostBusCmd dispatches the ghostbus subcommands (export only, this
 // slice). The CSV is the agency-facing read surface -- there is
 // deliberately no rider-facing read API (spec §8).
-const ghostBusExportUsage = "usage: ghostbus export --region N [--since RFC3339] [--before RFC3339]"
+const ghostBusExportUsage = "usage: ghostbus export --region N [--since RFC3339] [--before RFC3339] [--route-id ID] [--stop-id ID]"
 
 func ghostBusCmd(ctx context.Context, stdout io.Writer, store *sqlite.Store, args []string) error {
 	if len(args) == 0 || args[0] != "export" {
@@ -25,6 +25,8 @@ func ghostBusCmd(ctx context.Context, stdout io.Writer, store *sqlite.Store, arg
 	regionID := fs.Int64("region", 0, "region id to export")
 	since := fs.String("since", "", "only reports created at or after this RFC 3339 instant")
 	before := fs.String("before", "", "only reports created before this RFC 3339 instant")
+	routeID := fs.String("route-id", "", "only reports with this exact route ID")
+	stopID := fs.String("stop-id", "", "only reports with this exact stop ID")
 	if err := parseFlagSet(fs, args[1:]); err != nil {
 		return err
 	}
@@ -43,6 +45,10 @@ func ghostBusCmd(ctx context.Context, stdout io.Writer, store *sqlite.Store, arg
 		return fmt.Errorf("region %d: %w", *regionID, err)
 	}
 	window, err := ghostbus.ParseExportWindow(*since, *before)
+	if err != nil {
+		return err
+	}
+	window, err = window.WithLocation(*routeID, *stopID)
 	if err != nil {
 		return err
 	}

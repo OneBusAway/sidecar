@@ -40,6 +40,8 @@ func TestGhostBusExportCSV(t *testing.T) {
 		PublicID:            "tok_full_000000000001",
 		UserIdentifier:      "user-a",
 		TripIdentifier:      "trip-common",
+		RouteIdentifier:     "1_route",
+		StopIdentifier:      "1_stop",
 		ServiceDate:         created.UnixMilli(),
 		WaitDurationMinutes: 15,
 	}, created)
@@ -78,6 +80,14 @@ func TestGhostBusExportCSV(t *testing.T) {
 	}
 	if len(gotIDs) != 2 || gotIDs[0] != r1.PublicID {
 		t.Errorf("public ids = %v, want [%s tok_late_000000000001]", gotIDs, r1.PublicID)
+	}
+	filtered, _, err := cli(t, dbPath, "ghostbus", "export", "--region", "1", "--route-id", "1_route", "--stop-id", "1_stop")
+	if err != nil {
+		t.Fatalf("filtered export: %v", err)
+	}
+	filteredRows, err := csv.NewReader(strings.NewReader(filtered)).ReadAll()
+	if err != nil || len(filteredRows) != 2 || filteredRows[1][0] != r1.PublicID {
+		t.Fatalf("filtered export rows = %v, parse error = %v", filteredRows, err)
 	}
 
 	// --since between the two reports' created_at: only the later one
@@ -167,7 +177,7 @@ func TestGhostBusExportMissingRegionFlag(t *testing.T) {
 	dbPath, store := newDB(t)
 	seedGhostBusRegion(t, store.Regions(), 1, "America/Los_Angeles")
 
-	const wantUsage = "usage: ghostbus export --region N [--since RFC3339] [--before RFC3339]"
+	const wantUsage = "usage: ghostbus export --region N [--since RFC3339] [--before RFC3339] [--route-id ID] [--stop-id ID]"
 
 	if _, _, err := cli(t, dbPath, "ghostbus", "export"); err == nil || err.Error() != wantUsage {
 		t.Errorf("no flags err = %v, want %q", err, wantUsage)
