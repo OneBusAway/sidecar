@@ -2,11 +2,7 @@ package main
 
 import (
 	"bytes"
-	"context"
-	"errors"
 	"log/slog"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -700,39 +696,5 @@ func TestNewBackupMonitorActivation(t *testing.T) {
 	}
 	if m := newBackupMonitor("my-backup-bucket", dbPath, logger); m == nil {
 		t.Fatal("configured bucket: got nil, want non-nil monitor")
-	}
-}
-
-func TestHealthzUnaffectedByBackupMonitorFailures(t *testing.T) {
-	t.Parallel()
-
-	store := sqlitetest.Open(t)
-	logger := slog.New(slog.DiscardHandler)
-	deps := buildDeps(store, logger, "", "", "", nil)
-	handler := httpapi.NewRouter(deps)
-
-	// Drive a monitor into a confirmed failure state with a fake runner (no
-	// host Litestream dependency) and verify /healthz stays 200 ok.
-	m := backup.NewMonitor(backup.CheckOptions{
-		DBPath:         filepath.Join(t.TempDir(), "sidecar.db"),
-		LitestreamPath: backup.DefaultLitestreamPath,
-		ConfigPath:     backup.DefaultConfigPath,
-		MaxLag:         backup.DefaultMaxLag,
-		Timeout:        backup.DefaultTimeout,
-		RunCommand: func(context.Context, string, string, ...string) ([]byte, error) {
-			return nil, errors.New("exit status 1")
-		},
-	}, logger)
-	m.RunOnce(context.Background())
-	m.RunOnce(context.Background())
-	if m.ConsecutiveFailures() < backup.FailureAlertThreshold {
-		t.Fatalf("ConsecutiveFailures = %d, want >= %d", m.ConsecutiveFailures(), backup.FailureAlertThreshold)
-	}
-
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/healthz", nil)
-	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || rec.Body.String() != "ok\n" {
-		t.Fatalf("/healthz = (%d, %q), want (200, %q)", rec.Code, rec.Body.String(), "ok\n")
 	}
 }

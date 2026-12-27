@@ -859,18 +859,24 @@ tested against.
 ## 10. Vehicle search
 
 ```
-GET /api/v1/regions/{regionId}/vehicles?query=<substring>
+GET /api/v1/regions/{regionId}/vehicles?query=<substring>[&agency_id=<agency id>]
 ```
 
 Fuzzy vehicle-id search across the region's agencies, used by "find my bus" UI. Proxies
 the OBA server's vehicle listing:
 
 - `query` under 3 characters (or absent) → `200 []` (avoids full-fleet scans).
+- `agency_id` (optional): when omitted (or empty), searches across all agencies in the
+  region; when provided, restricts matches to vehicles whose agency id matches
+  `agency_id` exactly (case-sensitive, as reported by the fleet).
 - Substring match: the *query* is lowercased and trimmed, then matched against the raw
   vehicle ids — so matching is effectively case-insensitive only when fleet ids are
   lowercase or numeric (they almost always are). Replicate exactly (downcase the query,
   not the ids) rather than implementing true case-insensitivity, or results diverge on
   fleets with uppercase ids.
+- Results are capped at 250 matches in the sidecar; the `agency_id` filter is applied
+  before the 250-result limit so matches from other agencies do not crowd out the
+  requested agency.
 - Response: `[{ "id": "<agency id>", "name": "<agency name>", "vehicle_id": "1_4361" }]`.
 - Cache aggressively (reference: fleet list 30 min, per-query results 5 min); the
   upstream call is expensive and the search box fires per keystroke.
