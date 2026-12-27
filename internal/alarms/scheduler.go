@@ -257,8 +257,8 @@ func (s *Scheduler) check(ctx context.Context, alarm Alarm, region regions.Regio
 // out (so a bounce that beats Send's return still finds it), and moved to
 // errored or failed afterwards. A sender that also speaks the batch
 // interface (gorush) is asked through it, so a core.sync inline rejection is
-// recorded as failed with its reason. The returned error is exactly the
-// send's; recording only ever enqueues (deliveries.Recorder).
+// recorded as failed with its reason. A whole-notification refusal is
+// returned so the alarm can retry within its firing window.
 func (s *Scheduler) send(ctx context.Context, alarm Alarm, n push.Notification) error {
 	platform := deliveries.PlatformFor(alarm.OperatingSystem)
 	attempt := s.Deliveries.Begin(deliveries.Delivery{
@@ -267,21 +267,24 @@ func (s *Scheduler) send(ctx context.Context, alarm Alarm, n push.Notification) 
 		TokenSuffix: deliveries.TokenSuffix(alarm.UserPushID),
 	})
 	n.NotifID = attempt.NotifID()
+	var result push.BatchResult
 	var err error
-	status, reason := deliveries.StatusSubmitted, ""
 	if batch, ok := s.Sender.(push.BatchSender); ok {
-		var res push.BatchResult
-		res, err = batch.SendBatch(ctx, n, n.NotifID)
-		if err == nil && len(res.Rejected) > 0 {
-			status, reason = deliveries.StatusFailed, res.Rejected[0].Reason
-		}
+		result, err = batch.SendBatch(ctx, n, n.NotifID)
 	} else {
 		err = s.Sender.Send(ctx, n)
 	}
-	if err != nil {
-		status, reason = deliveries.StatusErrored, err.Error()
+	switch {
+	case err != nil:
+		attempt.Finish(deliveries.StatusErrored, err.Error())
+	case result.Refusal != nil:
+		attempt.Finish(deliveries.StatusFailed, result.Refusal.Error())
+		err = result.Refusal
+	case len(result.Rejected) > 0:
+		attempt.Finish(deliveries.StatusFailed, result.Rejected[0].Reason)
+	default:
+		attempt.Finish(deliveries.StatusSubmitted, "")
 	}
-	attempt.Finish(status, reason)
 	return err
 }
 

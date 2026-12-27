@@ -143,6 +143,7 @@ func (g *Gorush) SendBatch(ctx context.Context, n Notification, notifID string) 
 	}
 	var res BatchResult
 	if refusal := resp.acceptanceError(); refusal != nil {
+		res.Refusal = refusal
 		for _, token := range n.Tokens {
 			res.Rejected = append(res.Rejected, Rejection{Token: token, Reason: refusal.Error()})
 		}

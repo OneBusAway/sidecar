@@ -54,13 +54,16 @@ type Rejection struct {
 // failure arrives later via the webhook (§6.5).
 type BatchResult struct {
 	Rejected []Rejection
+	// Refusal means the gateway accepted no targets in the notification.
+	// Rejected still lists each affected token for delivery reporting.
+	Refusal error
 }
 
 // BatchSender delivers one notification to many tokens and returns the
 // transport's synchronous rejections. notifID is stamped on the request so
 // asynchronous feedback can be correlated back to the send (design spec
-// §2.8). A nil error means the transport accepted the batch, not that any
-// device received it.
+// §2.8). Request errors are returned separately from a structured
+// refusal in BatchResult. Acceptance does not guarantee device receipt.
 type BatchSender interface {
 	SendBatch(ctx context.Context, n Notification, notifID string) (BatchResult, error)
 }
