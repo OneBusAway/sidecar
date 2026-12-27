@@ -239,7 +239,7 @@ from "not enabled on this deployment" by checking that list first:
 ```text
 GET    /api/admin/v1/regions/{regionId}/studies                     studies: also POST, GET .../{id}, PATCH .../{id}, DELETE .../{id} (cascades surveys and responses)
 GET    /api/admin/v1/regions/{regionId}/surveys                     surveys: also POST, GET/PUT/DELETE .../{id}
-GET    /api/admin/v1/regions/{regionId}/surveys/{id}/responses      survey responses, JSON (also .../responses.csv); one by public id at regions/{regionId}/survey_responses/{publicId}
+GET    /api/admin/v1/regions/{regionId}/surveys/{id}/responses      survey responses, JSON (also .../responses.csv and .../responses.jsonl); one by public id at regions/{regionId}/survey_responses/{publicId}
 GET    /api/admin/v1/regions/{regionId}/ghost_bus_reports           ghost bus reports, JSON (also .../ghost_bus_reports.csv, .../{publicId})
 GET    /api/admin/v1/regions/{regionId}/ghost_bus_trip_counts       rank trip instances by number of ghost bus reports
 GET    /api/admin/v1/regions/{regionId}/alarms                      alarms, read-only, also GET .../{id}
@@ -292,12 +292,16 @@ any other parameters, such as ghost bus `since`, unchanged) returns the
 next page. `?limit=N` asks for smaller pages (values above the cap are
 clamped). A `limit` that is not a positive integer, or a `cursor` that did
 not come from that header, is a `400`. Order is oldest first: alarms and
-ghost bus reports by id, responses by creation time then id. The CSV
-exports (`responses.csv`, `ghost_bus_reports.csv`) are never truncated:
+ghost bus reports by id, responses by creation time then id. The survey
+exports (`responses.csv`, `responses.jsonl`) and the ghost bus CSV export are never truncated:
 they stream in pages of the same size, so memory is one page however many
 rows there are (a ghost bus export's `trip_report_count` is counted across
 the whole export in SQL first). A consumer that must see every row of a
 very large region follows the cursor until the header is absent.
+
+Survey JSON Lines downloads use `application/x-ndjson` and include one line
+per submission. Each line uses the admin JSON response shape and preserves
+the full answers array, including submissions without answers.
 
 **Directory freshness.** `GET /api/admin/v1/regions?include=directory` adds
 the last recorded `directory_synced_at` for each region and identifies which

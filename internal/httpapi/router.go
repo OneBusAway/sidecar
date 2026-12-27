@@ -599,6 +599,7 @@ func adminRoutes(deps Deps) []adminRoute {
 			// key reads them exactly like it reads the survey itself.
 			adminRoute{"GET /api/admin/v1/regions/{regionId}/surveys/{id}/responses", responsesAdmin.listResponses, operatorOrKey, scopeRegion},
 			adminRoute{"GET /api/admin/v1/regions/{regionId}/surveys/{id}/responses.csv", responsesAdmin.responsesCSV, operatorOrKey, scopeRegion},
+			adminRoute{"GET /api/admin/v1/regions/{regionId}/surveys/{id}/responses.jsonl", responsesAdmin.responsesJSONL, operatorOrKey, scopeRegion},
 			adminRoute{"GET /api/admin/v1/regions/{regionId}/survey_responses/{publicId}", responsesAdmin.getResponse, operatorOrKey, scopeRegion},
 		)
 	}

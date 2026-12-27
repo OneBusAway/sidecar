@@ -31,13 +31,16 @@ func writeJSONError(w http.ResponseWriter, logger *slog.Logger, status int, msg 
 	writeJSON(w, logger, status, map[string]string{"error": msg})
 }
 
-// writeCSVHeaders sets the response headers every CSV export shares.
-// nosniff stops a browser from re-interpreting the body as HTML; no-store
-// keeps rider data out of intermediary caches; the filename is fixed and
-// server-generated, never derived from a name, so nothing rider- or
-// author-supplied reaches a Content-Disposition header.
 func writeCSVHeaders(w http.ResponseWriter, filename string) {
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	writeDownloadHeaders(w, filename, "text/csv; charset=utf-8")
+}
+
+// writeDownloadHeaders sets the headers shared by rider-data downloads.
+// nosniff stops browsers from interpreting the body as HTML, and no-store
+// keeps rider data out of intermediary caches. The server supplies a fixed
+// filename so rider or author input never reaches Content-Disposition.
+func writeDownloadHeaders(w http.ResponseWriter, filename, contentType string) {
+	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)

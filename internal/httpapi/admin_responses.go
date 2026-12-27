@@ -9,8 +9,8 @@ import (
 
 // adminResponsesHandler serves the survey response read endpoints (region
 // API keys and admin API design spec section 5.2; CSV format is surveys
-// design spec section 2.14): the two views onto one survey's responses
-// (JSON list, CSV export) and the single-response lookup by public id.
+// design spec section 2.14): the views onto one survey's responses
+// (JSON list, CSV and JSON Lines exports) and the single-response lookup by public id.
 type adminResponsesHandler struct {
 	deps Deps
 }
@@ -71,14 +71,15 @@ func (h *adminResponsesHandler) listResponses(w http.ResponseWriter, r *http.Req
 	writeJSON(w, h.deps.Logger, http.StatusOK, out)
 }
 
-// responsesCSV handles
-// GET /api/admin/v1/regions/{regionId}/surveys/{id}/responses.csv.
-//
-// The filename is fixed and server-generated (writeCSVHeaders) even though
-// the survey has a name: a name is author-supplied text, and putting it in
-// a Content-Disposition header is exactly the injection this route must
-// not reopen.
 func (h *adminResponsesHandler) responsesCSV(w http.ResponseWriter, r *http.Request) {
+	h.exportResponses(w, r, false)
+}
+
+func (h *adminResponsesHandler) responsesJSONL(w http.ResponseWriter, r *http.Request) {
+	h.exportResponses(w, r, true)
+}
+
+func (h *adminResponsesHandler) exportResponses(w http.ResponseWriter, r *http.Request, jsonLines bool) {
 	s, ok := loadSurvey(w, r, h.deps)
 	if !ok {
 		return
@@ -93,9 +94,7 @@ func (h *adminResponsesHandler) responsesCSV(w http.ResponseWriter, r *http.Requ
 		if pageErr != nil {
 			return pageErr
 		}
-		writeCSVHeaders(w, fmt.Sprintf("survey-%d-responses.csv", s.ID))
-		headersSent = true
-		return surveys.StreamResponsesCSV(w, s, func(yield func([]surveys.Response) error) error {
+		pages := func(yield func([]surveys.Response) error) error {
 			page := first
 			for {
 				if yieldErr := yield(page); yieldErr != nil {
@@ -110,14 +109,21 @@ func (h *adminResponsesHandler) responsesCSV(w http.ResponseWriter, r *http.Requ
 				}
 				page = next
 			}
-		})
+		}
+		headersSent = true
+		if jsonLines {
+			writeDownloadHeaders(w, fmt.Sprintf("survey-%d-responses.jsonl", s.ID), "application/x-ndjson")
+			return surveys.StreamResponsesJSONL(w, pages)
+		}
+		writeCSVHeaders(w, fmt.Sprintf("survey-%d-responses.csv", s.ID))
+		return surveys.StreamResponsesCSV(w, s, pages)
 	})
 	if err != nil {
 		if !headersSent {
 			writeSurveyStoreError(r.Context(), w, h.deps.Logger, "list survey responses", err)
 			return
 		}
-		h.deps.Logger.Warn("httpapi: write survey responses csv", "err", err)
+		h.deps.Logger.Warn("httpapi: write survey responses export", "err", err)
 	}
 }
 
