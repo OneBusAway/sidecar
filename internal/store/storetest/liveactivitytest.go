@@ -30,6 +30,7 @@ func RunLiveActivityRepository(t *testing.T, newStore newLiveActivityStoreFunc) 
 	t.Run("ConcurrentFirstRegistrationRace", func(t *testing.T) { testLAConcurrentFirstRegistrationRace(t, newStore) })
 	t.Run("DeleteByIDRemovesExistingRow", func(t *testing.T) { testLADeleteByIDRemovesExistingRow(t, newStore) })
 	t.Run("DeleteByIDSkipsReRegisteredRow", func(t *testing.T) { testLADeleteByIDSkipsReRegisteredRow(t, newStore) })
+	t.Run("RevisionMatchesAfterRegistrationChanges", func(t *testing.T) { testLARevisionMatches(t, newStore) })
 	t.Run("StaleRevisionOutcomesLeaveRefreshedRowUntouched", func(t *testing.T) { testLAStaleRevisionOutcomes(t, newStore) })
 	t.Run("UsageCountsForRegistrationCaps", func(t *testing.T) { testLAUsage(t, newStore) })
 	t.Run("UsageIgnoresExpiredRows", func(t *testing.T) { testLAUsageIgnoresExpired(t, newStore) })
@@ -706,4 +707,34 @@ func testLAStaleRevisionOutcomes(t *testing.T, newStore newLiveActivityStoreFunc
 	if streak, recorded, failErr := repo.RecordFailure(ctx, rev1.ID, rev1.Revision); failErr != nil || !recorded || streak != 1 {
 		t.Fatalf("RecordFailure(rev1) = (%d, %v, %v), want (1, true, nil)", streak, recorded, failErr)
 	}
+}
+
+func testLARevisionMatches(t *testing.T, newStore newLiveActivityStoreFunc) {
+	repo, regionRepo := newStore(t)
+	ctx := t.Context()
+	putStoretestRegion(t, regionRepo, 1)
+	in := fullLAIn("subscription", "activity")
+	before, err := repo.Upsert(ctx, in, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(revision int64, want bool) {
+		t.Helper()
+		got, matchErr := repo.RevisionMatches(ctx, before.ID, revision)
+		if matchErr != nil || got != want {
+			t.Fatalf("RevisionMatches for revision %d: got (%v, %v), want (%v, nil)", revision, got, matchErr, want)
+		}
+	}
+	check(before.Revision, true)
+	in.StopID = "new-stop"
+	after, err := repo.Upsert(ctx, in, base.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(before.Revision, false)
+	check(after.Revision, true)
+	if err := repo.Delete(ctx, after.RegionID, after.Token); err != nil {
+		t.Fatal(err)
+	}
+	check(after.Revision, false)
 }

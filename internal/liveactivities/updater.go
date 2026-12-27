@@ -169,6 +169,15 @@ func (u *Updater) check(ctx context.Context, la LiveActivity, region regions.Reg
 	if u.Sender == nil {
 		return // store-only mode
 	}
+	current, err := u.Repo.RevisionMatches(ctx, la.ID, la.Revision)
+	if err != nil {
+		u.Logger.Log(ctx, errreport.CancelLevel(ctx, err), "liveactivities: check revision before update", "region_id", la.RegionID, "err", err)
+		return
+	}
+	if !current || ctx.Err() != nil {
+		return
+	}
+
 	ts := pushTimestamp(la.LastPushedAt, now)
 	err = u.send(ctx, la, deliveries.KindLiveActivityUpdate, push.LiveActivityPush{
 		Token: la.PushToken, Sandbox: la.APNSSandbox, Event: "update",

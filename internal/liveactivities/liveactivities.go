@@ -121,6 +121,9 @@ type Repository interface {
 	DeleteByPushToken(ctx context.Context, pushToken string) (int64, error)
 	// List returns every live activity, for the updater sweep.
 	List(ctx context.Context) ([]LiveActivity, error)
+	// RevisionMatches checks whether the listed registration still exists
+	// at the revision the updater used to build an update push.
+	RevisionMatches(ctx context.Context, id, revision int64) (bool, error)
 	// RecordFailure increments the activity's consecutive-failure streak only if
 	// its stored revision still equals revision, returning the new streak and
 	// whether a row was updated. A revision mismatch returns (0, false, nil);

@@ -203,6 +203,17 @@ func (r *liveActivityRepo) List(ctx context.Context) ([]liveactivities.LiveActiv
 	return out, nil
 }
 
+func (r *liveActivityRepo) RevisionMatches(ctx context.Context, id, revision int64) (bool, error) {
+	current, err := r.q.GetLiveActivityRevision(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("sqlite: get live activity %d revision: %w", id, err)
+	}
+	return current == revision, nil
+}
+
 func (r *liveActivityRepo) RecordFailure(ctx context.Context, id, revision int64) (int64, bool, error) {
 	n, err := r.q.RecordLiveActivityFailure(ctx, gen.RecordLiveActivityFailureParams{
 		ID: id, Revision: revision,

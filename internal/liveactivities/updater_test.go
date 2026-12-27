@@ -67,6 +67,10 @@ func (r *fakeRepo) List(context.Context) ([]liveactivities.LiveActivity, error) 
 	}
 	return out, nil
 }
+func (r *fakeRepo) RevisionMatches(_ context.Context, id, revision int64) (bool, error) {
+	row, found := r.get(id)
+	return found && row.Revision == revision, nil
+}
 func (r *fakeRepo) RecordFailure(_ context.Context, id, revision int64) (int64, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -872,4 +876,40 @@ func TestUpdaterUsesTimeAfterStopLookup(t *testing.T) {
 			t.Error("expired activity still registered")
 		}
 	})
+}
+
+func TestUpdaterSkipsUpdatesFromObsoleteRegistrations(t *testing.T) {
+	for _, change := range []string{"deleted", "moved to another stop"} {
+		t.Run(change, func(t *testing.T) {
+			h := newHarness(t, &fakeSender{}, activity(1, "old-stop"))
+			h.oba.fn = func(q obaapi.StopArrivalsQuery) ([]obaapi.StopArrival, error) {
+				if q.StopID == "old-stop" {
+					h.repo.mu.Lock()
+					if change == "deleted" {
+						delete(h.repo.rows, 1)
+					} else {
+						current := h.repo.rows[1]
+						current.StopID = "new-stop"
+						current.Revision++
+						h.repo.rows[1] = current
+					}
+					h.repo.mu.Unlock()
+					return []obaapi.StopArrival{upcoming(5 * time.Minute)}, nil
+				}
+				return []obaapi.StopArrival{upcoming(12 * time.Minute)}, nil
+			}
+
+			h.cycle()
+			if sent := h.sender.pushes(); len(sent) != 0 {
+				t.Fatalf("sent %d update(s) for an obsolete registration", len(sent))
+			}
+			h.cycle()
+			if change == "moved to another stop" {
+				sent := h.sender.pushes()
+				if len(sent) != 1 || h.oba.count() != 2 {
+					t.Fatalf("next cycle sent %d updates after %d fetches, want one update after two fetches", len(sent), h.oba.count())
+				}
+			}
+		})
+	}
 }
