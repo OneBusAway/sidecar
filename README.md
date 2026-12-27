@@ -241,7 +241,8 @@ GET    /api/admin/v1/regions/{regionId}/studies                     studies: als
 GET    /api/admin/v1/regions/{regionId}/surveys                     surveys: also POST, GET/PUT/DELETE .../{id}
 GET    /api/admin/v1/regions/{regionId}/surveys/{id}/responses      survey responses, JSON (also .../responses.csv); one by public id at regions/{regionId}/survey_responses/{publicId}
 GET    /api/admin/v1/regions/{regionId}/ghost_bus_reports           ghost bus reports, JSON (also .../ghost_bus_reports.csv, .../{publicId})
-GET    /api/admin/v1/regions/{regionId}/alarms                      alarms, read-only: also GET .../{id}
+GET    /api/admin/v1/regions/{regionId}/alarms                      alarms, read-only, also GET .../{id}
+GET    /api/admin/v1/regions/{regionId}/alarms/summary              departure alarm queue state
 GET    /api/admin/v1/regions/{regionId}/push_registrations/count    push registration audience counts, aggregate only
 GET    /api/admin/v1/regions/{regionId}/push_registrations?test_device=true   test devices, most recently seen first (token_suffix only)
 GET    /api/admin/v1/regions/{regionId}/live_activities             Live Activity snapshot: summary + items (never a push token)
@@ -270,6 +271,15 @@ are aggregate only, never a token listing, gated on `Deps.PushRegs` (feature
 `"push_registrations"`). Region API keys are covered in their own section
 below, gated on `Deps.APIKeys` (feature `"api_keys"`, which also gates
 bearer authentication itself).
+
+The alarm summary reports `total`, `due` for the next scheduler sweep,
+`deferred` until a later check, and `failing` with unresolved departure
+lookup failures. `next_deferred_check_at` is the earliest deferred check
+in RFC 3339 UTC, or `null` when no alarms are deferred. Add
+`?include=schedule` to the alarm list or detail to see each alarm's
+`schedule.due` and `schedule.check_after`. A never-deferred alarm has
+a `null` check time and is due. These fields describe scheduler eligibility.
+Push delivery outcomes are available from the push delivery endpoints.
 
 **Bounded lists.** The three JSON lists over rider rows -- alarms, a
 survey's responses, ghost bus reports -- return at most 10,000 rows per

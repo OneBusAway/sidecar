@@ -700,6 +700,9 @@ func (erroringAlarmsRepo) ListByRegionPageWithCount(context.Context, int64, int6
 func (erroringAlarmsRepo) ListByRegionOffsetWithCount(context.Context, int64, int, int, bool) ([]alarms.Alarm, int64, error) {
 	panic("erroringAlarmsRepo.ListByRegionOffsetWithCount: unused by these tests")
 }
+func (erroringAlarmsRepo) QueueSummary(context.Context, int64, time.Time) (alarms.QueueSummary, error) {
+	panic("not used by these tests")
+}
 func (erroringAlarmsRepo) GetInRegion(context.Context, int64, int64) (alarms.Alarm, error) {
 	panic("erroringAlarmsRepo.GetInRegion: unused by these tests")
 }

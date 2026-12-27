@@ -36,6 +36,7 @@ func RunAlarmRepository(t *testing.T, newStore newAlarmStoreFunc) {
 	t.Run("RegionCascade", func(t *testing.T) { testAlarmRegionCascade(t, newStore) })
 	t.Run("DeleteByIDTreatsMissingAsSuccess", func(t *testing.T) { testDeleteByIDTreatsMissingAsSuccess(t, newStore) })
 	t.Run("RegionScopedReads", func(t *testing.T) { testAlarmRegionScopedReads(t, newStore) })
+	t.Run("QueueSummary", func(t *testing.T) { testAlarmQueueSummary(t, newStore) })
 	t.Run("DeferHidesAlarmFromListDueUntilItsInstant", func(t *testing.T) { testDeferHidesAlarmFromListDue(t, newStore) })
 	t.Run("ListDueIsBoundedAndOrdered", func(t *testing.T) { testListDueIsBoundedAndOrdered(t, newStore) })
 	t.Run("CountByUserPushID", func(t *testing.T) { testAlarmCountByUserPushID(t, newStore) })
@@ -817,5 +818,36 @@ func testDeferHidesAlarmFromListDue(t *testing.T, newStore newAlarmStoreFunc) {
 	// rider's own cancel, same as DeleteByID.
 	if deferErr := repo.Defer(ctx, created.ID+1000, until); deferErr != nil {
 		t.Errorf("Defer(missing) = %v, want nil", deferErr)
+	}
+}
+
+func testAlarmQueueSummary(t *testing.T, newStore newAlarmStoreFunc) {
+	repo, regionRepo := newStore(t)
+	ctx := t.Context()
+	seedAlarmRegions(t, regionRepo)
+	input := fullAlarmIn("summary-ready", 2)
+	if _, err := repo.Create(ctx, input, base); err != nil {
+		t.Fatal(err)
+	}
+	input.Token = "summary-deferred"
+	deferred, err := repo.Create(ctx, input, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	until := base.Add(time.Minute)
+	if deferErr := repo.Defer(ctx, deferred.ID, until); deferErr != nil {
+		t.Fatal(deferErr)
+	}
+	if _, recordErr := repo.RecordFailure(ctx, deferred.ID); recordErr != nil {
+		t.Fatal(recordErr)
+	}
+	got, err := repo.QueueSummary(ctx, input.RegionID, base)
+	if err != nil || got.Total != 2 || got.Due != 1 || got.Failing != 1 ||
+		got.NextDeferredCheck == nil || !got.NextDeferredCheck.Equal(until) {
+		t.Fatalf("summary = %+v, %v; want 2 total, 1 due, 1 failing and a check at %s", got, err, until)
+	}
+	got, err = repo.QueueSummary(ctx, input.RegionID, until)
+	if err != nil || got.Total != 2 || got.Due != 2 || got.Failing != 1 || got.NextDeferredCheck != nil {
+		t.Errorf("summary at boundary = %+v, %v; want both due and no deferred check", got, err)
 	}
 }

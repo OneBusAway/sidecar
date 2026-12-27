@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/OneBusAway/sidecar/internal/alarms"
 )
@@ -31,6 +32,96 @@ func (f *adminFixture) seedAlarm(t *testing.T, regionID int64, token, userPushID
 		t.Fatalf("seed alarm in region %d: %v", regionID, err)
 	}
 	return a.ID
+}
+
+func TestAdminAlarms_QueueSummary(t *testing.T) {
+	t.Parallel()
+	f := newFullAdminFixture(t)
+	ctx := t.Context()
+	f.seedAlarm(t, regionPuget, "ready", "device-a")
+	for _, example := range []struct {
+		token  string
+		offset time.Duration
+	}{
+		{token: "boundary", offset: 0},
+		{token: "next", offset: 5 * time.Minute},
+		{token: "later", offset: 15 * time.Minute},
+	} {
+		id := f.seedAlarm(t, regionPuget, example.token, "device-"+example.token)
+		if err := f.store.Alarms().Defer(ctx, id, testNow.Add(example.offset)); err != nil {
+			t.Fatal(err)
+		}
+		if example.token == "later" {
+			if _, err := f.store.Alarms().RecordFailure(ctx, id); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	f.seedAlarm(t, regionTampa, "outside", "device-foreign")
+
+	const path = "/api/admin/v1/regions/1/alarms/summary"
+	got := object(t, f.do(http.MethodGet, path, ""), http.StatusOK)
+	if got["total"] != float64(4) || got["due"] != float64(2) ||
+		got["deferred"] != float64(2) || got["failing"] != float64(1) ||
+		got["next_deferred_check_at"] != formatInstant(testNow.Add(5*time.Minute)) {
+		t.Errorf("queue summary = %v, want 4 total, 2 due, 2 deferred, 1 failing and next check in five minutes", got)
+	}
+}
+
+func TestAdminAlarms_QueueSummaryEmpty(t *testing.T) {
+	t.Parallel()
+	f := newFullAdminFixture(t)
+	f.seedAlarm(t, regionTampa, "outside", "device-foreign")
+
+	const path = "/api/admin/v1/regions/1/alarms/summary"
+	got := object(t, f.do(http.MethodGet, path, ""), http.StatusOK)
+	for _, key := range []string{"total", "due", "deferred", "failing"} {
+		if got[key] != float64(0) {
+			t.Errorf("%s = %v, want 0", key, got[key])
+		}
+	}
+	if next, exists := got["next_deferred_check_at"]; !exists || next != nil {
+		t.Errorf("next_deferred_check_at = %v, want explicit null", next)
+	}
+}
+
+func TestAdminAlarms_IncludeSchedule(t *testing.T) {
+	t.Parallel()
+	f := newFullAdminFixture(t)
+	f.seedAlarm(t, regionPuget, "immediate", "device-ready")
+	id := f.seedAlarm(t, regionPuget, "deferred", "device-later")
+	next := testNow.Add(5 * time.Minute)
+	if err := f.store.Alarms().Defer(t.Context(), id, next); err != nil {
+		t.Fatal(err)
+	}
+
+	const path = "/api/admin/v1/regions/1/alarms"
+	list := array(t, f.do(http.MethodGet, path+"?include=schedule", ""), http.StatusOK)
+	if len(list) != 2 {
+		t.Fatalf("alarm list = %v, want two alarms", list)
+	}
+	assertAlarmSchedule(t, list[0], true, nil)
+	assertAlarmSchedule(t, list[1], false, formatInstant(next))
+
+	detail := object(t, f.do(http.MethodGet, fmt.Sprintf("%s/%d?include=schedule", path, id), ""), http.StatusOK)
+	assertAlarmSchedule(t, detail, false, formatInstant(next))
+	for _, alarm := range array(t, f.do(http.MethodGet, path, ""), http.StatusOK) {
+		if _, ok := alarm["schedule"]; ok {
+			t.Errorf("alarm without include=schedule exposed the schedule: %v", alarm)
+		}
+	}
+}
+
+func assertAlarmSchedule(t *testing.T, alarm map[string]any, due bool, checkAfter any) {
+	t.Helper()
+	schedule, ok := alarm["schedule"].(map[string]any)
+	if !ok {
+		t.Fatalf("alarm = %v, want a schedule object", alarm)
+	}
+	assertKeys(t, "alarm schedule", schedule, []string{"due", "check_after"})
+	if schedule["due"] != due || schedule["check_after"] != checkAfter {
+		t.Errorf("schedule = %v, want due %v and check_after %v", schedule, due, checkAfter)
+	}
 }
 
 // TestAdminAlarms_OmitsPushCredentials is the whole reason this route has a
