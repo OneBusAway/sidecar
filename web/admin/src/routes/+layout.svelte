@@ -33,6 +33,7 @@
 		<nav>
 			<a href={resolve('/')}>Alerts</a>
 			<a href={resolve('/regions')}>Regions</a>
+			<a href={resolve('/gateway')}>Gateway</a>
 		</nav>
 		<div class="account">
 			<span class="who">{data.user.username}</span>
