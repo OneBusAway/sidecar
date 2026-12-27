@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/OneBusAway/sidecar/internal/cache"
@@ -87,21 +88,30 @@ func filter(fleet []obaapi.Vehicle, q, agencyID string) ([]Match, bool) {
 	return out, false
 }
 
+// FleetSnapshot holds the vehicles from one successful upstream fetch.
+// Cached search results are keyed by the snapshot that produced them.
+type FleetSnapshot struct {
+	vehicles   []obaapi.Vehicle
+	generation uint64
+}
+
 // Service answers searches, caching both the region's fleet and each query's
 // results. The two caches serve different purposes: the fleet cache stops N
 // searches in a region from costing N full-fleet fetches, and the query cache
 // stops a search box firing per keystroke from re-filtering the fleet.
 type Service struct {
 	oba    obaapi.Client
-	fleet  *cache.Cache[[]obaapi.Vehicle]
+	fleet  *cache.Cache[FleetSnapshot]
 	result *cache.Cache[[]Match]
 	logger *slog.Logger
+
+	fleetGeneration atomic.Uint64
 }
 
 // NewService wires a Service. The caches are constructed by the caller so
 // their TTLs, caps, and clock stay configuration rather than constants buried
 // here.
-func NewService(oba obaapi.Client, fleet *cache.Cache[[]obaapi.Vehicle], result *cache.Cache[[]Match], logger *slog.Logger) *Service {
+func NewService(oba obaapi.Client, fleet *cache.Cache[FleetSnapshot], result *cache.Cache[[]Match], logger *slog.Logger) *Service {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -129,6 +139,17 @@ func (s *Service) Search(ctx context.Context, region regions.Region, rawQuery, a
 	}
 
 	regionKey := fleetCacheKey(region)
+	fleet, err := s.fleet.Get(ctx, regionKey, func(ctx context.Context) (FleetSnapshot, error) {
+		vehicles, err := s.oba.Fleet(ctx, region)
+		if err != nil {
+			return FleetSnapshot{}, err
+		}
+		return FleetSnapshot{vehicles: vehicles, generation: s.fleetGeneration.Add(1)}, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("vehicles: fleet for region %d: %w", region.ID, err)
+	}
+
 	// Keep filtered result entries separate without expanding the fleet
 	// cache or putting a long caller-supplied agency id in a cache key.
 	agencyKey := ""
@@ -136,15 +157,11 @@ func (s *Service) Search(ctx context.Context, region regions.Region, rawQuery, a
 		sum := sha256.Sum256([]byte(agencyID))
 		agencyKey = hex.EncodeToString(sum[:])
 	}
-	return s.result.Get(ctx, regionKey+"|"+agencyKey+"|"+q, func(ctx context.Context) ([]Match, error) {
-		fleet, err := s.fleet.Get(ctx, regionKey,
-			func(ctx context.Context) ([]obaapi.Vehicle, error) {
-				return s.oba.Fleet(ctx, region)
-			})
-		if err != nil {
-			return nil, fmt.Errorf("vehicles: fleet for region %d: %w", region.ID, err)
-		}
-		matches, truncated := filter(fleet, q, agencyID)
+	// A query result from an older fleet must miss even while its own
+	// cache entry is fresh. The generation also changes after eviction.
+	key := regionKey + "|" + strconv.FormatUint(fleet.generation, 10) + "|" + agencyKey + "|" + q
+	return s.result.Get(ctx, key, func(context.Context) ([]Match, error) {
+		matches, truncated := filter(fleet.vehicles, q, agencyID)
 		if truncated {
 			s.logger.Warn("vehicles: results truncated",
 				"region_id", region.ID, "cap", MaxResults)

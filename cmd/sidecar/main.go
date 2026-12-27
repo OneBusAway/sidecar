@@ -513,7 +513,7 @@ func buildDeps(store *sqlite.Store, logger *slog.Logger, obaAPIKey, pirateKey, w
 	obaClient := obaapi.New(obaAPIKey, http.DefaultClient, logger)
 	vehicleSvc := vehicles.NewService(
 		obaClient,
-		cache.New[[]obaapi.Vehicle](fleetTTL, fleetEntries, fleetBudget, time.Now).RememberFailures(upstreamFailureTTL),
+		cache.New[vehicles.FleetSnapshot](fleetTTL, fleetEntries, fleetBudget, time.Now).RememberFailures(upstreamFailureTTL),
 		cache.New[[]vehicles.Match](queryTTL, queryEntries, queryBudget, time.Now),
 		logger,
 	)

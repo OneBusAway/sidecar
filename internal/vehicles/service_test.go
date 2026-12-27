@@ -58,7 +58,7 @@ func newTestService(t *testing.T, oba obaapi.Client) *Service {
 	t.Helper()
 	now := func() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }
 	return NewService(oba,
-		cache.New[[]obaapi.Vehicle](30*time.Minute, 8, time.Second, now),
+		cache.New[FleetSnapshot](30*time.Minute, 8, time.Second, now),
 		cache.New[[]Match](5*time.Minute, 64, time.Second, now),
 		slog.New(slog.DiscardHandler),
 	)
@@ -167,5 +167,39 @@ func TestServiceRefetchesFleetWhenUpstreamChanges(t *testing.T) {
 		if got := oba.calls[region.ID].Load(); got != step.want {
 			t.Errorf("%s: fleet fetched %d times, want %d", step.name, got, step.want)
 		}
+	}
+}
+
+func TestSearchUsesRefreshedFleetForCachedQueries(t *testing.T) {
+	t.Parallel()
+	region := regions.Region{ID: 1, Name: "A"}
+	oba := newFleetByRegion(map[int64][]obaapi.Vehicle{
+		region.ID: {{AgencyID: "1", VehicleID: "1_4361"}},
+	})
+	base := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	var elapsed atomic.Int64
+	now := func() time.Time { return base.Add(time.Duration(elapsed.Load())) }
+	svc := NewService(oba,
+		cache.New[FleetSnapshot](30*time.Minute, 8, time.Second, now),
+		cache.New[[]Match](5*time.Minute, 64, time.Second, now),
+		slog.New(slog.DiscardHandler),
+	)
+	search := func(query, want string) {
+		t.Helper()
+		got, err := svc.Search(t.Context(), region, query, "")
+		if err != nil || len(got) != 1 || got[0].VehicleID != want {
+			t.Fatalf("Search(%q) = %+v, %v; want %q", query, got, err, want)
+		}
+	}
+	search("4361", "1_4361")
+	elapsed.Store(int64(29 * time.Minute))
+	search("436", "1_4361")
+	oba.fleets[region.ID] = []obaapi.Vehicle{{AgencyID: "1", VehicleID: "1_4362"}}
+	elapsed.Store(int64(30 * time.Minute))
+
+	search("4362", "1_4362")
+	search("436", "1_4362")
+	if got := oba.calls[region.ID].Load(); got != 2 {
+		t.Errorf("fleet fetched %d times, want the initial fetch and one refresh", got)
 	}
 }

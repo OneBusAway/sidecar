@@ -98,7 +98,7 @@ func newVehiclesTestServerWithLogger(t *testing.T, oba obaapi.Client, regs regio
 	t.Helper()
 	now := func() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }
 	svc := vehicles.NewService(oba,
-		cache.New[[]obaapi.Vehicle](30*time.Minute, 8, 12*time.Second, now),
+		cache.New[vehicles.FleetSnapshot](30*time.Minute, 8, 12*time.Second, now),
 		cache.New[[]vehicles.Match](5*time.Minute, 64, 13*time.Second, now),
 		discardLogger(),
 	)
@@ -365,7 +365,7 @@ func TestVehiclesLogsCancellationAtWarnOnly(t *testing.T) {
 			capturingLogger := slog.New(slog.NewTextHandler(&buf, nil))
 
 			svc := vehicles.NewService(&fakeOBA{err: tt.err},
-				cache.New[[]obaapi.Vehicle](30*time.Minute, 8, 12*time.Second, now),
+				cache.New[vehicles.FleetSnapshot](30*time.Minute, 8, 12*time.Second, now),
 				cache.New[[]vehicles.Match](5*time.Minute, 64, 13*time.Second, now),
 				discardLogger(),
 			)
@@ -401,7 +401,7 @@ func TestVehiclesUpstreamOutageIsFetchedAndReportedOnce(t *testing.T) {
 	var buf bytes.Buffer
 	oba := &fakeOBA{err: errors.New("dial tcp: connection refused")}
 	svc := vehicles.NewService(oba,
-		cache.New[[]obaapi.Vehicle](30*time.Minute, 8, 12*time.Second, now).RememberFailures(30*time.Second),
+		cache.New[vehicles.FleetSnapshot](30*time.Minute, 8, 12*time.Second, now).RememberFailures(30*time.Second),
 		cache.New[[]vehicles.Match](5*time.Minute, 64, 13*time.Second, now),
 		discardLogger(),
 	)
