@@ -28,8 +28,9 @@ func RunAlarmRepository(t *testing.T, newStore newAlarmStoreFunc) {
 	t.Run("V1FindMatchesExactKey", func(t *testing.T) { testV1FindMatchesExactKey(t, newStore) })
 	t.Run("V1DuplicateInsertReturnsErrDuplicate", func(t *testing.T) { testV1DuplicateInsertReturnsErrDuplicate(t, newStore) })
 	t.Run("V2NeverDeduplicates", func(t *testing.T) { testV2NeverDeduplicates(t, newStore) })
-	t.Run("CreateWithDeviceLimit", func(t *testing.T) { testCreateWithDeviceLimit(t, newStore) })
-	t.Run("CreateWithDeviceLimitConcurrent", func(t *testing.T) { testCreateWithDeviceLimitConcurrent(t, newStore) })
+	t.Run("CreateDeviceLimit", func(t *testing.T) { testCreateDeviceLimit(t, newStore) })
+	t.Run("CreateDeviceLimitConcurrent", func(t *testing.T) { testCreateDeviceLimitConcurrent(t, newStore) })
+	t.Run("CreateNonPositiveLimitMeansNoCap", func(t *testing.T) { testCreateNonPositiveDeviceLimit(t, newStore) })
 	t.Run("DeleteByTokenReports204Contract", func(t *testing.T) { testDeleteByTokenReports204Contract(t, newStore) })
 	t.Run("FailureCounterIncrementsAndResets", func(t *testing.T) { testFailureCounterIncrementsAndResets(t, newStore) })
 	t.Run("ServiceDateBeyond32Bit", func(t *testing.T) { testServiceDateBeyond32Bit(t, newStore) })
@@ -52,7 +53,7 @@ func testAlarmOffsetPage(t *testing.T, newStore newAlarmStoreFunc) {
 	putStoretestRegion(t, regionRepo, 2)
 	var ids []int64
 	for i, tok := range []string{"o-a", "o-b", "o-c"} {
-		a, err := repo.Create(ctx, fullAlarmIn(tok, 2), base.Add(time.Duration(i)*time.Minute))
+		a, err := repo.Create(ctx, fullAlarmIn(tok, 2), 0, base.Add(time.Duration(i)*time.Minute))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -60,7 +61,7 @@ func testAlarmOffsetPage(t *testing.T, newStore newAlarmStoreFunc) {
 	}
 	other := fullAlarmIn("o-other", 2)
 	other.RegionID = 2
-	if _, err := repo.Create(ctx, other, base.Add(time.Hour)); err != nil {
+	if _, err := repo.Create(ctx, other, 0, base.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
@@ -103,7 +104,7 @@ func testAlarmListByRegionPage(t *testing.T, newStore newAlarmStoreFunc) {
 	putStoretestRegion(t, regionRepo, 2)
 	var ids []int64
 	for _, tok := range []string{"p-a", "p-b", "p-c"} {
-		a, err := repo.Create(ctx, fullAlarmIn(tok, 2), base)
+		a, err := repo.Create(ctx, fullAlarmIn(tok, 2), 0, base)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -111,7 +112,7 @@ func testAlarmListByRegionPage(t *testing.T, newStore newAlarmStoreFunc) {
 	}
 	other := fullAlarmIn("p-other", 2)
 	other.RegionID = 2
-	if _, err := repo.Create(ctx, other, base); err != nil {
+	if _, err := repo.Create(ctx, other, 0, base); err != nil {
 		t.Fatal(err)
 	}
 	page, total, err := repo.ListByRegionPageWithCount(ctx, 1, 0, 2)
@@ -137,7 +138,7 @@ func testListDueIsBoundedAndOrdered(t *testing.T, newStore newAlarmStoreFunc) {
 	putStoretestRegion(t, regionRepo, 1)
 	var ids []int64
 	for _, tok := range []string{"tok-a", "tok-b", "tok-c", "tok-d"} {
-		a, err := repo.Create(ctx, fullAlarmIn(tok, 2), base)
+		a, err := repo.Create(ctx, fullAlarmIn(tok, 2), 0, base)
 		if err != nil {
 			t.Fatalf("Create(%s): %v", tok, err)
 		}
@@ -176,17 +177,17 @@ func testAlarmCountByUserPushID(t *testing.T, newStore newAlarmStoreFunc) {
 	putStoretestRegion(t, regionRepo, 1)
 	putStoretestRegion(t, regionRepo, 2)
 	in := fullAlarmIn("tok-1", 2)
-	if _, err := repo.Create(ctx, in, base); err != nil {
+	if _, err := repo.Create(ctx, in, 0, base); err != nil {
 		t.Fatal(err)
 	}
 	in = fullAlarmIn("tok-2", 1)
 	in.RegionID = 2
-	if _, err := repo.Create(ctx, in, base); err != nil {
+	if _, err := repo.Create(ctx, in, 0, base); err != nil {
 		t.Fatal(err)
 	}
 	in = fullAlarmIn("tok-3", 2)
 	in.UserPushID = "someone-else"
-	if _, err := repo.Create(ctx, in, base); err != nil {
+	if _, err := repo.Create(ctx, in, 0, base); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := repo.CountByUserPushID(ctx, "push-1"); err != nil || n != 2 {
@@ -197,7 +198,7 @@ func testAlarmCountByUserPushID(t *testing.T, newStore newAlarmStoreFunc) {
 	}
 }
 
-func testCreateWithDeviceLimitConcurrent(t *testing.T, newStore newAlarmStoreFunc) {
+func testCreateDeviceLimitConcurrent(t *testing.T, newStore newAlarmStoreFunc) {
 	repo, regionRepo := newStore(t)
 	ctx := context.Background()
 	putStoretestRegion(t, regionRepo, 1)
@@ -214,7 +215,7 @@ func testCreateWithDeviceLimitConcurrent(t *testing.T, newStore newAlarmStoreFun
 			<-start
 
 			in := fullAlarmIn(fmt.Sprintf("concurrent-%d", i), 2)
-			_, err := repo.CreateWithDeviceLimit(ctx, in, limit, base)
+			_, err := repo.Create(ctx, in, limit, base)
 			errs <- err
 		}(i)
 	}
@@ -240,9 +241,9 @@ func testCreateWithDeviceLimitConcurrent(t *testing.T, newStore newAlarmStoreFun
 	}
 }
 
-// testCreateWithDeviceLimit verifies that the device limit is enforced
+// testCreateDeviceLimit verifies that the device limit is enforced
 // atomically and that V1 idempotency takes precedence over the limit.
-func testCreateWithDeviceLimit(t *testing.T, newStore newAlarmStoreFunc) {
+func testCreateDeviceLimit(t *testing.T, newStore newAlarmStoreFunc) {
 	repo, regionRepo := newStore(t)
 	ctx := context.Background()
 	putStoretestRegion(t, regionRepo, 1)
@@ -251,33 +252,53 @@ func testCreateWithDeviceLimit(t *testing.T, newStore newAlarmStoreFunc) {
 
 	// First alarm.
 	first := fullAlarmIn("tok-1", 2)
-	if _, err := repo.CreateWithDeviceLimit(ctx, first, limit, base); err != nil {
-		t.Fatalf("CreateWithDeviceLimit(first): %v", err)
+	if _, err := repo.Create(ctx, first, limit, base); err != nil {
+		t.Fatalf("Create(first): %v", err)
 	}
 
 	// Second alarm for the same device reaches the limit.
 	second := fullAlarmIn("tok-2", 2)
-	if _, err := repo.CreateWithDeviceLimit(ctx, second, limit, base); err != nil {
-		t.Fatalf("CreateWithDeviceLimit(second): %v", err)
+	if _, err := repo.Create(ctx, second, limit, base); err != nil {
+		t.Fatalf("Create(second): %v", err)
 	}
 
 	// Third alarm must be rejected.
 	third := fullAlarmIn("tok-3", 2)
-	if _, err := repo.CreateWithDeviceLimit(ctx, third, limit, base); !errors.Is(err, alarms.ErrDeviceLimit) {
-		t.Fatalf("CreateWithDeviceLimit(at limit) = %v, want ErrDeviceLimit", err)
+	if _, err := repo.Create(ctx, third, limit, base); !errors.Is(err, alarms.ErrDeviceLimit) {
+		t.Fatalf("Create(at limit) = %v, want ErrDeviceLimit", err)
 	}
 
 	// V1 duplicate detection must happen before the device-limit check.
 	v1 := fullAlarmIn("tok-v1", 1)
 	v1.UserPushID = "push-v1"
-	if _, err := repo.CreateWithDeviceLimit(ctx, v1, limit, base); err != nil {
-		t.Fatalf("CreateWithDeviceLimit(V1 first): %v", err)
+	if _, err := repo.Create(ctx, v1, limit, base); err != nil {
+		t.Fatalf("Create(V1 first): %v", err)
 	}
 
 	v1Duplicate := fullAlarmIn("tok-v1-duplicate", 1)
 	v1Duplicate.UserPushID = "push-v1"
-	if _, err := repo.CreateWithDeviceLimit(ctx, v1Duplicate, 1, base); !errors.Is(err, alarms.ErrDuplicate) {
-		t.Fatalf("CreateWithDeviceLimit(V1 duplicate at limit) = %v, want ErrDuplicate", err)
+	if _, err := repo.Create(ctx, v1Duplicate, 1, base); !errors.Is(err, alarms.ErrDuplicate) {
+		t.Fatalf("Create(V1 duplicate at limit) = %v, want ErrDuplicate", err)
+	}
+}
+
+// testCreateNonPositiveDeviceLimit verifies that limit <= 0 disables the
+// per-device cap while keeping V1 duplicate rejection active.
+func testCreateNonPositiveDeviceLimit(t *testing.T, newStore newAlarmStoreFunc) {
+	repo, regionRepo := newStore(t)
+	ctx := context.Background()
+	putStoretestRegion(t, regionRepo, 1)
+
+	for i, limit := range []int64{0, -1, 0} {
+		if _, err := repo.Create(ctx, fullAlarmIn(fmt.Sprintf("uncapped-%d", i), 2), limit, base); err != nil {
+			t.Fatalf("Create(limit=%d): %v", limit, err)
+		}
+	}
+	if _, err := repo.Create(ctx, fullAlarmIn("uncapped-v1-a", 1), -1, base); err != nil {
+		t.Fatalf("Create(V1 limit=-1): %v", err)
+	}
+	if _, err := repo.Create(ctx, fullAlarmIn("uncapped-v1-b", 1), -1, base); !errors.Is(err, alarms.ErrDuplicate) {
+		t.Fatalf("Create(V1 dup limit=-1) = %v, want ErrDuplicate", err)
 	}
 }
 
@@ -343,7 +364,7 @@ func testAlarmCreateGetRoundTrip(t *testing.T, newStore newAlarmStoreFunc) {
 	putStoretestRegion(t, regionRepo, 1)
 
 	in := fullAlarmIn("tok-round-trip", 2)
-	created, err := repo.Create(ctx, in, base)
+	created, err := repo.Create(ctx, in, 0, base)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -415,13 +436,13 @@ func testStopSequenceZeroDistinctFromAbsent(t *testing.T, newStore newAlarmStore
 
 	zeroIn := fullAlarmIn("tok-zero", 2)
 	zeroIn.StopSequence = ptr(int64(0))
-	if _, err := repo.Create(ctx, zeroIn, base); err != nil {
+	if _, err := repo.Create(ctx, zeroIn, 0, base); err != nil {
 		t.Fatalf("Create(zero): %v", err)
 	}
 
 	absentIn := fullAlarmIn("tok-absent", 2)
 	absentIn.StopSequence = nil
-	if _, err := repo.Create(ctx, absentIn, base); err != nil {
+	if _, err := repo.Create(ctx, absentIn, 0, base); err != nil {
 		t.Fatalf("Create(absent): %v", err)
 	}
 
@@ -453,7 +474,7 @@ func testV1FindMatchesExactKey(t *testing.T, newStore newAlarmStoreFunc) {
 	putStoretestRegion(t, regionRepo, 2)
 
 	in := fullAlarmIn("tok-v1-key", 1)
-	created, err := repo.Create(ctx, in, base)
+	created, err := repo.Create(ctx, in, 0, base)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -500,12 +521,12 @@ func testV1DuplicateInsertReturnsErrDuplicate(t *testing.T, newStore newAlarmSto
 	putStoretestRegion(t, regionRepo, 1)
 
 	first := fullAlarmIn("tok-v1-first", 1)
-	if _, err := repo.Create(ctx, first, base); err != nil {
+	if _, err := repo.Create(ctx, first, 0, base); err != nil {
 		t.Fatalf("Create(first): %v", err)
 	}
 
 	second := fullAlarmIn("tok-v1-second", 1) // different token, identical V1 key
-	if _, err := repo.Create(ctx, second, base); !errors.Is(err, alarms.ErrDuplicate) {
+	if _, err := repo.Create(ctx, second, 0, base); !errors.Is(err, alarms.ErrDuplicate) {
 		t.Fatalf("Create(duplicate V1 key) = %v, want alarms.ErrDuplicate", err)
 	}
 
@@ -527,11 +548,11 @@ func testV2NeverDeduplicates(t *testing.T, newStore newAlarmStoreFunc) {
 	putStoretestRegion(t, regionRepo, 1)
 
 	first := fullAlarmIn("tok-v2-first", 2)
-	if _, err := repo.Create(ctx, first, base); err != nil {
+	if _, err := repo.Create(ctx, first, 0, base); err != nil {
 		t.Fatalf("Create(first): %v", err)
 	}
 	second := fullAlarmIn("tok-v2-second", 2) // different token, identical trip-identity fields
-	if _, err := repo.Create(ctx, second, base); err != nil {
+	if _, err := repo.Create(ctx, second, 0, base); err != nil {
 		t.Fatalf("Create(second): %v, want no error (V2 never dedupes)", err)
 	}
 
@@ -557,7 +578,7 @@ func testDeleteByTokenReports204Contract(t *testing.T, newStore newAlarmStoreFun
 	}
 
 	in := fullAlarmIn("tok-delete", 2)
-	if _, err := repo.Create(ctx, in, base); err != nil {
+	if _, err := repo.Create(ctx, in, 0, base); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	if err := repo.Delete(ctx, 1, "tok-delete"); err != nil {
@@ -582,7 +603,7 @@ func testFailureCounterIncrementsAndResets(t *testing.T, newStore newAlarmStoreF
 	putStoretestRegion(t, regionRepo, 1)
 
 	in := fullAlarmIn("tok-failures", 2)
-	created, err := repo.Create(ctx, in, base)
+	created, err := repo.Create(ctx, in, 0, base)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -624,7 +645,7 @@ func testServiceDateBeyond32Bit(t *testing.T, newStore newAlarmStoreFunc) {
 
 	in := fullAlarmIn("tok-service-date", 2)
 	in.ServiceDate = want
-	if _, err := repo.Create(ctx, in, base); err != nil {
+	if _, err := repo.Create(ctx, in, 0, base); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 
@@ -650,7 +671,7 @@ func testAlarmRegionCascade(t *testing.T, newStore newAlarmStoreFunc) {
 	putStoretestRegion(t, regionRepo, 2)
 
 	in := fullAlarmIn("tok-cascade", 2)
-	if _, err := repo.Create(ctx, in, base); err != nil {
+	if _, err := repo.Create(ctx, in, 0, base); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 
@@ -686,7 +707,7 @@ func testDeleteByIDTreatsMissingAsSuccess(t *testing.T, newStore newAlarmStoreFu
 	}
 
 	in := fullAlarmIn("tok-delete-by-id", 2)
-	created, err := repo.Create(ctx, in, base)
+	created, err := repo.Create(ctx, in, 0, base)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -718,14 +739,14 @@ func testAlarmRegionScopedReads(t *testing.T, newStore newAlarmStoreFunc) {
 	inA, err := repo.Create(ctx, alarms.NewAlarm{
 		RegionID: 0, Token: "tok-a", APIVersion: 2, UserPushID: "u1",
 		OperatingSystem: "ios", StopID: "s1", SecondsBefore: 600, Message: "a",
-	}, base)
+	}, 0, base)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	inB, err := repo.Create(ctx, alarms.NewAlarm{
 		RegionID: 1, Token: "tok-b", APIVersion: 2, UserPushID: "u2",
 		OperatingSystem: "android", StopID: "s2", SecondsBefore: 600, Message: "b",
-	}, base.Add(time.Minute))
+	}, 0, base.Add(time.Minute))
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -768,7 +789,7 @@ func testDeferHidesAlarmFromListDue(t *testing.T, newStore newAlarmStoreFunc) {
 	ctx := context.Background()
 	putStoretestRegion(t, regionRepo, 1)
 
-	created, err := repo.Create(ctx, fullAlarmIn(token, 2), base)
+	created, err := repo.Create(ctx, fullAlarmIn(token, 2), 0, base)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}

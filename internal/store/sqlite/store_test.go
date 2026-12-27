@@ -698,7 +698,7 @@ func TestAlertPushFailuresStoreOnlyHashes(t *testing.T) {
 	push, pushErr := store.AlertPushes().Create(ctx, alertpush.NewPush{
 		AlertID: alert.ID, RegionID: 1, Audience: alertpush.AudienceAll,
 		Messages: alertpush.Messages{"en": {Title: "Route 44 detour", Body: "Buses skip 3rd Ave."}},
-	}, now)
+	}, 0, now)
 	if pushErr != nil {
 		t.Fatalf("Create push: %v", pushErr)
 	}

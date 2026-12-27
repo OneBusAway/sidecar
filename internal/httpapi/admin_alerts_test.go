@@ -2065,10 +2065,7 @@ func (failingGhostBus) GetByPublicID(context.Context, int64, string) (ghostbus.R
 // because the one method it happened to reach still worked.
 type failingAlarms struct{}
 
-func (failingAlarms) Create(context.Context, alarms.NewAlarm, time.Time) (alarms.Alarm, error) {
-	return alarms.Alarm{}, errStoreBroken
-}
-func (failingAlarms) CreateWithDeviceLimit(context.Context, alarms.NewAlarm, int64, time.Time) (alarms.Alarm, error) {
+func (failingAlarms) Create(context.Context, alarms.NewAlarm, int64, time.Time) (alarms.Alarm, error) {
 	return alarms.Alarm{}, errStoreBroken
 }
 func (failingAlarms) FindV1(context.Context, alarms.V1Key) (alarms.Alarm, error) {

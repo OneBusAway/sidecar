@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,7 +35,9 @@ func RunAlertPushRepository(t *testing.T, newStore newAlertPushStoreFunc) {
 	t.Run("RecordFailureDedupsAndCounts", func(t *testing.T) { testAlertPushRecordFailure(t, newStore) })
 	t.Run("RecordFailureIsBounded", func(t *testing.T) { testAlertPushRecordFailureBounded(t, newStore) })
 	t.Run("CountReachingAllSince", func(t *testing.T) { testAlertPushCountReachingAllSince(t, newStore) })
-	t.Run("CreateWithRegionalLimit", func(t *testing.T) { testAlertPushCreateWithRegionalLimit(t, newStore) })
+	t.Run("CreateRegionalLimit", func(t *testing.T) { testAlertPushCreateRegionalLimit(t, newStore) })
+	t.Run("CreateRegionalLimitConcurrent", func(t *testing.T) { testAlertPushCreateRegionalLimitConcurrent(t, newStore) })
+	t.Run("CreateNonPositiveLimitMeansNoCap", func(t *testing.T) { testAlertPushCreateNonPositiveLimit(t, newStore) })
 	t.Run("RecordAttemptAndMarkCompleted", func(t *testing.T) { testAlertPushAttemptsAndCompletion(t, newStore) })
 	t.Run("CancelTransitions", func(t *testing.T) { testAlertPushCancel(t, newStore) })
 	t.Run("CascadesWithAlert", func(t *testing.T) { testAlertPushCascade(t, newStore) })
@@ -129,7 +132,7 @@ func setDeviceCount(t *testing.T, repo alertpush.Repository, id, n int64, now ti
 
 func createPush(t *testing.T, repo alertpush.Repository, a alerts.Alert, now time.Time) alertpush.Push {
 	t.Helper()
-	p, err := repo.Create(context.Background(), newPushFor(a), now)
+	p, err := repo.Create(context.Background(), newPushFor(a), 0, now)
 	if err != nil {
 		t.Fatalf("Create push for alert %d: %v", a.ID, err)
 	}
@@ -242,7 +245,7 @@ func testAlertPushCreateRejectsInFlight(t *testing.T, newStore newAlertPushStore
 	if inflightErr != nil || !inflight {
 		t.Fatalf("InFlightForAlert = %v, %v; want true", inflight, inflightErr)
 	}
-	if _, err := repo.Create(ctx, newPushFor(a), base); !errors.Is(err, alertpush.ErrInFlight) {
+	if _, err := repo.Create(ctx, newPushFor(a), 0, base); !errors.Is(err, alertpush.ErrInFlight) {
 		t.Errorf("second Create = %v, want ErrInFlight", err)
 	}
 	if err := repo.Cancel(ctx, first.ID, base.Add(time.Minute)); err != nil {
@@ -255,7 +258,7 @@ func testAlertPushCreateRejectsInFlight(t *testing.T, newStore newAlertPushStore
 	if inflight {
 		t.Error("InFlightForAlert after cancel = true, want false")
 	}
-	if _, err := repo.Create(ctx, newPushFor(a), base.Add(2*time.Minute)); err != nil {
+	if _, err := repo.Create(ctx, newPushFor(a), 0, base.Add(2*time.Minute)); err != nil {
 		t.Errorf("Create after cancel: %v, want success (terminal pushes do not block)", err)
 	}
 }
@@ -610,7 +613,7 @@ func testAlertPushCountReachingAllSince(t *testing.T, newStore newAlertPushStore
 	}
 	createPush(t, repo, a, base.Add(time.Minute)) // queued: counts
 	if _, err := repo.Create(ctx, alertpush.NewPush{AlertID: b.ID, RegionID: b.RegionID, Audience: alertpush.AudienceTest,
-		Messages: alertpush.Messages{"en": {Title: "t", Body: "b"}}}, base); err != nil {
+		Messages: alertpush.Messages{"en": {Title: "t", Body: "b"}}}, 0, base); err != nil {
 		t.Fatalf("Create test push: %v", err)
 	}
 
@@ -626,21 +629,81 @@ func testAlertPushCountReachingAllSince(t *testing.T, newStore newAlertPushStore
 	}
 }
 
-// testAlertPushCreateWithRegionalLimit verifies that alert pushes are created below
+// testAlertPushCreateRegionalLimit verifies that alert pushes are created below
 // the regional limit, rejected when the limit is reached, and rejected as in-flight
 // duplicates regardless of the regional limit.
-func testAlertPushCreateWithRegionalLimit(t *testing.T, newStore newAlertPushStoreFunc) {
+func testAlertPushCreateRegionalLimit(t *testing.T, newStore newAlertPushStoreFunc) {
 	repo, alertsRepo, regionsRepo := newStore(t)
 	ctx := context.Background()
 	a := seedPushAlert(t, alertsRepo, regionsRepo, 1)
 	b := seedPushAlert(t, alertsRepo, regionsRepo, 1)
-	if _, err := repo.CreateWithRegionalLimit(ctx, newPushFor(a), 1, base); err != nil {
-		t.Fatalf("CreateWithRegionalLimit below limit: %v", err)
+	if _, err := repo.Create(ctx, newPushFor(a), 1, base); err != nil {
+		t.Fatalf("Create below limit: %v", err)
 	}
-	if _, err := repo.CreateWithRegionalLimit(ctx, newPushFor(b), 1, base.Add(time.Minute)); !errors.Is(err, alertpush.ErrCooldown) {
-		t.Errorf("CreateWithRegionalLimit at limit = %v, want ErrCooldown", err)
+	if _, err := repo.Create(ctx, newPushFor(b), 1, base.Add(time.Minute)); !errors.Is(err, alertpush.ErrCooldown) {
+		t.Errorf("Create at limit = %v, want ErrCooldown", err)
 	}
-	if _, err := repo.CreateWithRegionalLimit(ctx, newPushFor(a), 1, base.Add(2*time.Minute)); !errors.Is(err, alertpush.ErrInFlight) {
-		t.Errorf("CreateWithRegionalLimit duplicate = %v, want ErrInFlight", err)
+	if _, err := repo.Create(ctx, newPushFor(a), 1, base.Add(2*time.Minute)); !errors.Is(err, alertpush.ErrInFlight) {
+		t.Errorf("Create duplicate = %v, want ErrInFlight", err)
+	}
+}
+
+func testAlertPushCreateRegionalLimitConcurrent(t *testing.T, newStore newAlertPushStoreFunc) {
+	repo, alertsRepo, regionsRepo := newStore(t)
+	ctx := context.Background()
+	targets := []alerts.Alert{
+		seedPushAlert(t, alertsRepo, regionsRepo, 1),
+		seedPushAlert(t, alertsRepo, regionsRepo, 1),
+	}
+
+	const limit = 1
+	start := make(chan struct{})
+	errs := make(chan error, len(targets))
+	var wg sync.WaitGroup
+	for _, a := range targets {
+		wg.Add(1)
+		go func(a alerts.Alert) {
+			defer wg.Done()
+			<-start
+			_, err := repo.Create(ctx, newPushFor(a), limit, base)
+			errs <- err
+		}(a)
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+
+	var created, cooldown int
+	for err := range errs {
+		switch {
+		case err == nil:
+			created++
+		case errors.Is(err, alertpush.ErrCooldown):
+			cooldown++
+		default:
+			t.Fatalf("unexpected Create error: %v", err)
+		}
+	}
+	if created != 1 || cooldown != 1 {
+		t.Fatalf("created = %d, cooldown = %d; want 1 each", created, cooldown)
+	}
+}
+
+// testAlertPushCreateNonPositiveLimit verifies that limit <= 0 disables the
+// regional hourly limit while still enforcing one in-flight push per alert.
+func testAlertPushCreateNonPositiveLimit(t *testing.T, newStore newAlertPushStoreFunc) {
+	repo, alertsRepo, regionsRepo := newStore(t)
+	ctx := context.Background()
+	a := seedPushAlert(t, alertsRepo, regionsRepo, 1)
+	b := seedPushAlert(t, alertsRepo, regionsRepo, 1)
+
+	if _, err := repo.Create(ctx, newPushFor(a), 0, base); err != nil {
+		t.Fatalf("Create(limit=0): %v", err)
+	}
+	if _, err := repo.Create(ctx, newPushFor(a), -1, base.Add(time.Minute)); !errors.Is(err, alertpush.ErrInFlight) {
+		t.Errorf("Create(in-flight, limit=-1) = %v, want ErrInFlight", err)
+	}
+	if _, err := repo.Create(ctx, newPushFor(b), -1, base.Add(2*time.Minute)); err != nil {
+		t.Fatalf("Create(second alert, limit=-1): %v", err)
 	}
 }
