@@ -894,6 +894,8 @@ func TestDispatcherMultipleMaskedRejectionsDoNotCollide(t *testing.T) {
 func TestDispatcherMaskedRejectionsResumeIdempotently(t *testing.T) {
 	f, p, spy, d, now := newMaskedBatchDispatcher(t, errors.New("temporary sqlite error"))
 	d.RunOnce(context.Background())
+	// The recorder timestamps queued writes on its own goroutine.
+	d.Deliveries.Flush()
 	spy.advErr = nil
 	*now = now.Add(alertpush.StuckAfter + time.Minute)
 	d.RunOnce(context.Background())
