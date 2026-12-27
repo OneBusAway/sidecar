@@ -54,6 +54,38 @@ func (q *Queries) AcquireLease(ctx context.Context, arg AcquireLeaseParams) (str
 	return holder, err
 }
 
+const listWorkerLeases = `-- name: ListWorkerLeases :many
+SELECT name, expires_at FROM leases ORDER BY name
+`
+
+type ListWorkerLeasesRow struct {
+	Name      string
+	ExpiresAt int64
+}
+
+func (q *Queries) ListWorkerLeases(ctx context.Context) ([]ListWorkerLeasesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkerLeases)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWorkerLeasesRow{}
+	for rows.Next() {
+		var i ListWorkerLeasesRow
+		if err := rows.Scan(&i.Name, &i.ExpiresAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const releaseLease = `-- name: ReleaseLease :exec
 DELETE FROM leases WHERE name = ?1 AND holder = ?2
 `

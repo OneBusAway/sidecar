@@ -42,3 +42,16 @@ func (r *leaseRepo) Release(ctx context.Context, name, holder string) error {
 	}
 	return nil
 }
+
+// ListWorkerLeases reads every worker lease in name order without changing it.
+func (s *Store) ListWorkerLeases(ctx context.Context) ([]lease.Status, error) {
+	rows, err := s.q.ListWorkerLeases(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: list worker leases: %w", err)
+	}
+	out := make([]lease.Status, len(rows))
+	for i, row := range rows {
+		out[i] = lease.Status{Name: row.Name, ExpiresAt: unixToTime(row.ExpiresAt)}
+	}
+	return out, nil
+}

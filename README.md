@@ -1618,7 +1618,15 @@ the new holder. On the single
 SQLite instance this is bookkeeping; it is what makes a second process --
 a rolling deploy, or a future multi-instance deployment on Postgres --
 safe to run against the same database without doubling every OBA lookup
-and push. The alarm checker also does not re-check every alarm every
+and push.
+
+To inspect scheduling ownership during a deploy, run
+`sidecar-admin --db /data/sidecar.db worker leases`. The command reads the
+existing database and prints each lease's state and UTC expiration.
+`--require alarms` exits nonzero if there is no unexpired lease for the
+alarm checker.
+
+The alarm checker also does not re-check every alarm every
 minute: after a lookup that says the fire window is still far off, the
 alarm is deferred (`alarms.check_after`) halfway to that window -- three
 hours out becomes 90 minutes, then 45, 22, ... -- and returns to the

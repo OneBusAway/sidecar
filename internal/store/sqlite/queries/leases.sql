@@ -25,3 +25,6 @@ RETURNING holder;
 
 -- name: ReleaseLease :exec
 DELETE FROM leases WHERE name = @name AND holder = @holder;
+
+-- name: ListWorkerLeases :many
+SELECT name, expires_at FROM leases ORDER BY name;

@@ -30,3 +30,9 @@ type Repository interface {
 	// otherwise (including for a name nobody holds).
 	Release(ctx context.Context, name, holder string) error
 }
+
+// Status is the recorded expiration of a named background worker lease.
+type Status struct {
+	Name      string
+	ExpiresAt time.Time
+}

@@ -22,7 +22,7 @@ import (
 const (
 	defaultDB         = "./sidecar.db"
 	defaultRegionsURL = "https://regions.onebusaway.org/regions-v3.json"
-	commandNames      = "region, alert, study, survey, ghostbus, import, migrate, sequence, user, key, principal, or backup"
+	commandNames      = "region, alert, study, survey, ghostbus, import, migrate, sequence, user, key, principal, worker, or backup"
 
 	// alertPushCmd names the `alert push` subcommand in its flag set and in
 	// every error it returns, so the operator sees the command they typed.
@@ -37,11 +37,11 @@ const (
 // prompt, `region set`'s --oba-api-key-stdin, and the document for `survey
 // create/edit --file -` and `import --file -`; every other command ignores it.
 //
-// Database commands usually run against a freshly migrated schema. Survey
-// previews and `backup verify` open an existing database read-only.
-// `migrate status` reports the existing schema. `backup check` and
-// `region inspect` can run without opening the database. `migrate up`
-// remains useful for explicit migration steps in deployment scripts.
+// Database commands usually run against a freshly migrated schema.
+// Survey previews, `backup verify`, and lease inspection
+// open an existing database read-only. `migrate status` reports the existing
+// schema. `backup check` and `region inspect` run without opening a database.
+// `migrate up` remains useful for explicit migration steps in deployments.
 func run(stdin io.Reader, stdout, stderr io.Writer, args []string) error {
 	fs := flag.NewFlagSet("sidecar-admin", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -66,6 +66,9 @@ func run(stdin io.Reader, stdout, stderr io.Writer, args []string) error {
 	ctx := context.Background()
 	if cmd == "backup" {
 		return writeSubcommandHelp(stdout, backupCommand(ctx, stdout, *dbPath, cmdArgs))
+	}
+	if cmd == "worker" {
+		return writeSubcommandHelp(stdout, workerCommand(ctx, stdout, *dbPath, cmdArgs))
 	}
 
 	if cmd == "region" && len(cmdArgs) > 0 && cmdArgs[0] == "inspect" {
