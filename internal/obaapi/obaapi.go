@@ -392,7 +392,12 @@ func (c *client) Fleet(ctx context.Context, region regions.Region) ([]Vehicle, e
 				return nil
 			}
 			out := make([]Vehicle, 0, len(list.Data.List))
+			seen := make(map[string]struct{}, len(list.Data.List))
 			for _, v := range list.Data.List {
+				if _, duplicate := seen[v.VehicleID]; duplicate {
+					continue
+				}
+				seen[v.VehicleID] = struct{}{}
 				out = append(out, Vehicle{
 					AgencyID:   agency.ID,
 					AgencyName: agency.Name,
@@ -778,7 +783,12 @@ func (c *client) agencies(ctx context.Context, sdk *oba.Client) ([]Agency, error
 	}
 
 	out := make([]Agency, 0, len(resp.Data.List))
+	seen := make(map[string]struct{}, len(resp.Data.List))
 	for _, a := range resp.Data.List {
+		if _, duplicate := seen[a.AgencyID]; duplicate {
+			continue
+		}
+		seen[a.AgencyID] = struct{}{}
 		out = append(out, Agency{ID: a.AgencyID, Name: names[a.AgencyID]})
 	}
 	return out, nil

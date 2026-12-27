@@ -59,6 +59,7 @@ func TestNewClientSpacesFleetRequestsByDefault(t *testing.T) {
 type obaServer struct {
 	*httptest.Server
 	agencyCalls   atomic.Int64
+	vehicleCalls  atomic.Int64
 	vehicleStatus map[string]int
 
 	// minInterval, when set, emulates the OBA server's per-key throttle
@@ -112,6 +113,7 @@ func newOBAServer(t *testing.T, agencies []struct{ ID, Name string }, vehicles m
 	})
 
 	mux.HandleFunc("/api/where/vehicles-for-agency/", func(w http.ResponseWriter, r *http.Request) {
+		s.vehicleCalls.Add(1)
 		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/where/vehicles-for-agency/"), ".json")
 		if code, ok := s.vehicleStatus[id]; ok {
 			w.WriteHeader(code)
