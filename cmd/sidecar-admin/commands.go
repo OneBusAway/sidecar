@@ -37,11 +37,11 @@ const (
 // prompt, `region set`'s --oba-api-key-stdin, and the document for `survey
 // create/edit --file -` and `import --file -`; every other command ignores it.
 //
-// Database commands usually run against a freshly migrated schema. Survey
-// previews and `backup verify` open an existing database read-only.
-// `migrate status` reports the existing schema. `backup check` and
-// `region inspect` can run without opening the database. `migrate up`
-// remains useful for explicit migration steps in deployment scripts.
+// Database commands usually run against a freshly migrated schema.
+// Survey previews, response exports, and `backup verify`
+// open an existing database read-only. `migrate status` reports the existing
+// schema. `backup check` and `region inspect` run without opening a database.
+// `migrate up` remains useful for explicit migration steps in deployments.
 func run(stdin io.Reader, stdout, stderr io.Writer, args []string) error {
 	fs := flag.NewFlagSet("sidecar-admin", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -80,9 +80,10 @@ func run(stdin io.Reader, stdout, stderr io.Writer, args []string) error {
 		}
 		edit = &options
 	}
-	dryRun := edit != nil && edit.dryRun
+	responseExport := cmd == "survey" && len(cmdArgs) > 0 && cmdArgs[0] == "responses"
+	readOnly := responseExport || (edit != nil && edit.dryRun)
 	openStore := sqlite.Open
-	if dryRun {
+	if readOnly {
 		openStore = sqlite.OpenReadOnly
 	}
 	store, err := openStore(*dbPath)
@@ -95,9 +96,9 @@ func run(stdin io.Reader, stdout, stderr io.Writer, args []string) error {
 		}
 	}()
 
-	// A survey preview cannot write. Migrate status must also see the
-	// original schema so it can report pending migrations.
-	if !dryRun && (cmd != "migrate" || len(cmdArgs) == 0 || cmdArgs[0] != "status") {
+	// A survey preview or response export leaves its database read-only.
+	// Migrate status needs the original schema to report pending migrations.
+	if !readOnly && (cmd != "migrate" || len(cmdArgs) == 0 || cmdArgs[0] != "status") {
 		if err := store.Migrate(); err != nil {
 			return fmt.Errorf("migrate database: %w", err)
 		}

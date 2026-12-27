@@ -624,7 +624,8 @@ the full-width/small-form `=`, `+`, `-`, `@`) -- looking past any leading
 whitespace, control, or invisible format characters, as spreadsheets do -- so
 opening the export can't execute a formula a rider embedded in their answer.
 
-Both formats stream a consistent snapshot. CSV is the default and has one
+The command opens an existing, migrated database read-only. Both formats
+stream a consistent snapshot. CSV is the default and has one
 row per answer. Use `survey responses <id> --format jsonl` to preserve
 each submission as one JSON object per line, including the whole answers
 array, exact answer text, and submissions with no answers. The JSON objects
