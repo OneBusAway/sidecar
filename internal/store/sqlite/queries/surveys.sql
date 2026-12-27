@@ -164,6 +164,32 @@ LEFT JOIN answered ON answered.question_id = q.id
 WHERE q.survey_id = sqlc.arg(survey_id)
 ORDER BY q.position;
 
+-- name: CountSurveyRadioChoices :many
+WITH choices AS (
+  SELECT q.id AS question_id, q.position AS question_position,
+         CAST(option.value AS TEXT) AS choice, MIN(CAST(option.key AS INTEGER)) AS option_position
+  FROM survey_questions AS q
+  JOIN json_each(q.content, '$.options') AS option
+  WHERE q.survey_id = sqlc.arg(survey_id) AND q.question_type = 'radio'
+  GROUP BY q.id, q.position, CAST(option.value AS TEXT)
+), selections AS (
+  SELECT q.id AS question_id, CAST(json_extract(answer.value, '$.answer') AS TEXT) AS choice,
+         COUNT(DISTINCT response.id) AS responses
+  FROM survey_responses AS response
+  JOIN json_each(response.answers) AS answer
+  JOIN survey_questions AS q
+    ON q.id = CAST(json_extract(answer.value, '$.question_id') AS INTEGER)
+   AND q.survey_id = response.survey_id
+  WHERE response.survey_id = sqlc.arg(survey_id) AND q.question_type = 'radio'
+    AND COALESCE(json_extract(answer.value, '$.question_type'), '') IN ('', 'radio')
+  GROUP BY q.id, CAST(json_extract(answer.value, '$.answer') AS TEXT)
+)
+SELECT choices.question_id, CAST(choices.choice AS TEXT) AS choice,
+       CAST(COALESCE(selections.responses, 0) AS INTEGER) AS responses
+FROM choices
+LEFT JOIN selections ON selections.question_id = choices.question_id AND selections.choice = choices.choice
+ORDER BY choices.question_position, choices.question_id, choices.option_position;
+
 -- name: ListResponsesBySurveyOffset :many
 SELECT * FROM survey_responses WHERE survey_id = @survey_id
 ORDER BY created_at ASC, id ASC

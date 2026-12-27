@@ -269,6 +269,10 @@ type Repository interface {
 	// ResponseCoverage counts non-blank answers for each current question
 	// and all submissions in one read snapshot. A foreign survey is ErrNotFound.
 	ResponseCoverage(ctx context.Context, regionID, surveyID int64) (ResponseCoverage, error)
+	// RadioChoiceCounts counts submissions for each current radio choice
+	// of one survey in question and option order. Unknown surveys and
+	// surveys outside regionID return ErrNotFound.
+	RadioChoiceCounts(ctx context.Context, regionID, surveyID int64) ([]RadioChoiceCount, error)
 	// ListResponsesPageWithCount returns one bounded page of ListResponses
 	// (SC-21) -- at most limit responses strictly after the cursor in
 	// ListResponses' (CreatedAt, ID) order -- paired with the survey's total
@@ -298,6 +302,13 @@ type QuestionCoverage struct {
 type ResponseCoverage struct {
 	Responses int64
 	Questions []QuestionCoverage
+}
+
+// RadioChoiceCount counts submissions that selected a current radio option.
+type RadioChoiceCount struct {
+	QuestionID int64
+	Choice     string
+	Responses  int64
 }
 
 // SurveyWithCount pairs a survey definition with its response count from a

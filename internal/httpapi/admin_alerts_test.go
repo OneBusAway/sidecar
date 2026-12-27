@@ -419,8 +419,8 @@ func TestAdminRoutes_EveryRouteRequiresAPrincipal(t *testing.T) {
 	// route registered without requirePrincipal would ship open with every
 	// test in this file still green.
 	routes := adminRoutes(f.deps)
-	if want := 51; len(routes) != want {
-		t.Errorf("admin route table has %d routes, want %d (3 session + 10 alerts + 3 regions + 5 pushes + 3 api_keys + 10 surveys + 3 responses + 4 ghost bus reports + 3 alarms + 2 push registrations + 1 live activities + 3 push deliveries + 1 gateway)",
+	if want := 52; len(routes) != want {
+		t.Errorf("admin route table has %d routes, want %d (3 session + 10 alerts + 3 regions + 5 pushes + 3 api_keys + 10 surveys + 4 responses + 4 ghost bus reports + 3 alarms + 2 push registrations + 1 live activities + 3 push deliveries + 1 gateway)",
 			len(routes), want)
 	}
 
@@ -2049,6 +2049,9 @@ func (failingSurveys) AmendResponse(context.Context, string, []surveys.Answer, t
 	return surveys.Response{}, errStoreBroken
 }
 func (failingSurveys) ListResponses(context.Context, int64) ([]surveys.Response, error) {
+	return nil, errStoreBroken
+}
+func (failingSurveys) RadioChoiceCounts(context.Context, int64, int64) ([]surveys.RadioChoiceCount, error) {
 	return nil, errStoreBroken
 }
 func (failingSurveys) ResponseCoverage(context.Context, int64, int64) (surveys.ResponseCoverage, error) {

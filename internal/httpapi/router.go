@@ -599,6 +599,7 @@ func adminRoutes(deps Deps) []adminRoute {
 			// key reads them exactly like it reads the survey itself.
 			adminRoute{"GET /api/admin/v1/regions/{regionId}/surveys/{id}/responses", responsesAdmin.listResponses, operatorOrKey, scopeRegion},
 			adminRoute{"GET /api/admin/v1/regions/{regionId}/surveys/{id}/responses.csv", responsesAdmin.responsesCSV, operatorOrKey, scopeRegion},
+			adminRoute{"GET /api/admin/v1/regions/{regionId}/surveys/{id}/radio_choice_counts", responsesAdmin.radioChoiceCounts, operatorOrKey, scopeRegion},
 			adminRoute{"GET /api/admin/v1/regions/{regionId}/survey_responses/{publicId}", responsesAdmin.getResponse, operatorOrKey, scopeRegion},
 		)
 	}
@@ -754,7 +755,7 @@ func adminFeatures(deps Deps) []string {
 	}
 	if deps.Surveys != nil {
 		features = append(features, "surveys", "survey_require_stop_id", "study_delete",
-			"survey_delete_with_responses", "question_edits_after_responses")
+			"survey_delete_with_responses", "question_edits_after_responses", "survey_radio_choice_counts")
 	}
 	if deps.GhostBus != nil {
 		features = append(features, "ghost_bus_reports")

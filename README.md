@@ -240,6 +240,7 @@ from "not enabled on this deployment" by checking that list first:
 GET    /api/admin/v1/regions/{regionId}/studies                     studies: also POST, GET .../{id}, PATCH .../{id}, DELETE .../{id} (cascades surveys and responses)
 GET    /api/admin/v1/regions/{regionId}/surveys                     surveys: also POST, GET/PUT/DELETE .../{id}
 GET    /api/admin/v1/regions/{regionId}/surveys/{id}/responses      survey responses, JSON (also .../responses.csv); one by public id at regions/{regionId}/survey_responses/{publicId}
+GET    /api/admin/v1/regions/{regionId}/surveys/{id}/radio_choice_counts  aggregate survey radio choice counts
 GET    /api/admin/v1/regions/{regionId}/ghost_bus_reports           ghost bus reports, JSON (also .../ghost_bus_reports.csv, .../{publicId})
 GET    /api/admin/v1/regions/{regionId}/ghost_bus_trip_counts       rank trip instances by number of ghost bus reports
 GET    /api/admin/v1/regions/{regionId}/alarms                      alarms, read-only, also GET .../{id}
@@ -263,6 +264,11 @@ totals plus `answered` and
 `unanswered` for each current `question_id`, in question order.
 Answers consisting only of spaces, tabs or newlines count as unanswered.
 The report exposes counts without answer text, rider identifiers or locations.
+The `radio_choice_counts` route returns `{"choices":[...]}`, with an
+entry containing `question_id`, `choice` and `responses` for each
+distinct authored radio option, including options selected zero times.
+An entry counts submissions whose stored radio answer matches the current
+option exactly. Results follow question and option order.
 Ghost bus reports are read-only -- reports are rider-submitted, so there is
 no admin write route -- gated on `Deps.GhostBus` (feature
 `"ghost_bus_reports"`). Alarms are read-only and omit `token` and
@@ -319,8 +325,8 @@ the data alone (an older sidecar also answers `"translations": []`), so
 `GET /api/admin/v1/regions/{regionId}` lists it in `"features"`:
 `alerts_include_translations`, `translation_provenance` and `offset_paging`
 always; `survey_require_stop_id`, `study_delete`,
-`survey_delete_with_responses` and `question_edits_after_responses` with the
-surveys family; `region_pushes` with the push routes (a gorush URL);
+`survey_delete_with_responses`, `question_edits_after_responses` and
+`survey_radio_choice_counts` with the surveys family; `region_pushes` with the push routes (a gorush URL);
 `test_devices` with push registrations; `live_activities` with Live
 Activities; and, once delivery history and the gateway probe ship,
 `push_deliveries` and `gateway` (a gorush URL).

@@ -945,6 +945,29 @@ func (r *surveyRepo) ResponseCoverage(ctx context.Context, regionID, surveyID in
 	})
 }
 
+func (r *surveyRepo) RadioChoiceCounts(ctx context.Context, regionID, surveyID int64) ([]surveys.RadioChoiceCount, error) {
+	return readTx(ctx, r.db, r.q, fmt.Sprintf("count radio choices for survey %d", surveyID), func(q *gen.Queries) ([]surveys.RadioChoiceCount, error) {
+		_, err := q.SurveyIDInRegion(ctx, gen.SurveyIDInRegionParams{RegionID: regionID, SurveyID: surveyID})
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, surveys.ErrNotFound
+		}
+		if err != nil {
+			return nil, fmt.Errorf("sqlite: scope survey %d for radio choice counts: %w", surveyID, err)
+		}
+		rows, err := q.CountSurveyRadioChoices(ctx, surveyID)
+		if err != nil {
+			return nil, fmt.Errorf("sqlite: count radio choices for survey %d: %w", surveyID, err)
+		}
+		out := make([]surveys.RadioChoiceCount, 0, len(rows))
+		for _, row := range rows {
+			out = append(out, surveys.RadioChoiceCount{
+				QuestionID: row.QuestionID, Choice: row.Choice, Responses: row.Responses,
+			})
+		}
+		return out, nil
+	})
+}
+
 func (r *surveyRepo) ExportResponsesSnapshot(ctx context.Context, surveyID int64, fn func(nextPage func(after surveys.ResponseCursor, limit int) ([]surveys.Response, error)) error) error {
 	return readTxErr(ctx, r.db, r.q, fmt.Sprintf("export responses for survey %d", surveyID), func(q *gen.Queries) error {
 		return fn(func(after surveys.ResponseCursor, limit int) ([]surveys.Response, error) {

@@ -65,6 +65,7 @@ func RunSurveyRepository(t *testing.T, newStore newSurveyStoreFunc) {
 	t.Run("ExportResponsesSnapshot", func(t *testing.T) { testExportResponsesSnapshot(t, newStore) })
 	t.Run("CountResponses", func(t *testing.T) { testCountResponses(t, newStore) })
 	t.Run("ResponseCoverageAfterAmend", func(t *testing.T) { testResponseCoverageAfterAmend(t, newStore) })
+	t.Run("RadioChoiceCounts", func(t *testing.T) { testRadioChoiceCounts(t, newStore) })
 	t.Run("UpdateStudyIsRegionScoped", func(t *testing.T) { testUpdateStudyRegionScoped(t, newStore) })
 	t.Run("PatchStudyPreservesAndConcurrentDisjoint", func(t *testing.T) { testPatchStudy(t, newStore) })
 	t.Run("CreateSurveyInRegionRejectsForeignStudy", func(t *testing.T) { testCreateSurveyInRegion(t, newStore) })
@@ -928,6 +929,37 @@ func testResponseCoverageAfterAmend(t *testing.T, newStore newSurveyStoreFunc) {
 	}}
 	if err != nil || !reflect.DeepEqual(afterAmend, want) {
 		t.Errorf("amended coverage = (%+v, %v), want %+v", afterAmend, err, want)
+	}
+}
+
+func testRadioChoiceCounts(t *testing.T, newStore newSurveyStoreFunc) {
+	t.Parallel()
+	repo, regs := newStore(t)
+	study := seedStudy(t, repo, regs, 1)
+	def := surveys.Definition{Name: "Travel", Questions: []surveys.QuestionDefinition{
+		{Content: surveys.Content{Type: surveys.TypeRadio, LabelText: "Mode?", Options: []string{"Bus", "Train"}}},
+	}}
+	survey := mustCreateSurvey(t, repo, study.ID, def)
+	id := survey.Questions[0].ID
+	radio := func(choice string) surveys.Answer {
+		return surveys.Answer{QuestionID: id, QuestionType: "radio", Answer: choice}
+	}
+	mustCreateResponse(t, repo, survey.ID, "no-longer-current", radio("Ferry"))
+	mustCreateResponse(t, repo, survey.ID, "historical-text", answerFor(id, "Bus"))
+	mustCreateResponse(t, repo, survey.ID, "amended", radio("Bus"))
+	if _, err := repo.AmendResponse(t.Context(), "amended", []surveys.Answer{radio("Train")}, base.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := repo.RadioChoiceCounts(t.Context(), study.RegionID, survey.ID)
+	want := []surveys.RadioChoiceCount{
+		{QuestionID: id, Choice: "Bus", Responses: 0},
+		{QuestionID: id, Choice: "Train", Responses: 1},
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("RadioChoiceCounts = (%+v, %v), want %+v", got, err, want)
+	}
+	if _, err := repo.RadioChoiceCounts(t.Context(), 2, survey.ID); !errors.Is(err, surveys.ErrNotFound) {
+		t.Errorf("RadioChoiceCounts on a foreign survey: %v, want ErrNotFound", err)
 	}
 }
 

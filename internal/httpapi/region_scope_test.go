@@ -411,7 +411,7 @@ func TestGetRegion_FeaturesFollowTheWiring(t *testing.T) {
 // requests with identical data, so the list is the only reliable signal.
 var adminParityFeatures = []string{
 	"alerts_include_translations", "translation_provenance", "offset_paging",
-	"survey_require_stop_id", "study_delete", "survey_delete_with_responses", "question_edits_after_responses",
+	"survey_require_stop_id", "study_delete", "survey_delete_with_responses", "question_edits_after_responses", "survey_radio_choice_counts",
 	"region_pushes", "test_devices", "live_activities",
 }
 
@@ -601,9 +601,10 @@ var tenancyFixtures = map[string]tenancySpec{
 	// value: a foreign survey (or a foreign response's public id) must 404,
 	// never fall back to an empty list -- listResponses loads and checks the
 	// survey before it ever calls ListResponses.
-	"GET /api/admin/v1/regions/{regionId}/surveys/{id}/responses":      {},
-	"GET /api/admin/v1/regions/{regionId}/surveys/{id}/responses.csv":  {},
-	"GET /api/admin/v1/regions/{regionId}/survey_responses/{publicId}": {},
+	"GET /api/admin/v1/regions/{regionId}/surveys/{id}/responses":           {},
+	"GET /api/admin/v1/regions/{regionId}/surveys/{id}/responses.csv":       {},
+	"GET /api/admin/v1/regions/{regionId}/surveys/{id}/radio_choice_counts": {},
+	"GET /api/admin/v1/regions/{regionId}/survey_responses/{publicId}":      {},
 
 	// Ghost bus reports are read-only, like responses above: no create route
 	// exists here (reports are rider-submitted), so every entry is either
