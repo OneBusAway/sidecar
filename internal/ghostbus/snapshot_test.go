@@ -81,6 +81,10 @@ func (r *fakeSnapRepo) ListForExportPage(context.Context, int64, ExportWindow, i
 func (r *fakeSnapRepo) TripReportCounts(context.Context, int64, ExportWindow) (map[TripKey]int, error) {
 	panic("not used by the scheduler")
 }
+
+func (r *fakeSnapRepo) ListRecentPage(context.Context, int64, ExportWindow, ReportCursor, int) ([]Report, error) {
+	panic("not used by the scheduler")
+}
 func (r *fakeSnapRepo) GetByPublicID(context.Context, int64, string) (Report, error) {
 	panic("not used by the scheduler")
 }

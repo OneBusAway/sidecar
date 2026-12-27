@@ -384,6 +384,80 @@ func (q *Queries) ListPendingSnapshotReports(ctx context.Context, maxRows int64)
 	return items, nil
 }
 
+const listRecentGhostBusReports = `-- name: ListRecentGhostBusReports :many
+SELECT id, region_id, public_identifier, user_identifier, trip_identifier, service_date, route_identifier, stop_identifier, vehicle_identifier, stop_sequence, predicted, schedule_deviation_minutes, wait_duration_minutes, comment, user_latitude, user_longitude, scheduled_arrival_at, predicted_arrival_at, prediction_last_updated_at, snapshot_status, snapshot_json, snapshot_captured_at, snapshot_attempts, created_at, updated_at FROM ghost_bus_reports
+WHERE region_id = ?1 AND created_at >= ?2
+  AND (?3 IS NULL OR created_at < ?3)
+  AND (created_at, id) < (CAST(?4 AS INTEGER), CAST(?5 AS INTEGER))
+ORDER BY created_at DESC, id DESC
+LIMIT ?6
+`
+
+type ListRecentGhostBusReportsParams struct {
+	RegionID        int64
+	Since           int64
+	BeforeAt        interface{}
+	CursorCreatedAt int64
+	CursorID        int64
+	MaxRows         int64
+}
+
+func (q *Queries) ListRecentGhostBusReports(ctx context.Context, arg ListRecentGhostBusReportsParams) ([]GhostBusReport, error) {
+	rows, err := q.db.QueryContext(ctx, listRecentGhostBusReports,
+		arg.RegionID,
+		arg.Since,
+		arg.BeforeAt,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GhostBusReport{}
+	for rows.Next() {
+		var i GhostBusReport
+		if err := rows.Scan(
+			&i.ID,
+			&i.RegionID,
+			&i.PublicIdentifier,
+			&i.UserIdentifier,
+			&i.TripIdentifier,
+			&i.ServiceDate,
+			&i.RouteIdentifier,
+			&i.StopIdentifier,
+			&i.VehicleIdentifier,
+			&i.StopSequence,
+			&i.Predicted,
+			&i.ScheduleDeviationMinutes,
+			&i.WaitDurationMinutes,
+			&i.Comment,
+			&i.UserLatitude,
+			&i.UserLongitude,
+			&i.ScheduledArrivalAt,
+			&i.PredictedArrivalAt,
+			&i.PredictionLastUpdatedAt,
+			&i.SnapshotStatus,
+			&i.SnapshotJson,
+			&i.SnapshotCapturedAt,
+			&i.SnapshotAttempts,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markGhostBusSnapshotCaptured = `-- name: MarkGhostBusSnapshotCaptured :exec
 UPDATE ghost_bus_reports
 SET snapshot_json = ?1, snapshot_status = 'captured',

@@ -105,6 +105,12 @@ type NewReport struct {
 	PredictionLastUpdatedAt  *int64
 }
 
+// ReportCursor identifies a report in newest-first creation order.
+type ReportCursor struct {
+	CreatedAtUnix int64
+	ID            int64
+}
+
 // Repository is the storage interface the domain package needs from a
 // backing store: creating reports, driving the snapshot poll-loop, and
 // listing for the CSV export.
@@ -123,6 +129,8 @@ type Repository interface {
 	// endpoint uses this directly; the CSV export pages through
 	// ExportWindowSnapshot so counts and pages share a single read snapshot.
 	ListForExportPage(ctx context.Context, regionID int64, window ExportWindow, afterID int64, limit int) ([]Report, error)
+	// ListRecentPage returns reports by descending creation time and ID.
+	ListRecentPage(ctx context.Context, regionID int64, window ExportWindow, cursor ReportCursor, limit int) ([]Report, error)
 	// ExportWindowSnapshot runs fn inside a single read snapshot so per-trip
 	// report counts and every bounded page fetched through nextPage (inside
 	// window, id > afterID in id order) observe the same committed state and

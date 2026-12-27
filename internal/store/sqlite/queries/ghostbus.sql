@@ -74,3 +74,11 @@ SELECT trip_identifier, service_date, COUNT(*) AS reports FROM ghost_bus_reports
 WHERE region_id = @region_id AND created_at >= @since
   AND (sqlc.narg(before_at) IS NULL OR created_at < sqlc.narg(before_at))
 GROUP BY trip_identifier, service_date;
+
+-- name: ListRecentGhostBusReports :many
+SELECT * FROM ghost_bus_reports
+WHERE region_id = @region_id AND created_at >= @since
+  AND (sqlc.narg(before_at) IS NULL OR created_at < sqlc.narg(before_at))
+  AND (created_at, id) < (CAST(@cursor_created_at AS INTEGER), CAST(@cursor_id AS INTEGER))
+ORDER BY created_at DESC, id DESC
+LIMIT @max_rows;

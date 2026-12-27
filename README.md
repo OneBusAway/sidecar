@@ -299,6 +299,11 @@ rows there are (a ghost bus export's `trip_report_count` is counted across
 the whole export in SQL first). A consumer that must see every row of a
 very large region follows the cursor until the header is absent.
 
+Pass `order=desc` to the ghost bus JSON list to read the newest reports
+first, ordered by creation time and then ID. Use the returned cursor with
+that same `order` and date filters. CSV exports retain their existing
+order.
+
 **Directory freshness.** `GET /api/admin/v1/regions?include=directory` adds
 the last recorded `directory_synced_at` for each region and identifies which
 rows belong to the latest refresh that wrote region data. A region absent

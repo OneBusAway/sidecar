@@ -70,6 +70,10 @@ func (f *fakeGhostBusRepo) ListForExportPage(context.Context, int64, ghostbus.Ex
 func (f *fakeGhostBusRepo) TripReportCounts(context.Context, int64, ghostbus.ExportWindow) (map[ghostbus.TripKey]int, error) {
 	panic("not used by handler tests")
 }
+
+func (f *fakeGhostBusRepo) ListRecentPage(context.Context, int64, ghostbus.ExportWindow, ghostbus.ReportCursor, int) ([]ghostbus.Report, error) {
+	panic("not used by handler tests")
+}
 func (f *fakeGhostBusRepo) GetByPublicID(context.Context, int64, string) (ghostbus.Report, error) {
 	panic("not used by handler tests")
 }

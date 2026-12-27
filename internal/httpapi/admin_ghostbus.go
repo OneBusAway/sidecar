@@ -3,6 +3,7 @@ package httpapi
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -129,17 +130,15 @@ func (h *adminGhostBusHandler) list(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
 		return
 	}
-	after, err := idCursor(r)
+	list, err := h.listReports(w, r, region.ID, window, limit)
 	if err != nil {
-		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
-		return
-	}
-	list, err := h.deps.GhostBus.ListForExportPage(r.Context(), region.ID, window, after, limit+1)
-	if err != nil {
+		if errors.Is(err, errBadPaging) || errors.Is(err, errGhostBusReportOrder) {
+			writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
+			return
+		}
 		serverErrorJSON(r.Context(), w, h.deps.Logger, "list ghost bus reports", err)
 		return
 	}
-	list = trimPage(w, list, limit, func(rep ghostbus.Report) string { return strconv.FormatInt(rep.ID, 10) })
 	out := make([]ghostBusReportJSON, 0, len(list))
 	for _, rep := range list {
 		out = append(out, toGhostBusReportJSON(rep))
@@ -194,6 +193,37 @@ func (h *adminGhostBusHandler) tripCounts(w http.ResponseWriter, r *http.Request
 	start := min(offset, len(out))
 	end := start + min(limit, len(out)-start)
 	writeJSON(w, h.deps.Logger, http.StatusOK, out[start:end])
+}
+
+var errGhostBusReportOrder = errors.New("order must be asc or desc")
+
+func (h *adminGhostBusHandler) listReports(w http.ResponseWriter, r *http.Request, regionID int64, window ghostbus.ExportWindow, limit int) ([]ghostbus.Report, error) {
+	var list []ghostbus.Report
+	var err error
+	var cursorOf func(ghostbus.Report) string
+	switch r.URL.Query().Get("order") {
+	case "", "asc":
+		after, cursorErr := idCursor(r)
+		if cursorErr != nil {
+			return nil, cursorErr
+		}
+		list, err = h.deps.GhostBus.ListForExportPage(r.Context(), regionID, window, after, limit+1)
+		cursorOf = func(rep ghostbus.Report) string { return strconv.FormatInt(rep.ID, 10) }
+	case "desc":
+		created, id, cursorErr := parseCreatedCursor(r.URL.Query().Get("cursor"))
+		if cursorErr != nil {
+			return nil, cursorErr
+		}
+		cursor := ghostbus.ReportCursor{CreatedAtUnix: created, ID: id}
+		list, err = h.deps.GhostBus.ListRecentPage(r.Context(), regionID, window, cursor, limit+1)
+		cursorOf = func(rep ghostbus.Report) string { return formatCreatedCursor(rep.CreatedAt.Unix(), rep.ID) }
+	default:
+		return nil, errGhostBusReportOrder
+	}
+	if err != nil {
+		return nil, err
+	}
+	return trimPage(w, list, limit, cursorOf), nil
 }
 
 // csv handles GET /api/admin/v1/regions/{regionId}/ghost_bus_reports.csv.

@@ -2096,6 +2096,10 @@ func (failingGhostBus) ListForExportPage(context.Context, int64, ghostbus.Export
 func (failingGhostBus) TripReportCounts(context.Context, int64, ghostbus.ExportWindow) (map[ghostbus.TripKey]int, error) {
 	return nil, errStoreBroken
 }
+
+func (failingGhostBus) ListRecentPage(context.Context, int64, ghostbus.ExportWindow, ghostbus.ReportCursor, int) ([]ghostbus.Report, error) {
+	return nil, errStoreBroken
+}
 func (failingGhostBus) GetByPublicID(context.Context, int64, string) (ghostbus.Report, error) {
 	return ghostbus.Report{}, errStoreBroken
 }

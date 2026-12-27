@@ -77,21 +77,29 @@ func idCursor(r *http.Request) (int64, error) {
 // responseCursor reads ?cursor= as "<created_at unix>.<id>" (survey
 // responses, which are ordered by creation time then id).
 func responseCursor(r *http.Request) (surveys.ResponseCursor, error) {
-	raw := r.URL.Query().Get("cursor")
+	created, id, err := parseCreatedCursor(r.URL.Query().Get("cursor"))
+	return surveys.ResponseCursor{CreatedAtUnix: created, ID: id}, err
+}
+
+func formatResponseCursor(c surveys.ResponseCursor) string {
+	return formatCreatedCursor(c.CreatedAtUnix, c.ID)
+}
+
+func parseCreatedCursor(raw string) (int64, int64, error) {
 	if raw == "" {
-		return surveys.ResponseCursor{}, nil
+		return 0, 0, nil
 	}
 	created, id, ok := strings.Cut(raw, ".")
 	c, err1 := strconv.ParseInt(created, 10, 64)
 	n, err2 := strconv.ParseInt(id, 10, 64)
 	if !ok || err1 != nil || err2 != nil || c < 0 || n < 0 {
-		return surveys.ResponseCursor{}, errBadPaging
+		return 0, 0, errBadPaging
 	}
-	return surveys.ResponseCursor{CreatedAtUnix: c, ID: n}, nil
+	return c, n, nil
 }
 
-func formatResponseCursor(c surveys.ResponseCursor) string {
-	return strconv.FormatInt(c.CreatedAtUnix, 10) + "." + strconv.FormatInt(c.ID, 10)
+func formatCreatedCursor(created, id int64) string {
+	return strconv.FormatInt(created, 10) + "." + strconv.FormatInt(id, 10)
 }
 
 // trimPage cuts a page fetched with limit+1 rows back to limit and, when
