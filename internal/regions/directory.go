@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -75,6 +76,15 @@ type Client struct {
 	opts   ClientOptions
 	http   *http.Client
 	logger *slog.Logger
+
+	lastVerified atomic.Pointer[directorySnapshot]
+}
+
+// directorySnapshot pairs the ETag with the validated response body. Decode
+// the body again on 304 so callers cannot mutate shared Region values.
+type directorySnapshot struct {
+	etag string
+	body []byte
 }
 
 // NewClient builds a Client for the directory document at url. If
@@ -141,7 +151,7 @@ func (b *directoryBound) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Fetch downloads and parses the directory document, returning the entries
+// Fetch downloads or revalidates the directory document, returning the entries
 // that pass validation. An individual malformed entry is skipped rather than
 // failing the whole fetch, so one bad row from upstream cannot block a
 // refresh that would otherwise succeed. Fetch never mutates any store; that
@@ -152,12 +162,19 @@ func (c *Client) Fetch(ctx context.Context) ([]Region, error) {
 		return nil, fmt.Errorf("regions: build request for %s: %w", c.url, err)
 	}
 
+	cached := c.lastVerified.Load()
+	if cached != nil {
+		req.Header.Set("If-None-Match", cached.etag)
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("regions: fetch %s: %w", c.url, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	if resp.StatusCode == http.StatusNotModified && cached != nil {
+		return c.decode(ctx, cached.body)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("regions: fetch %s: unexpected status %d", c.url, resp.StatusCode)
 	}
@@ -174,6 +191,19 @@ func (c *Client) Fetch(ctx context.Context) ([]Region, error) {
 		return nil, fmt.Errorf("regions: response from %s exceeds %d bytes: %w", c.url, c.opts.MaxBytes, ErrResponseTooLarge)
 	}
 
+	entries, err := c.decode(ctx, body)
+	if err != nil {
+		return nil, err
+	}
+	if etag := resp.Header.Get("ETag"); etag != "" {
+		c.lastVerified.Store(&directorySnapshot{etag: etag, body: body})
+	} else {
+		c.lastVerified.Store(nil)
+	}
+	return entries, nil
+}
+
+func (c *Client) decode(ctx context.Context, body []byte) ([]Region, error) {
 	var doc directoryResponse
 	if err := json.Unmarshal(body, &doc); err != nil {
 		return nil, fmt.Errorf("regions: decode response from %s: %w", c.url, err)
