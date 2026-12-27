@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/OneBusAway/sidecar/internal/ghostbus"
 )
@@ -86,21 +85,20 @@ func toGhostBusReportJSON(r ghostbus.Report) ghostBusReportJSON {
 	return out
 }
 
-// parseSinceQuery reads ?since=RFC3339 as epoch seconds. Absent is 0, which
-// ListForExport reads as "everything". An explicit UTC offset is required:
-// interpreting a naive datetime in the server's local zone is exactly the
-// machine-local dependence this repo bans everywhere else, and here it would
-// silently shift an agency's export window.
+// parseSinceQuery reads the existing lower-bound-only report filter.
 func parseSinceQuery(r *http.Request) (int64, error) {
-	raw := r.URL.Query().Get("since")
-	if raw == "" {
-		return 0, nil
+	window, err := ghostbus.ParseExportWindow(r.URL.Query().Get("since"), "")
+	return window.Since, err
+}
+
+func parseGhostBusExportWindow(r *http.Request) (ghostbus.ExportWindow, error) {
+	query := r.URL.Query()
+	before := query.Get("before")
+	if before == "" {
+		since, err := parseSinceQuery(r)
+		return ghostbus.ExportWindow{Since: since}, err
 	}
-	t, err := time.Parse(time.RFC3339, raw)
-	if err != nil {
-		return 0, fmt.Errorf("since must be RFC 3339 with an explicit UTC offset: %w", err)
-	}
-	return ghostbus.ExportSinceSecond(t), nil
+	return ghostbus.ParseExportWindow(query.Get("since"), before)
 }
 
 // adminGhostBusHandler serves the read-only ghost bus report endpoints
@@ -119,7 +117,7 @@ func (h *adminGhostBusHandler) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	since, err := parseSinceQuery(r)
+	window, err := parseGhostBusExportWindow(r)
 	if err != nil {
 		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
 		return
@@ -134,7 +132,7 @@ func (h *adminGhostBusHandler) list(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
 		return
 	}
-	list, err := h.deps.GhostBus.ListForExportPage(r.Context(), region.ID, since, after, limit+1)
+	list, err := h.deps.GhostBus.ListForExportPage(r.Context(), region.ID, window, after, limit+1)
 	if err != nil {
 		serverErrorJSON(r.Context(), w, h.deps.Logger, "list ghost bus reports", err)
 		return
@@ -157,7 +155,7 @@ func (h *adminGhostBusHandler) csv(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	since, err := parseSinceQuery(r)
+	window, err := parseGhostBusExportWindow(r)
 	if err != nil {
 		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
 		return
@@ -169,7 +167,7 @@ func (h *adminGhostBusHandler) csv(w http.ResponseWriter, r *http.Request) {
 	pageSize := h.deps.adminListCap()
 	var headersSent bool
 	var wroteError bool
-	err = h.deps.GhostBus.ExportSnapshot(r.Context(), region.ID, since, func(counts map[ghostbus.TripKey]int, nextPage func(int64, int) ([]ghostbus.Report, error)) error {
+	err = h.deps.GhostBus.ExportWindowSnapshot(r.Context(), region.ID, window, func(counts map[ghostbus.TripKey]int, nextPage func(int64, int) ([]ghostbus.Report, error)) error {
 		first, pageErr := nextPage(0, pageSize)
 		if pageErr != nil {
 			serverErrorJSON(r.Context(), w, h.deps.Logger, "list ghost bus reports", pageErr)

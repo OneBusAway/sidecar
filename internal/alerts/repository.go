@@ -91,6 +91,9 @@ type ListFilter struct {
 // Repository stores alerts. Implementations must be safe for concurrent use.
 type Repository interface {
 	Create(ctx context.Context, in NewAlert, now time.Time) (Alert, error)
+	// CopyAsDraft copies alert content and its current translations inside
+	// one region. It resets the schedule and starts unpublished.
+	CopyAsDraft(ctx context.Context, regionID, alertID int64, now time.Time) (Alert, error)
 	Get(ctx context.Context, id int64) (Alert, error)
 	Update(ctx context.Context, id int64, p Patch, now time.Time) (Alert, error)
 	SetPublished(ctx context.Context, id int64, published bool, now time.Time) error

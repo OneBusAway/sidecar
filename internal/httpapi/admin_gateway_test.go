@@ -2,13 +2,51 @@ package httpapi
 
 import (
 	"context"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/OneBusAway/sidecar/internal/gateway"
 )
+
+type gatewayStatsTransport struct{ queueUsage string }
+
+func (g gatewayStatsTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	body := ""
+	if req.URL.Path == "/api/stat/app" {
+		body = `{"version":"v1.22.0","busy_workers":2,
+			"ios":{"push_success":80,"push_error":2},
+			"android":{"push_success":65,"push_error":3}` + g.queueUsage + `}`
+	}
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+func TestAdminGateway_QueueUsageRequiresReportedMetric(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, queueUsage string
+		want             any
+	}{
+		{name: "absent from pinned gorush", want: nil},
+		{name: "reported zero", queueUsage: `,"queue_usage":0`, want: float64(0)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFullAdminFixture(t)
+			client := &http.Client{Transport: gatewayStatsTransport{queueUsage: tc.queueUsage}}
+			prober := gateway.NewProber("http://gorush.example", client, f.store.Gateway(), func() time.Time { return testNow }, slog.New(slog.DiscardHandler))
+			prober.RunOnce(context.Background())
+			got := object(t, f.do(http.MethodGet, "/api/admin/v1/gateway", ""), http.StatusOK)
+			if got["queue_usage"] != tc.want || got["busy_workers"] != float64(2) || got["up"] != true {
+				t.Errorf("gateway = %v, want queue_usage %v, busy_workers 2 and up true", got, tc.want)
+			}
+		})
+	}
+}
 
 func (f *adminFixture) seedProbe(t *testing.T, p gateway.Probe) {
 	t.Helper()
@@ -30,7 +68,8 @@ func TestAdminGateway_Health(t *testing.T) {
 		}
 	}
 
-	stats := gateway.Stats{BusyWorkers: 2, QueueUsage: 7, IOSSuccess: 80, IOSError: 2, AndroidSuccess: 65, AndroidError: 3}
+	queueUsage := int64(7)
+	stats := gateway.Stats{BusyWorkers: 2, QueueUsage: &queueUsage, IOSSuccess: 80, IOSError: 2, AndroidSuccess: 65, AndroidError: 3}
 	f.seedProbe(t, gateway.Probe{CheckedAt: testNow.Add(-30 * time.Hour), Up: false}) // outside the day
 	f.seedProbe(t, gateway.Probe{CheckedAt: testNow.Add(-2 * time.Hour), Up: false})
 	f.seedProbe(t, gateway.Probe{CheckedAt: testNow.Add(-time.Hour), Up: true})
@@ -100,6 +139,7 @@ func TestAdminGateway_AvailabilityHistoryValidatesWindow(t *testing.T) {
 	for _, query := range []string{
 		"since=2026-08-11T11:00:00",
 		"since=" + instantParam(testNow.Add(-49*time.Hour)),
+		"since=" + instantParam(testNow.Add(-100*time.Hour)) + "&until=" + instantParam(testNow.Add(-60*time.Hour)),
 		"until=" + instantParam(testNow.Add(time.Second)),
 		"step_seconds=59",
 	} {

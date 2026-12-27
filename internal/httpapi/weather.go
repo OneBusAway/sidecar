@@ -1,8 +1,13 @@
 package httpapi
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/OneBusAway/sidecar/internal/weather"
@@ -71,7 +76,7 @@ func (h *weatherHandler) forecast(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, h.deps.Logger, http.StatusOK, forecastJSON{
+	body, err := json.Marshal(forecastJSON{
 		Latitude:         region.Centroid.Lat,
 		Longitude:        region.Centroid.Lon,
 		RegionIdentifier: region.ID,
@@ -82,6 +87,23 @@ func (h *weatherHandler) forecast(w http.ResponseWriter, r *http.Request) {
 		CurrentForecast:  snap.Current,
 		HourlyForecast:   snap.Hourly,
 	})
+	if err != nil {
+		h.deps.Logger.ErrorContext(ctx, "httpapi: encode weather response", "region_id", region.ID, "err", err)
+		h.writeUnavailable(w)
+		return
+	}
+	body = append(body, '\n')
+
+	// The validator describes the complete client response, including the
+	// uncached region metadata. It remains valid through content encoding.
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "private, no-cache")
+	w.Header().Set("ETag", fmt.Sprintf(`W/"%x"`, sha256.Sum256(body)))
+	if tags := r.Header.Values("If-None-Match"); len(tags) > 1 {
+		r = r.Clone(ctx)
+		r.Header.Set("If-None-Match", strings.Join(tags, ", "))
+	}
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
 }
 
 // writeUnavailable is the 403 contract. The body is ignored by clients; an

@@ -73,10 +73,10 @@ func Normalize(raw string) (string, bool) {
 // Unexported: nothing outside this package's own tests calls it. Search is
 // the only real caller, and it needs the truncation flag filter alone
 // carries.
-func filter(fleet []obaapi.Vehicle, q string) ([]Match, bool) {
+func filter(fleet []obaapi.Vehicle, q, agencyID string) ([]Match, bool) {
 	out := make([]Match, 0, 16)
 	for _, v := range fleet {
-		if !strings.Contains(v.VehicleID, q) {
+		if (agencyID != "" && v.AgencyID != agencyID) || !strings.Contains(v.VehicleID, q) {
 			continue
 		}
 		if len(out) == MaxResults {
@@ -108,24 +108,35 @@ func NewService(oba obaapi.Client, fleet *cache.Cache[[]obaapi.Vehicle], result 
 	return &Service{oba: oba, fleet: fleet, result: result, logger: logger}
 }
 
+// CacheStats reports the process-local fleet and filtered-query caches.
+func (s *Service) CacheStats() (fleet, search cache.Stats) {
+	return s.fleet.Stats(), s.result.Stats()
+}
+
 // fleetCacheKey includes the upstream config so a rotated key or new base URL misses the cache.
 func fleetCacheKey(region regions.Region) string {
 	sum := sha256.Sum256([]byte(region.OBABaseURL + "\x00" + region.OBAAPIKey))
 	return strconv.FormatInt(region.ID, 10) + "|" + hex.EncodeToString(sum[:8])
 }
 
-// Search returns the matches for rawQuery in region. A query that fails
-// Normalize returns an empty slice and no error, without any upstream call.
-func (s *Service) Search(ctx context.Context, region regions.Region, rawQuery string) ([]Match, error) {
+// Search returns the matches for rawQuery in region, optionally limited to
+// one exact agency id. A query that fails Normalize returns an empty slice
+// and no error, without any upstream call.
+func (s *Service) Search(ctx context.Context, region regions.Region, rawQuery, agencyID string) ([]Match, error) {
 	q, ok := Normalize(rawQuery)
 	if !ok {
 		return []Match{}, nil
 	}
 
-	// Formatted once and shared by both cache keys: this runs on every
-	// search, and the endpoint is called per keystroke.
 	regionKey := fleetCacheKey(region)
-	return s.result.Get(ctx, regionKey+"|"+q, func(ctx context.Context) ([]Match, error) {
+	// Keep filtered result entries separate without expanding the fleet
+	// cache or putting a long caller-supplied agency id in a cache key.
+	agencyKey := ""
+	if agencyID != "" {
+		sum := sha256.Sum256([]byte(agencyID))
+		agencyKey = hex.EncodeToString(sum[:])
+	}
+	return s.result.Get(ctx, regionKey+"|"+agencyKey+"|"+q, func(ctx context.Context) ([]Match, error) {
 		fleet, err := s.fleet.Get(ctx, regionKey,
 			func(ctx context.Context) ([]obaapi.Vehicle, error) {
 				return s.oba.Fleet(ctx, region)
@@ -133,7 +144,7 @@ func (s *Service) Search(ctx context.Context, region regions.Region, rawQuery st
 		if err != nil {
 			return nil, fmt.Errorf("vehicles: fleet for region %d: %w", region.ID, err)
 		}
-		matches, truncated := filter(fleet, q)
+		matches, truncated := filter(fleet, q, agencyID)
 		if truncated {
 			s.logger.Warn("vehicles: results truncated",
 				"region_id", region.ID, "cap", MaxResults)

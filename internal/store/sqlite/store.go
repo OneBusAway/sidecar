@@ -16,7 +16,9 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -107,6 +109,42 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("sqlite: open %s: %w", path, err)
 	}
 	return &Store{db: db, q: gen.New(db), logger: slog.Default()}, nil
+}
+
+// OpenReadOnly connects to an existing database without creating it, changing
+// permissions or running migrations.
+func OpenReadOnly(path string) (*Store, error) {
+	uri, err := readOnlyDatabaseURL(path)
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", uri)
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: open %s read-only: %w", path, err)
+	}
+	return &Store{db: db, q: gen.New(db), logger: slog.Default()}, nil
+}
+
+func readOnlyDatabaseURL(path string) (string, error) {
+	var uri url.URL
+	if strings.HasPrefix(path, "file:") {
+		parsed, err := url.Parse(path)
+		if err != nil {
+			return "", fmt.Errorf("sqlite: parse database path: %w", err)
+		}
+		uri = *parsed
+	} else {
+		absolute, err := filepath.Abs(path)
+		if err != nil {
+			return "", fmt.Errorf("sqlite: resolve database path: %w", err)
+		}
+		uri = url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(absolute), "/")}
+	}
+	query := uri.Query()
+	query.Set("mode", "ro")
+	query.Set("_pragma", "busy_timeout(5000)")
+	uri.RawQuery = query.Encode()
+	return uri.String(), nil
 }
 
 // dbFileMode is the mode of the database and its -wal and -shm files: they
@@ -630,6 +668,44 @@ func (r *alertRepo) Create(ctx context.Context, in alerts.NewAlert, now time.Tim
 		return alerts.Alert{}, fmt.Errorf("sqlite: create alert: %w", err)
 	}
 	return alertFromRow(row), nil
+}
+
+func (r *alertRepo) CopyAsDraft(ctx context.Context, regionID, alertID int64, now time.Time) (alerts.Alert, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return alerts.Alert{}, fmt.Errorf("sqlite: copy alert %d: begin tx: %w", alertID, err)
+	}
+	//nolint:errcheck // rollback after a successful commit is a documented no-op; the error is expected and safe to ignore
+	defer func() { _ = tx.Rollback() }()
+	drafts := alertRepo{q: r.q.WithTx(tx)}
+	source, err := drafts.Get(ctx, alertID)
+	if err != nil {
+		return alerts.Alert{}, err
+	}
+	if source.RegionID != regionID {
+		return alerts.Alert{}, alerts.ErrNotFound
+	}
+	draft, err := drafts.Create(ctx, alerts.NewAlert{
+		RegionID: source.RegionID, AgencyID: source.AgencyID, HeaderText: source.HeaderText,
+		DescriptionText: source.DescriptionText, URL: source.URL, Cause: source.Cause,
+		Effect: source.Effect, Severity: source.Severity, StartTime: now, IsTest: source.IsTest,
+	}, now)
+	if err != nil {
+		return alerts.Alert{}, err
+	}
+	for _, translation := range source.Translations {
+		if source.TranslationStale(translation) {
+			continue
+		}
+		if err := drafts.UpsertTranslation(ctx, draft.ID, translation, now); err != nil {
+			return alerts.Alert{}, err
+		}
+		draft.Translations = append(draft.Translations, translation)
+	}
+	if err := tx.Commit(); err != nil {
+		return alerts.Alert{}, fmt.Errorf("sqlite: copy alert %d: commit: %w", alertID, err)
+	}
+	return draft, nil
 }
 
 func (r *alertRepo) Get(ctx context.Context, id int64) (alerts.Alert, error) {

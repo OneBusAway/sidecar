@@ -112,8 +112,8 @@ func gatewayHistoryWindow(r *http.Request, now time.Time) (since, until time.Tim
 		return since, until, errors.New("until must be at or before the current time")
 	case !since.Before(until):
 		return since, until, errors.New("since must be before until")
-	case until.Sub(since) > gateway.Retention:
-		return since, until, errors.New("gateway history may span at most 48 hours")
+	case since.Before(now.Add(-gateway.Retention)):
+		return since, until, errors.New("since must be within the last 48 hours")
 	}
 	return since, until, nil
 }
@@ -169,8 +169,7 @@ func fillLiveProbe(out *gatewayJSON, probe gateway.Probe) {
 	isUp := probe.Up
 	out.Up = &isUp
 	if s := probe.Stats; s != nil {
-		busy, queue := s.BusyWorkers, s.QueueUsage
-		out.BusyWorkers, out.QueueUsage = &busy, &queue
+		out.BusyWorkers, out.QueueUsage = &s.BusyWorkers, s.QueueUsage
 		out.Totals = &gatewayTotalsJSON{
 			IOSSuccess: s.IOSSuccess, IOSError: s.IOSError,
 			AndroidSuccess: s.AndroidSuccess, AndroidError: s.AndroidError,

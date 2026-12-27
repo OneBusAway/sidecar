@@ -95,38 +95,7 @@ func (s *Scheduler) CheckAll(ctx context.Context) {
 		s.forgetFiredNotIn(pending)
 	}
 
-	// One region fetch per region per cycle, not per alarm. The failure is
-	// cached alongside the region: check has to tell "this region is gone"
-	// (reap the alarm) apart from "the store hiccuped" (leave it alone), so
-	// a nil region on its own is not enough information.
-	regionCache := make(map[int64]regionLookup)
-	var mu sync.Mutex
-	regionFor := func(id int64) regionLookup {
-		if ctx.Err() != nil {
-			return regionLookup{err: ctx.Err()}
-		}
-		mu.Lock()
-		r, ok := regionCache[id]
-		mu.Unlock()
-		if ok {
-			return r
-		}
-		// Fetched with the lock released: checkConcurrency goroutines share
-		// this cache, and holding mu across the store round trip would make
-		// the first touch of two different regions serialize on the database
-		// instead of overlapping. A simultaneous first touch of the same
-		// region can now fetch twice, which is far cheaper than serializing
-		// every miss -- and both writers store the same value.
-		region, err := s.Regions.Get(ctx, id)
-		resolved := regionLookup{err: err}
-		if err == nil {
-			resolved.region = &region
-		}
-		mu.Lock()
-		regionCache[id] = resolved
-		mu.Unlock()
-		return resolved
-	}
+	regionFor := regions.SweepLookup(ctx, s.Regions)
 
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(checkConcurrency)
@@ -136,7 +105,8 @@ func (s *Scheduler) CheckAll(ctx context.Context) {
 				//nolint:nilerr // cancellation short-circuits queued items; nothing to propagate, not a failure
 				return nil
 			}
-			s.check(gctx, alarm, regionFor(alarm.RegionID))
+			region, regionErr := regionFor(alarm.RegionID)
+			s.check(gctx, alarm, region, regionErr)
 			return nil
 		})
 	}
@@ -148,17 +118,7 @@ func (s *Scheduler) CheckAll(ctx context.Context) {
 	s.Logger.Info("alarms: cycle", "alarms", len(pending), "ms", s.Now().Sub(started).Milliseconds())
 }
 
-// regionLookup is one cycle's cached resolution of a region: the region if
-// it resolved, or the error that stopped it. The error is kept because the
-// two failure directions are not the same fact -- a region that is gone
-// dooms its alarms, a store that is briefly unavailable says nothing about
-// them.
-type regionLookup struct {
-	region *regions.Region
-	err    error
-}
-
-func (s *Scheduler) check(ctx context.Context, alarm Alarm, lookup regionLookup) {
+func (s *Scheduler) check(ctx context.Context, alarm Alarm, region regions.Region, regionErr error) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -178,13 +138,13 @@ func (s *Scheduler) check(ctx context.Context, alarm Alarm, lookup regionLookup)
 		s.Logger.Info("alarms: deleted over-age alarm", "region_id", alarm.RegionID, "alarm_id", alarm.ID)
 		return
 	}
-	if lookup.region == nil {
-		if !errors.Is(lookup.err, regions.ErrNotFound) {
+	if regionErr != nil {
+		if !errors.Is(regionErr, regions.ErrNotFound) {
 			// A transient store failure is a fact about the database, not
 			// about this alarm. Counting it would let one bad minute of
 			// SQLite reap every pending alarm in the deployment three
 			// cycles later; same rule as the OBA transient branch below.
-			s.Logger.Warn("alarms: resolve region", "region_id", alarm.RegionID, "err", lookup.err)
+			s.Logger.Warn("alarms: resolve region", "region_id", alarm.RegionID, "err", regionErr)
 			return
 		}
 		// An alarm whose region vanished can never resolve; let the streak
@@ -202,8 +162,7 @@ func (s *Scheduler) check(ctx context.Context, alarm Alarm, lookup regionLookup)
 		s.countFailure(ctx, alarm)
 		return
 	}
-	region := lookup.region
-	dep, err := s.OBA.ArrivalAndDeparture(ctx, *region, obaapi.DepartureQuery{
+	dep, err := s.OBA.ArrivalAndDeparture(ctx, region, obaapi.DepartureQuery{
 		StopID: alarm.StopID, TripID: alarm.TripID, ServiceDate: alarm.ServiceDate,
 		VehicleID: alarm.VehicleID, StopSequence: alarm.StopSequence,
 	})
@@ -227,6 +186,11 @@ func (s *Scheduler) check(ctx context.Context, alarm Alarm, lookup regionLookup)
 		return
 	}
 
+	if dep.BoardingDisabled {
+		// A drop-off-only or skipped departure cannot carry this rider.
+		s.countFailure(ctx, alarm)
+		return
+	}
 	departureMs := dep.ScheduledDepartureTime
 	if dep.Predicted && dep.PredictedDepartureTime > 0 {
 		departureMs = dep.PredictedDepartureTime
@@ -296,9 +260,10 @@ func (s *Scheduler) check(ctx context.Context, alarm Alarm, lookup regionLookup)
 // recorded as failed with its reason. The returned error is exactly the
 // send's; recording only ever enqueues (deliveries.Recorder).
 func (s *Scheduler) send(ctx context.Context, alarm Alarm, n push.Notification) error {
+	platform := deliveries.PlatformFor(alarm.OperatingSystem)
 	attempt := s.Deliveries.Begin(deliveries.Delivery{
 		RegionID: alarm.RegionID, Kind: deliveries.KindAlarm,
-		Platform:    deliveries.PlatformFor(alarm.OperatingSystem),
+		Platform: platform, APNSEnvironment: s.Deliveries.APNSEnvironmentFor(platform, n.Sandbox),
 		TokenSuffix: deliveries.TokenSuffix(alarm.UserPushID),
 	})
 	n.NotifID = attempt.NotifID()

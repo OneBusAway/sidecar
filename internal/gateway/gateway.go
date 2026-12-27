@@ -36,11 +36,11 @@ const probeTimeout = 5 * time.Second
 // maxStatsBody caps how much of /api/stat/app is read.
 const maxStatsBody = 64 << 10
 
-// Stats is what gorush's /api/stat/app reported. QueueUsage is zero on a
+// Stats is what gorush's /api/stat/app reported. QueueUsage is nil on a
 // gorush that does not report it.
 type Stats struct {
 	BusyWorkers    int64
-	QueueUsage     int64
+	QueueUsage     *int64
 	IOSSuccess     int64
 	IOSError       int64
 	AndroidSuccess int64
@@ -148,8 +148,8 @@ func (p *Prober) healthy(ctx context.Context) bool {
 
 // appStats is the subset of gorush's /api/stat/app this package reads.
 type appStats struct {
-	BusyWorkers int64 `json:"busy_workers"`
-	QueueUsage  int64 `json:"queue_usage"`
+	BusyWorkers int64  `json:"busy_workers"`
+	QueueUsage  *int64 `json:"queue_usage"`
 	IOS         struct {
 		PushSuccess int64 `json:"push_success"`
 		PushError   int64 `json:"push_error"`
