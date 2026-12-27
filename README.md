@@ -1479,7 +1479,10 @@ when the difference exceeds `--max-lag`, no position is available, or a
 read fails. `--config` defaults to `/etc/litestream.yml` and `--timeout`
 defaults to 20 seconds. It runs `/usr/local/bin/litestream` from the Sidecar
 image. Pass `--litestream` with an absolute executable path for another
-installation.
+installation. Use `--format json` for scripts. It writes one object with
+`healthy`, `max_lag`, `local_txid`, `replica_txid` and `lag`, with null
+positions and lag when a read fails. The command keeps the same exit status
+and continues to print its diagnostic to standard error on failure.
 
 Replication lag monitoring checks that Litestream is uploading recent
 transactions; it does not prove that backups are fully recoverable and does

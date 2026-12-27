@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -81,7 +83,8 @@ esac
 			}
 			dbPath := filepath.Join(t.TempDir(), "sidecar.db")
 			var stdout, stderr bytes.Buffer
-			err := run(strings.NewReader(""), &stdout, &stderr, []string{"--db", dbPath, "backup", "check", "--litestream", executable})
+			args := []string{"--db", dbPath, "backup", "check", "--litestream", executable}
+			err := run(strings.NewReader(""), &stdout, &stderr, args)
 			if tc.wantError == "" && err != nil || tc.wantError != "" && (err == nil || !strings.Contains(err.Error(), tc.wantError)) {
 				t.Errorf("backup check returned %v, want %q", err, tc.wantError)
 			}
@@ -90,6 +93,33 @@ esac
 			}
 			if err != nil && strings.Contains(err.Error(), "internal command details") {
 				t.Errorf("backup check included subprocess diagnostics: %v", err)
+			}
+			stdout.Reset()
+			jsonErr := run(strings.NewReader(""), &stdout, &stderr, append(args, "--format", "json"))
+			if fmt.Sprint(jsonErr) != fmt.Sprint(err) {
+				t.Errorf("JSON run returned %v, want the text run's result %v", jsonErr, err)
+			}
+			var result struct {
+				Healthy     bool    `json:"healthy"`
+				MaxLag      uint64  `json:"max_lag"`
+				LocalTXID   *string `json:"local_txid"`
+				ReplicaTXID *string `json:"replica_txid"`
+				Lag         *uint64 `json:"lag"`
+			}
+			if decodeErr := json.Unmarshal(stdout.Bytes(), &result); decodeErr != nil {
+				t.Fatalf("decode JSON output %q: %v", stdout.String(), decodeErr)
+			}
+			if result.Healthy != (tc.wantError == "") || result.MaxLag != 5 {
+				t.Errorf("health status = %t and max lag = %d", result.Healthy, result.MaxLag)
+			}
+			if tc.wantOutput == "" {
+				if result.LocalTXID != nil || result.ReplicaTXID != nil || result.Lag != nil {
+					t.Errorf("read failure produced positions: %s", stdout.String())
+				}
+			} else if result.LocalTXID == nil || result.ReplicaTXID == nil || result.Lag == nil {
+				t.Errorf("JSON is missing position fields: %s", stdout.String())
+			} else if got := fmt.Sprintf("local_txid=%s replica_txid=%s lag=%d", *result.LocalTXID, *result.ReplicaTXID, *result.Lag); got != tc.wantOutput {
+				t.Errorf("JSON positions = %q, want %q", got, tc.wantOutput)
 			}
 			if _, statErr := os.Stat(dbPath); !errors.Is(statErr, os.ErrNotExist) {
 				t.Errorf("read-only check created the database, stat returned %v", statErr)
