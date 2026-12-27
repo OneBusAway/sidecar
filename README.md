@@ -260,7 +260,7 @@ responses are read-only, reachable through the survey's own routes above.
 Add `?view=coverage` to the survey response list for a report with submission
 totals plus `answered` and
 `unanswered` for each current `question_id`, in question order.
-Answers consisting only of spaces, tabs or newlines count as unanswered.
+Answers consisting only of Unicode whitespace count as unanswered.
 The report exposes counts without answer text, rider identifiers or locations.
 Ghost bus reports are read-only -- reports are rider-submitted, so there is
 no admin write route -- gated on `Deps.GhostBus` (feature

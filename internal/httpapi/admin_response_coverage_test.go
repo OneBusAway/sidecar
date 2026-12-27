@@ -66,11 +66,11 @@ func seedSurveyCoverage(t *testing.T, f *adminFixture, regionID int64) surveys.S
 	answerSets := [][]surveys.Answer{
 		{
 			{QuestionID: survey.Questions[0].ID, Answer: "Private rider answer"},
-			{QuestionID: second, Answer: "Private follow-up"},
+			{QuestionID: second, Answer: "\u3000乗り換えなし\u00a0"},
 		},
 		{
 			{QuestionID: survey.Questions[0].ID, Answer: "Another answer"},
-			{QuestionID: second, Answer: " \t\r\n "},
+			{QuestionID: second, Answer: " \t\r\n\u00a0\u3000 "},
 			{QuestionID: 9999, Answer: "Answer from an old question"},
 		},
 		{},

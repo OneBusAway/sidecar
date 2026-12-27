@@ -155,7 +155,10 @@ WITH answered AS (
     ON q.id = CAST(json_extract(answer.value, '$.question_id') AS INTEGER)
    AND q.survey_id = r.survey_id
   WHERE r.survey_id = sqlc.arg(survey_id)
-    AND length(trim(CAST(json_extract(answer.value, '$.answer') AS TEXT), char(9, 10, 13, 32))) > 0
+    -- Match strings.TrimSpace's Unicode White_Space set (migration 00017).
+    AND length(trim(CAST(json_extract(answer.value, '$.answer') AS TEXT),
+      char(9, 10, 11, 12, 13, 32, 133, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202,
+           8232, 8233, 8239, 8287, 12288))) > 0
   GROUP BY q.id
 )
 SELECT q.id AS question_id, CAST(COALESCE(answered.responses, 0) AS INTEGER) AS answered
