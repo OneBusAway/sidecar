@@ -64,7 +64,8 @@ func NewUpdater(repo Repository, regionRepo regions.Repository, oba ArrivalsSour
 }
 
 func (u *Updater) newStopCache() *cache.Cache[[]obaapi.StopArrival] {
-	return cache.New[[]obaapi.StopArrival](StopCacheTTL, stopCacheEntries, StopFetchBudget, u.Now)
+	return cache.New[[]obaapi.StopArrival](StopCacheTTL, stopCacheEntries, StopFetchBudget, u.Now).
+		RememberFailures(StopCacheTTL)
 }
 
 // CheckAll runs one cycle over every subscription. Exported so tests and
@@ -223,8 +224,8 @@ func (u *Updater) send(ctx context.Context, la LiveActivity, kind deliveries.Kin
 	return err
 }
 
-// fetch shares one upstream call per (region, stop) per StopCacheTTL across
-// every subscription on that stop (spec §6.3 cost control).
+// fetch shares one upstream result per (region, stop) per StopCacheTTL,
+// including a failure, across subscriptions in this sweep (§6.3).
 func (u *Updater) fetch(ctx context.Context, region regions.Region, stopID string) ([]obaapi.StopArrival, error) {
 	key := fmt.Sprintf("%d/%s", region.ID, stopID)
 	return u.stops.Get(ctx, key, func(ctx context.Context) ([]obaapi.StopArrival, error) {
