@@ -537,6 +537,11 @@ func (c *client) ArrivalAndDeparture(ctx context.Context, region regions.Region,
 		// A 200 with an empty entry is the same "nothing here" as a 404.
 		return Departure{}, ErrNotFound
 	}
+	if entry.TripID != q.TripID {
+		// A different entry is an unusable upstream response. Leave the
+		// alarm pending so a later lookup can still find the requested trip.
+		return Departure{}, fmt.Errorf("obaapi: arrival-and-departure in region %d returned a different trip", region.ID)
+	}
 
 	return Departure{
 		RouteShortName:         routeShortNameFallback(resp.Data.References.Routes, entry.RouteID, entry.RouteShortName),
