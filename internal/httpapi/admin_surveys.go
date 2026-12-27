@@ -289,14 +289,22 @@ func (h *adminSurveysHandler) listSurveys(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
+	filter, err := parseSurveyCatalogFilter(r.URL.Query())
+	if err != nil {
+		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
+		return
+	}
 	list, err := h.deps.Surveys.ListSurveysWithCounts(r.Context(), region.ID)
 	if err != nil {
 		writeSurveyStoreError(r.Context(), w, h.deps.Logger, "list surveys", err)
 		return
 	}
+	now := h.deps.Now()
 	out := make([]adminSurveySummaryJSON, 0, len(list))
 	for _, it := range list {
-		out = append(out, toAdminSurveySummaryJSON(it.Survey, it.ResponseCount))
+		if filter.matches(it.Survey, now) {
+			out = append(out, toAdminSurveySummaryJSON(it.Survey, it.ResponseCount))
+		}
 	}
 	writeJSON(w, h.deps.Logger, http.StatusOK, out)
 }

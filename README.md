@@ -255,8 +255,13 @@ GET    /api/admin/v1/regions/{regionId}/api_keys                    region API k
 ```
 
 Studies and surveys are the CRUD family behind `sidecar-admin study`/`survey`
-below, gated on `Deps.Surveys` (feature `"surveys"`, covering both). Survey
-responses are read-only, reachable through the survey's own routes above.
+below, gated on `Deps.Surveys` (feature `"surveys"`, covering both). The
+survey list accepts `study_id` and `state` independently or together.
+Use `active` for an available survey inside its inclusive rider window,
+`scheduled` for an available survey whose window starts later, `ended` for
+an available survey whose window has passed, and `unavailable` for surveys
+whose availability flag is off, regardless of dates.
+Survey responses are read-only, reachable through the survey's own routes above.
 Add `?view=coverage` to the survey response list for a report with submission
 totals plus `answered` and
 `unanswered` for each current `question_id`, in question order.
