@@ -88,7 +88,7 @@ func studyList(ctx context.Context, stdout io.Writer, store *sqlite.Store, args 
 
 func runSurvey(ctx context.Context, stdin io.Reader, stdout io.Writer, store *sqlite.Store, now time.Time, args []string) error {
 	if len(args) == 0 {
-		return errors.New("survey requires a subcommand: create, list, show, edit, delete, responses")
+		return errors.New("survey requires a subcommand: create, list, show, copy, edit, delete, responses")
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
@@ -98,6 +98,8 @@ func runSurvey(ctx context.Context, stdin io.Reader, stdout io.Writer, store *sq
 		return surveyList(ctx, stdout, store, rest)
 	case "show":
 		return surveyShow(ctx, stdout, store, rest)
+	case "copy":
+		return surveyCopy(ctx, stdout, store, now, rest)
 	case "delete":
 		return surveyDelete(ctx, store, rest)
 	case "responses":

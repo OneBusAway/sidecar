@@ -611,10 +611,15 @@ sidecar-admin study   create    --region N --name S [--description S]
 sidecar-admin survey  create    --study N --file <path|->
                       list      --region N
                       show      <id>
+                      copy      <id> --name <draft name>
                       edit      <id> --file <path|-> [--dry-run]
                       delete    <id>
                       responses <id> [--format csv|jsonl]
 ```
+
+Use `survey copy <id> --name <draft name>` to reuse a survey's questions and
+targeting in the same study. The copy starts unavailable and unscheduled,
+with its own survey and question IDs and zero responses.
 
 `survey responses` writes rider-sourced cells (identifiers, question type/label,
 answer) with a leading apostrophe when the cell would otherwise open with a
