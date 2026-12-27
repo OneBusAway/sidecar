@@ -27,7 +27,7 @@ func WriteResponsesCSV(w io.Writer, survey Survey, responses []Response) error {
 // StreamResponsesCSV is WriteResponsesCSV for a survey too large to hold in
 // memory (SC-21): pages calls yield once per page of responses, in export
 // order. The writer is flushed after every page, so memory is one page.
-func StreamResponsesCSV(w io.Writer, _ Survey, pages func(yield func([]Response) error) error) error {
+func StreamResponsesCSV(w io.Writer, _ Survey, pages ResponsePages) error {
 	cw := csv.NewWriter(w)
 	if err := cw.Write([]string{"response_id", "user_identifier", "stop_identifier", "stop_latitude", "stop_longitude",
 		"created_at", "updated_at", "question_id", "question_type", "question_label", "answer"}); err != nil {

@@ -3,6 +3,8 @@ package httpapi
 import (
 	"fmt"
 	"net/http"
+	"net/url"
+	"strconv"
 
 	"github.com/OneBusAway/sidecar/internal/surveys"
 )
@@ -87,6 +89,20 @@ func (h *adminResponsesHandler) responsesCSV(w http.ResponseWriter, r *http.Requ
 	// failure up front is still a clean 500. All pages read inside one read
 	// snapshot and stream bounded memory (SC-21).
 	pageSize := h.deps.adminListCap()
+	redactionQuery, queryErr := url.ParseQuery(r.URL.RawQuery)
+	if queryErr != nil {
+		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, "invalid survey export query")
+		return
+	}
+	var omitRiderDetails bool
+	if values := redactionQuery["omit_rider_details"]; len(values) > 0 {
+		flag, parseErr := strconv.ParseBool(values[0])
+		if parseErr != nil || len(values) != 1 {
+			writeJSONError(w, h.deps.Logger, http.StatusBadRequest, "omit_rider_details must be one boolean value")
+			return
+		}
+		omitRiderDetails = flag
+	}
 	var headersSent bool
 	err := h.deps.Surveys.ExportResponsesSnapshot(r.Context(), s.ID, func(nextPage func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error {
 		first, pageErr := nextPage(surveys.ResponseCursor{}, pageSize)
@@ -95,7 +111,7 @@ func (h *adminResponsesHandler) responsesCSV(w http.ResponseWriter, r *http.Requ
 		}
 		writeCSVHeaders(w, fmt.Sprintf("survey-%d-responses.csv", s.ID))
 		headersSent = true
-		return surveys.StreamResponsesCSV(w, s, func(yield func([]surveys.Response) error) error {
+		pages := func(yield func([]surveys.Response) error) error {
 			page := first
 			for {
 				if yieldErr := yield(page); yieldErr != nil {
@@ -110,7 +126,11 @@ func (h *adminResponsesHandler) responsesCSV(w http.ResponseWriter, r *http.Requ
 				}
 				page = next
 			}
-		})
+		}
+		if omitRiderDetails {
+			pages = surveys.OmitRiderDetails(pages)
+		}
+		return surveys.StreamResponsesCSV(w, s, pages)
 	})
 	if err != nil {
 		if !headersSent {

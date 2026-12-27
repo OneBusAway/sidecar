@@ -337,6 +337,7 @@ func surveyResponses(ctx context.Context, stdout io.Writer, store *sqlite.Store,
 	const op = "survey responses"
 	fs := flag.NewFlagSet(op, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	omitRiderDetails := fs.Bool("omit-rider-details", false, "replace response IDs and omit device IDs and coordinates")
 	format := fs.String("format", "csv", "response export format: csv or jsonl")
 	id, err := parseIDAndFlags(op, "survey", fs, args)
 	if err != nil {
@@ -353,6 +354,9 @@ func surveyResponses(ctx context.Context, stdout io.Writer, store *sqlite.Store,
 	err = repo.ExportResponsesSnapshot(ctx, id, func(nextPage func(surveys.ResponseCursor, int) ([]surveys.Response, error)) error {
 		pages := func(yield func([]surveys.Response) error) error {
 			return exportPages(nextPage, surveys.CursorAfter, yield)
+		}
+		if *omitRiderDetails {
+			pages = surveys.OmitRiderDetails(pages)
 		}
 		if *format == "jsonl" {
 			return surveys.StreamResponsesJSONL(stdout, pages)

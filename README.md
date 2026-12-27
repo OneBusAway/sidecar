@@ -616,6 +616,13 @@ sidecar-admin survey  create    --study N --file <path|->
                       responses <id> [--format csv|jsonl]
 ```
 
+For a data extract without direct rider identifiers, use
+`--omit-rider-details` with either CLI format, or
+`?omit_rider_details=true` on the admin CSV endpoint. The export replaces
+the response identifiers with numbers local to that file and leaves the
+device identifier and coordinates empty. The stop identifier, timestamps,
+and answers are preserved.
+
 `survey responses` writes rider-sourced cells (identifiers, question type/label,
 answer) with a leading apostrophe when the cell would otherwise open with a
 spreadsheet formula character (`=`, `+`, `-`, `@`, a tab, or a carriage return, or
