@@ -34,6 +34,7 @@ func RunLiveActivityRepository(t *testing.T, newStore newLiveActivityStoreFunc) 
 	t.Run("UsageCountsForRegistrationCaps", func(t *testing.T) { testLAUsage(t, newStore) })
 	t.Run("UsageIgnoresExpiredRows", func(t *testing.T) { testLAUsageIgnoresExpired(t, newStore) })
 	t.Run("AdminSnapshotAndActiveList", func(t *testing.T) { testLAAdminSnapshot(t, newStore) })
+	t.Run("AdminSnapshotFilters", func(t *testing.T) { testLAAdminSnapshotFilters(t, newStore) })
 }
 
 // testLAAdminSnapshot pins the admin read: Snapshot counts one region's

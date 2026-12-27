@@ -2056,9 +2056,6 @@ func (failingGhostBus) ListForExport(context.Context, int64, ghostbus.ExportWind
 func (failingGhostBus) ListForExportPage(context.Context, int64, ghostbus.ExportWindow, int64, int) ([]ghostbus.Report, error) {
 	return nil, errStoreBroken
 }
-func (failingGhostBus) ExportSnapshot(context.Context, int64, int64, func(map[ghostbus.TripKey]int, func(int64, int) ([]ghostbus.Report, error)) error) error {
-	return errStoreBroken
-}
 func (failingGhostBus) GetByPublicID(context.Context, int64, string) (ghostbus.Report, error) {
 	return ghostbus.Report{}, errStoreBroken
 }

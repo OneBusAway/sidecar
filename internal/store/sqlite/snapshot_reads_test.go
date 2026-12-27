@@ -31,7 +31,7 @@ func seedSnapshotRegion(t *testing.T, repo regions.Repository, base time.Time) {
 	}
 }
 
-// TestGhostBusExportSnapshot_IgnoresConcurrentInserts proves ExportSnapshot holds
+// TestGhostBusExportSnapshot_IgnoresConcurrentInserts proves ExportWindowSnapshot holds
 // one WAL read snapshot across per-trip report counting and every subsequent
 // page call: a report committed concurrently while paging is invisible to both
 // counts and remaining pages, instead of landing in page 2 with count 0.
@@ -58,7 +58,7 @@ func TestGhostBusExportSnapshot_IgnoresConcurrentInserts(t *testing.T) {
 
 	var snapshotIDs []string
 	var snapshotCounts map[ghostbus.TripKey]int
-	err := gb.ExportSnapshot(ctx, 1, 0, func(counts map[ghostbus.TripKey]int, nextPage func(int64, int) ([]ghostbus.Report, error)) error {
+	err := gb.ExportWindowSnapshot(ctx, 1, ghostbus.ExportWindow{}, func(counts map[ghostbus.TripKey]int, nextPage func(int64, int) ([]ghostbus.Report, error)) error {
 		snapshotCounts = counts
 		first, pageErr := nextPage(0, 1)
 		if pageErr != nil {
@@ -88,14 +88,14 @@ func TestGhostBusExportSnapshot_IgnoresConcurrentInserts(t *testing.T) {
 		return nil
 	})
 	if err != nil {
-		t.Fatalf("ExportSnapshot: %v", err)
+		t.Fatalf("ExportWindowSnapshot: %v", err)
 	}
 	if len(snapshotIDs) != 2 {
 		t.Fatalf("snapshot exported %v (%d rows), want exactly 2 pre-snapshot rows", snapshotIDs, len(snapshotIDs))
 	}
 	for _, id := range snapshotIDs {
 		if id == "gb-concurrent-late" {
-			t.Fatalf("post-snapshot report %q leaked into active ExportSnapshot page", id)
+			t.Fatalf("post-snapshot report %q leaked into active ExportWindowSnapshot page", id)
 		}
 	}
 	key1 := ghostbus.TripKey{TripIdentifier: "trip-1", ServiceDate: base.UnixMilli()}
