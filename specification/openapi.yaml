@@ -1044,8 +1044,13 @@ components:
         route_short_name:
           type: string
           maxLength: 255
-          description: Display identity — arrivals are filtered to this route+headsign.
+          description: Route short name for display and for matching when route_id is omitted.
           examples: ["44"]
+        route_id:
+          type: string
+          maxLength: 255
+          description: Optional OneBusAway route ID used for exact route matching with the trip headsign.
+          examples: ["1_100044"]
         trip_headsign:
           type: string
           maxLength: 255

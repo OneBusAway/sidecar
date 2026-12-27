@@ -31,7 +31,7 @@ func entry(offset, deviation time.Duration) obaapi.StopArrival {
 }
 
 func build(entries ...obaapi.StopArrival) liveactivities.ContentState {
-	return liveactivities.BuildContentState(entries, "44", "Ballard", now)
+	return liveactivities.BuildContentState(entries, "", "44", "Ballard", now)
 }
 
 func TestFixtureRoundTripsWithDefaultDecoder(t *testing.T) {

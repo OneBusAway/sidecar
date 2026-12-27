@@ -55,14 +55,20 @@ type visitIdentity struct {
 // bookmark, resolve timing and drop unusable entries, collapse duplicate
 // vehicle reports, drop the past, sort, cap. Both sides must pick the SAME
 // survivor or a pushed card and a local refresh disagree.
-func BuildContentState(entries []obaapi.StopArrival, routeShortName, tripHeadsign string, now time.Time) ContentState {
+// Use the route ID when the registration specifies one, falling back to its
+// route short name for registrations that omit the ID.
+func BuildContentState(entries []obaapi.StopArrival, routeID, routeShortName, tripHeadsign string, now time.Time) ContentState {
 	// Filter matching entries without a usable timestamp (<= 0) before
 	// deduplication so a newer zero-time ghost cannot supersede a valid bus,
 	// while real newer past reports (> 0) still win dedupe and suppress stale
 	// upcoming estimates (matching iOS StopArrivals ordering).
 	matching := make([]obaapi.StopArrival, 0, len(entries))
 	for _, e := range entries {
-		if e.RouteShortName != routeShortName || e.TripHeadsign != tripHeadsign {
+		matchesRoute := e.RouteShortName == routeShortName
+		if routeID != "" {
+			matchesRoute = e.RouteID == routeID
+		}
+		if !matchesRoute || e.TripHeadsign != tripHeadsign {
 			continue
 		}
 		if _, usable := resolveTiming(e); usable {

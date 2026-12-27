@@ -504,7 +504,7 @@ notifications until it ends. This is the most behaviorally demanding sidecar ser
 
 Request fields: `activity_id` (the ActivityKit activity's id), `push_token` (the
 activity's ActivityKit push token — *not* the device's alert token), `stop_id`,
-`route_short_name`, `trip_headsign`, `apns_sandbox`, plus optional trip metadata
+`route_short_name`, `trip_headsign`, `apns_sandbox`, optional `route_id`, and optional trip metadata
 (`trip_id`, `service_date`, `vehicle_id`, `stop_sequence`).
 
 Registration MUST be an **upsert keyed on `(region, activity_id)`**: ActivityKit rotates
@@ -565,7 +565,8 @@ change detection (§6.3) compares consecutive states, and a build stamp would de
 Building the state from an OBA `arrivals-and-departures-for-stop` response (window:
 5 minutes back, 120 minutes ahead):
 
-1. Filter entries to the activity's `route_short_name` + `trip_headsign`.
+1. Filter entries to the activity's `trip_headsign` and exact `route_id` when set.
+   Registrations without a route ID use `route_short_name` as their route filter.
 2. Resolve each entry's timestamp per `is_arrival` above — choosing arrival times at a
    non-first stop only when a usable arrival timestamp exists
    (`(predicted && predictedArrivalTime > 0)` or `scheduledArrivalTime > 0`),

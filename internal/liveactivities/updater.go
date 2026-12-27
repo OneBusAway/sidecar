@@ -147,7 +147,7 @@ func (u *Updater) check(ctx context.Context, la LiveActivity, region regions.Reg
 		u.countFailure(ctx, la, "fetch failed")
 		return
 	}
-	state := BuildContentState(entries, la.RouteShortName, la.TripHeadsign, now)
+	state := BuildContentState(entries, la.RouteID, la.RouteShortName, la.TripHeadsign, now)
 	if len(state.Arrivals) == 0 {
 		// Night headways and feed gaps produce valid-but-empty responses on
 		// healthy subscriptions; only a streak ends the activity.

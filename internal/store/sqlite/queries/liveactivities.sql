@@ -1,11 +1,11 @@
 -- name: InsertLiveActivity :one
 INSERT INTO live_activities (
   region_id, token, activity_id, push_token, apns_sandbox,
-  stop_id, route_short_name, trip_headsign, trip_id, service_date, vehicle_id, stop_sequence,
+  stop_id, route_short_name, route_id, trip_headsign, trip_id, service_date, vehicle_id, stop_sequence,
   expires_at, created_at, updated_at
 ) VALUES (
   @region_id, @token, @activity_id, @push_token, @apns_sandbox,
-  @stop_id, @route_short_name, @trip_headsign, @trip_id, @service_date, @vehicle_id, @stop_sequence,
+  @stop_id, @route_short_name, @route_id, @trip_headsign, @trip_id, @service_date, @vehicle_id, @stop_sequence,
   @expires_at, @now, @now
 )
 RETURNING *;
@@ -25,7 +25,7 @@ RETURNING *;
 -- name: UpdateLiveActivityRegistration :one
 UPDATE live_activities SET
   push_token = @push_token, apns_sandbox = @apns_sandbox,
-  stop_id = @stop_id, route_short_name = @route_short_name, trip_headsign = @trip_headsign,
+  stop_id = @stop_id, route_short_name = @route_short_name, route_id = @route_id, trip_headsign = @trip_headsign,
   trip_id = @trip_id, service_date = @service_date, vehicle_id = @vehicle_id, stop_sequence = @stop_sequence,
   revision = revision + 1, updated_at = @now
 WHERE region_id = @region_id AND activity_id = @activity_id AND expires_at > @now

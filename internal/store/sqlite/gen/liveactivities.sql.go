@@ -93,7 +93,7 @@ func (q *Queries) DeleteLiveActivityByToken(ctx context.Context, arg DeleteLiveA
 }
 
 const getLiveActivityByActivity = `-- name: GetLiveActivityByActivity :one
-SELECT id, region_id, token, activity_id, push_token, apns_sandbox, stop_id, route_short_name, trip_headsign, trip_id, service_date, vehicle_id, stop_sequence, last_content_state, last_pushed_at, consecutive_failures, revision, expires_at, created_at, updated_at FROM live_activities WHERE region_id = ?1 AND activity_id = ?2
+SELECT id, region_id, token, activity_id, push_token, apns_sandbox, stop_id, route_short_name, trip_headsign, trip_id, service_date, vehicle_id, stop_sequence, last_content_state, last_pushed_at, consecutive_failures, revision, expires_at, created_at, updated_at, route_id FROM live_activities WHERE region_id = ?1 AND activity_id = ?2
 `
 
 type GetLiveActivityByActivityParams struct {
@@ -125,6 +125,7 @@ func (q *Queries) GetLiveActivityByActivity(ctx context.Context, arg GetLiveActi
 		&i.ExpiresAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RouteID,
 	)
 	return i, err
 }
@@ -143,14 +144,14 @@ func (q *Queries) GetLiveActivityRevision(ctx context.Context, id int64) (int64,
 const insertLiveActivity = `-- name: InsertLiveActivity :one
 INSERT INTO live_activities (
   region_id, token, activity_id, push_token, apns_sandbox,
-  stop_id, route_short_name, trip_headsign, trip_id, service_date, vehicle_id, stop_sequence,
+  stop_id, route_short_name, route_id, trip_headsign, trip_id, service_date, vehicle_id, stop_sequence,
   expires_at, created_at, updated_at
 ) VALUES (
   ?1, ?2, ?3, ?4, ?5,
-  ?6, ?7, ?8, ?9, ?10, ?11, ?12,
-  ?13, ?14, ?14
+  ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
+  ?14, ?15, ?15
 )
-RETURNING id, region_id, token, activity_id, push_token, apns_sandbox, stop_id, route_short_name, trip_headsign, trip_id, service_date, vehicle_id, stop_sequence, last_content_state, last_pushed_at, consecutive_failures, revision, expires_at, created_at, updated_at
+RETURNING id, region_id, token, activity_id, push_token, apns_sandbox, stop_id, route_short_name, trip_headsign, trip_id, service_date, vehicle_id, stop_sequence, last_content_state, last_pushed_at, consecutive_failures, revision, expires_at, created_at, updated_at, route_id
 `
 
 type InsertLiveActivityParams struct {
@@ -161,6 +162,7 @@ type InsertLiveActivityParams struct {
 	ApnsSandbox    bool
 	StopID         string
 	RouteShortName string
+	RouteID        string
 	TripHeadsign   string
 	TripID         string
 	ServiceDate    int64
@@ -179,6 +181,7 @@ func (q *Queries) InsertLiveActivity(ctx context.Context, arg InsertLiveActivity
 		arg.ApnsSandbox,
 		arg.StopID,
 		arg.RouteShortName,
+		arg.RouteID,
 		arg.TripHeadsign,
 		arg.TripID,
 		arg.ServiceDate,
@@ -209,12 +212,13 @@ func (q *Queries) InsertLiveActivity(ctx context.Context, arg InsertLiveActivity
 		&i.ExpiresAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RouteID,
 	)
 	return i, err
 }
 
 const listActiveLiveActivities = `-- name: ListActiveLiveActivities :many
-SELECT id, region_id, token, activity_id, push_token, apns_sandbox, stop_id, route_short_name, trip_headsign, trip_id, service_date, vehicle_id, stop_sequence, last_content_state, last_pushed_at, consecutive_failures, revision, expires_at, created_at, updated_at FROM live_activities
+SELECT id, region_id, token, activity_id, push_token, apns_sandbox, stop_id, route_short_name, trip_headsign, trip_id, service_date, vehicle_id, stop_sequence, last_content_state, last_pushed_at, consecutive_failures, revision, expires_at, created_at, updated_at, route_id FROM live_activities
 WHERE region_id = ?1 AND expires_at > ?2
   AND (length(CAST(?3 AS TEXT)) = 0
        OR (CAST(?3 AS TEXT) = 'stale'
@@ -275,6 +279,7 @@ func (q *Queries) ListActiveLiveActivities(ctx context.Context, arg ListActiveLi
 			&i.ExpiresAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.RouteID,
 		); err != nil {
 			return nil, err
 		}
@@ -290,7 +295,7 @@ func (q *Queries) ListActiveLiveActivities(ctx context.Context, arg ListActiveLi
 }
 
 const listLiveActivities = `-- name: ListLiveActivities :many
-SELECT id, region_id, token, activity_id, push_token, apns_sandbox, stop_id, route_short_name, trip_headsign, trip_id, service_date, vehicle_id, stop_sequence, last_content_state, last_pushed_at, consecutive_failures, revision, expires_at, created_at, updated_at FROM live_activities ORDER BY id
+SELECT id, region_id, token, activity_id, push_token, apns_sandbox, stop_id, route_short_name, trip_headsign, trip_id, service_date, vehicle_id, stop_sequence, last_content_state, last_pushed_at, consecutive_failures, revision, expires_at, created_at, updated_at, route_id FROM live_activities ORDER BY id
 `
 
 func (q *Queries) ListLiveActivities(ctx context.Context) ([]LiveActivity, error) {
@@ -323,6 +328,7 @@ func (q *Queries) ListLiveActivities(ctx context.Context) ([]LiveActivity, error
 			&i.ExpiresAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.RouteID,
 		); err != nil {
 			return nil, err
 		}
@@ -507,11 +513,11 @@ const updateLiveActivityRegistration = `-- name: UpdateLiveActivityRegistration 
 
 UPDATE live_activities SET
   push_token = ?1, apns_sandbox = ?2,
-  stop_id = ?3, route_short_name = ?4, trip_headsign = ?5,
-  trip_id = ?6, service_date = ?7, vehicle_id = ?8, stop_sequence = ?9,
-  revision = revision + 1, updated_at = ?10
-WHERE region_id = ?11 AND activity_id = ?12 AND expires_at > ?10
-RETURNING id, region_id, token, activity_id, push_token, apns_sandbox, stop_id, route_short_name, trip_headsign, trip_id, service_date, vehicle_id, stop_sequence, last_content_state, last_pushed_at, consecutive_failures, revision, expires_at, created_at, updated_at
+  stop_id = ?3, route_short_name = ?4, route_id = ?5, trip_headsign = ?6,
+  trip_id = ?7, service_date = ?8, vehicle_id = ?9, stop_sequence = ?10,
+  revision = revision + 1, updated_at = ?11
+WHERE region_id = ?12 AND activity_id = ?13 AND expires_at > ?11
+RETURNING id, region_id, token, activity_id, push_token, apns_sandbox, stop_id, route_short_name, trip_headsign, trip_id, service_date, vehicle_id, stop_sequence, last_content_state, last_pushed_at, consecutive_failures, revision, expires_at, created_at, updated_at, route_id
 `
 
 type UpdateLiveActivityRegistrationParams struct {
@@ -519,6 +525,7 @@ type UpdateLiveActivityRegistrationParams struct {
 	ApnsSandbox    bool
 	StopID         string
 	RouteShortName string
+	RouteID        string
 	TripHeadsign   string
 	TripID         string
 	ServiceDate    int64
@@ -546,6 +553,7 @@ func (q *Queries) UpdateLiveActivityRegistration(ctx context.Context, arg Update
 		arg.ApnsSandbox,
 		arg.StopID,
 		arg.RouteShortName,
+		arg.RouteID,
 		arg.TripHeadsign,
 		arg.TripID,
 		arg.ServiceDate,
@@ -577,6 +585,7 @@ func (q *Queries) UpdateLiveActivityRegistration(ctx context.Context, arg Update
 		&i.ExpiresAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RouteID,
 	)
 	return i, err
 }

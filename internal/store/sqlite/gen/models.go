@@ -155,6 +155,7 @@ type LiveActivity struct {
 	ExpiresAt           int64
 	CreatedAt           int64
 	UpdatedAt           int64
+	RouteID             string
 }
 
 type PushDelivery struct {

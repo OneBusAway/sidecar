@@ -58,6 +58,7 @@ func (h *liveActivitiesHandler) register(w http.ResponseWriter, r *http.Request)
 	if routeShortName == "" {
 		msgs = append(msgs, "Route short name can't be blank")
 	}
+	routeID, _ := p.str("route_id")
 	tripHeadsign, _ := p.str("trip_headsign")
 	if tripHeadsign == "" {
 		msgs = append(msgs, "Trip headsign can't be blank")
@@ -65,7 +66,7 @@ func (h *liveActivitiesHandler) register(w http.ResponseWriter, r *http.Request)
 	trip := parseTripIdentity(p)
 	for _, f := range []struct{ label, value string }{
 		{"Activity", activityID}, {"Stop", stopID}, {"Route short name", routeShortName},
-		{"Trip headsign", tripHeadsign}, {"Trip", trip.TripID}, {"Vehicle", trip.VehicleID},
+		{"Route", routeID}, {"Trip headsign", tripHeadsign}, {"Trip", trip.TripID}, {"Vehicle", trip.VehicleID},
 	} {
 		if len(f.value) > maxLiveActivityFieldLen {
 			msgs = append(msgs, fmt.Sprintf("%s is too long (maximum is %d characters)", f.label, maxLiveActivityFieldLen))
@@ -102,7 +103,7 @@ func (h *liveActivitiesHandler) register(w http.ResponseWriter, r *http.Request)
 	in := liveactivities.NewLiveActivity{
 		RegionID: region.ID, Token: token, ExpiresAt: now.Add(liveactivities.Lifetime),
 		ActivityID: activityID, PushToken: pushToken, APNSSandbox: parseAPNSSandbox(p, h.deps.Logger),
-		StopID: stopID, RouteShortName: routeShortName, TripHeadsign: tripHeadsign,
+		StopID: stopID, RouteShortName: routeShortName, RouteID: routeID, TripHeadsign: tripHeadsign,
 		TripID: trip.TripID, ServiceDate: trip.ServiceDate, VehicleID: trip.VehicleID, StopSequence: trip.StopSequence,
 	}
 	la, err := h.deps.LiveActivities.Upsert(r.Context(), in, now)

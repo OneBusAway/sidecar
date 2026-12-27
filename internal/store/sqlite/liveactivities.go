@@ -44,7 +44,7 @@ func (r *liveActivityRepo) fromRow(row gen.LiveActivity) liveactivities.LiveActi
 	return liveactivities.LiveActivity{
 		ID: row.ID, RegionID: row.RegionID, Token: row.Token, ActivityID: row.ActivityID,
 		PushToken: row.PushToken, APNSSandbox: row.ApnsSandbox,
-		StopID: row.StopID, RouteShortName: row.RouteShortName, TripHeadsign: row.TripHeadsign,
+		StopID: row.StopID, RouteShortName: row.RouteShortName, RouteID: row.RouteID, TripHeadsign: row.TripHeadsign,
 		TripID: row.TripID, ServiceDate: row.ServiceDate, VehicleID: row.VehicleID,
 		StopSequence:        nullInt64ToPtr(row.StopSequence),
 		LastContentState:    state,
@@ -77,7 +77,7 @@ func (r *liveActivityRepo) Upsert(ctx context.Context, in liveactivities.NewLive
 
 	row, err := q.UpdateLiveActivityRegistration(ctx, gen.UpdateLiveActivityRegistrationParams{
 		PushToken: in.PushToken, ApnsSandbox: in.APNSSandbox,
-		StopID: in.StopID, RouteShortName: in.RouteShortName, TripHeadsign: in.TripHeadsign,
+		StopID: in.StopID, RouteShortName: in.RouteShortName, RouteID: in.RouteID, TripHeadsign: in.TripHeadsign,
 		TripID: in.TripID, ServiceDate: in.ServiceDate, VehicleID: in.VehicleID,
 		StopSequence: int64ToNullInt64(in.StopSequence),
 		Now:          ts, RegionID: in.RegionID, ActivityID: in.ActivityID,
@@ -94,7 +94,7 @@ func (r *liveActivityRepo) Upsert(ctx context.Context, in liveactivities.NewLive
 	row, err = q.InsertLiveActivity(ctx, gen.InsertLiveActivityParams{
 		RegionID: in.RegionID, Token: in.Token, ActivityID: in.ActivityID,
 		PushToken: in.PushToken, ApnsSandbox: in.APNSSandbox,
-		StopID: in.StopID, RouteShortName: in.RouteShortName, TripHeadsign: in.TripHeadsign,
+		StopID: in.StopID, RouteShortName: in.RouteShortName, RouteID: in.RouteID, TripHeadsign: in.TripHeadsign,
 		TripID: in.TripID, ServiceDate: in.ServiceDate, VehicleID: in.VehicleID,
 		StopSequence: int64ToNullInt64(in.StopSequence),
 		ExpiresAt:    in.ExpiresAt.Unix(), Now: ts,

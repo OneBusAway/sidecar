@@ -61,6 +61,7 @@ type LiveActivity struct {
 
 	StopID         string
 	RouteShortName string
+	RouteID        string // empty for registrations that use only the route short name
 	TripHeadsign   string
 	TripID         string // "" = omitted
 	ServiceDate    int64  // epoch ms; 0 = omitted
@@ -90,6 +91,7 @@ type NewLiveActivity struct {
 
 	StopID         string
 	RouteShortName string
+	RouteID        string // empty for registrations that use only the route short name
 	TripHeadsign   string
 	TripID         string
 	ServiceDate    int64
