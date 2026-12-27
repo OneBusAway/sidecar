@@ -229,6 +229,18 @@ func (s *Scheduler) check(ctx context.Context, alarm Alarm, region regions.Regio
 			// warning already told the operator pushes cannot happen.
 			return
 		}
+		// A rider can cancel while the upstream lookup is in flight.
+		// Confirm the row still exists when we are ready to send.
+		if _, err := s.Repo.GetInRegion(ctx, alarm.RegionID, alarm.ID); err != nil {
+			if !errors.Is(err, ErrNotFound) {
+				s.Logger.Log(ctx, errreport.CancelLevel(ctx, err), "alarms: confirm alarm before firing",
+					"alarm_id", alarm.ID, "err", err)
+			}
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
 		platform := push.PlatformIOS
 		if alarm.OperatingSystem == pushreg.OSAndroid {
 			platform = push.PlatformAndroid

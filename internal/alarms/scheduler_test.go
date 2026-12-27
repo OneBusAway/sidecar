@@ -146,8 +146,12 @@ func (r *fakeAlarmRepo) QueueSummary(context.Context, int64, time.Time) (alarms.
 	panic("not used by the scheduler")
 }
 
-func (r *fakeAlarmRepo) GetInRegion(context.Context, int64, int64) (alarms.Alarm, error) {
-	panic("not used by the scheduler")
+func (r *fakeAlarmRepo) GetInRegion(_ context.Context, regionID, id int64) (alarms.Alarm, error) {
+	alarm, ok := r.get(id)
+	if !ok || alarm.RegionID != regionID {
+		return alarms.Alarm{}, alarms.ErrNotFound
+	}
+	return alarm, nil
 }
 
 func (r *fakeAlarmRepo) get(id int64) (alarms.Alarm, bool) {
