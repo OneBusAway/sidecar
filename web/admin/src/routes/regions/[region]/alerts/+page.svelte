@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { alertBadges, formatInstantForRegion } from '$lib/alerts';
+	import { hasFeature } from '$lib/regions';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -11,12 +12,23 @@
 
 <div class="head">
 	<h1>{data.region.name} alerts</h1>
-	<a
-		class="button"
-		href={resolve('/regions/[region]/alerts/new', { region: regionParam })}
-	>
-		New alert
-	</a>
+	<div class="actions">
+		{#if hasFeature(data.region, 'push_deliveries')}
+			<a
+				href={resolve('/regions/[region]/push-deliveries', {
+					region: regionParam,
+				})}
+			>
+				Push deliveries
+			</a>
+		{/if}
+		<a
+			class="button"
+			href={resolve('/regions/[region]/alerts/new', { region: regionParam })}
+		>
+			New alert
+		</a>
+	</div>
 </div>
 
 <form
@@ -117,8 +129,15 @@
 <style>
 	.head {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
+		gap: 1rem;
+	}
+
+	.actions {
+		display: flex;
+		align-items: center;
 		gap: 1rem;
 	}
 

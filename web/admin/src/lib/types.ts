@@ -82,6 +82,7 @@ export type AdminFeature =
 	| 'ghost_bus_reports'
 	| 'alarms'
 	| 'push_registrations'
+	| 'push_deliveries'
 	| 'api_keys';
 
 /** A configured region. */
