@@ -252,6 +252,7 @@ GET    /api/admin/v1/regions/{regionId}/push_deliveries/summary     push console
 GET    /api/admin/v1/regions/{regionId}/push_deliveries             push failure log: status, platform, kind, q filters (token_suffix only)
 GET    /api/admin/v1/regions/{regionId}/push_deliveries.csv         download the filtered failure log
 GET    /api/admin/v1/gateway                                        push gateway health; not region-scoped, any credential (needs SIDECAR_GORUSH_URL)
+GET    /api/admin/v1/backup_status                                  latest process-local Litestream backup check, operator only
 GET    /api/admin/v1/regions/{regionId}/api_keys                    region API keys: list with scopes (also POST {name, scopes?} to mint, DELETE .../{keyId} to revoke)
 ```
 
@@ -306,6 +307,12 @@ from that refresh remains available and keeps its earlier timestamp, even
 after a local configuration edit. The single-region GET accepts the same
 option and returns the timestamp for its own region. The Regions page shows
 these values beside each region.
+
+**Backup monitoring.** Operators can call `GET /api/admin/v1/backup_status`
+to see whether automatic Litestream checks are unconfigured, awaiting the
+first result, healthy or failing. The response includes `checked_at` in
+UTC, the last check's transaction lag and configured maximum when known,
+and the number of consecutive failures. The result is process-local.
 
 **Upstream cache diagnostics.** Operators can call `GET /api/admin/v1/cache`
 to inspect the configured weather, vehicle fleet and vehicle search caches.

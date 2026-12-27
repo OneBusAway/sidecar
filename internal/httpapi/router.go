@@ -21,6 +21,7 @@ import (
 	"github.com/OneBusAway/sidecar/internal/alerts"
 	"github.com/OneBusAway/sidecar/internal/apikey"
 	"github.com/OneBusAway/sidecar/internal/auth"
+	"github.com/OneBusAway/sidecar/internal/backup"
 	"github.com/OneBusAway/sidecar/internal/clientip"
 	"github.com/OneBusAway/sidecar/internal/deliveries"
 	"github.com/OneBusAway/sidecar/internal/donations"
@@ -120,6 +121,9 @@ type Deps struct {
 	// as the prober last recorded it. Nil means the route is not
 	// registered; main sets it only when a gorush URL is configured.
 	Gateway gateway.Repository
+
+	// BackupMonitor supplies the latest Litestream check for the operator API.
+	BackupMonitor *backup.Monitor
 
 	// FeedbackSecret, when non-empty, is the bearer token /webhooks/gorush
 	// requires. Empty keeps the endpoint open, because a deployment whose
@@ -511,6 +515,7 @@ type adminRoute struct {
 // a caller that only wants to inspect the table can pass a zero Deps.
 func adminRoutes(deps Deps) []adminRoute {
 	session := &sessionHandler{deps: deps}
+	backupAdmin := &adminBackupHandler{deps: deps}
 	alertsAdmin := &adminAlertsHandler{deps: deps}
 	regionsAdmin := &adminRegionsHandler{deps: deps}
 
@@ -527,6 +532,7 @@ func adminRoutes(deps Deps) []adminRoute {
 		{"DELETE /api/admin/v1/session", session.logout, nil, scopeNone},
 		// whoami answers "which operator am I", which only an operator has.
 		{"GET /api/admin/v1/session", session.whoami, operatorOnly, scopeNone},
+		{"GET /api/admin/v1/backup_status", backupAdmin.status, operatorOnly, scopeNone},
 
 		// The region list is cross-region by construction: it is the one
 		// admin route that hands back every region at once, so a key scoped

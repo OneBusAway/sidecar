@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/OneBusAway/sidecar/internal/errreport"
 )
@@ -15,24 +16,36 @@ import (
 // Sentry via errreport).
 const FailureAlertThreshold = 2
 
+// Status is the latest completed check's process-local observation.
+type Status struct {
+	CheckedAt           time.Time
+	Lag                 *uint64
+	MaxLag              uint64
+	ConsecutiveFailures int
+}
+
 // Monitor runs periodic read-only Litestream backup checks and tracks
-// consecutive failures in memory.
+// their outcomes in memory.
 type Monitor struct {
 	opts   CheckOptions
+	now    func() time.Time
 	logger *slog.Logger
 
 	mu                  sync.Mutex
+	checkedAt           time.Time
+	result              Result
 	consecutiveFailures int
 }
 
 // NewMonitor builds a Monitor that runs Check with opts and reports status
 // through logger. A nil logger falls back to slog.DiscardHandler.
-func NewMonitor(opts CheckOptions, logger *slog.Logger) *Monitor {
+func NewMonitor(opts CheckOptions, now func() time.Time, logger *slog.Logger) *Monitor {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	return &Monitor{
 		opts:   opts,
+		now:    now,
 		logger: logger,
 	}
 }
@@ -50,10 +63,7 @@ func (m *Monitor) RunOnce(ctx context.Context) {
 			m.logger.Warn("backup: replica check canceled", "err", err)
 			return
 		}
-		m.mu.Lock()
-		m.consecutiveFailures++
-		count := m.consecutiveFailures
-		m.mu.Unlock()
+		_, count := m.recordCheck(res, true)
 
 		attrs := []any{
 			"consecutive_failures", count,
@@ -79,11 +89,7 @@ func (m *Monitor) RunOnce(ctx context.Context) {
 		return
 	}
 
-	m.mu.Lock()
-	prev := m.consecutiveFailures
-	m.consecutiveFailures = 0
-	m.mu.Unlock()
-
+	prev, _ := m.recordCheck(res, false)
 	if prev >= FailureAlertThreshold {
 		m.logger.Info("backup: replica check recovered",
 			"previous_failures", prev,
@@ -92,6 +98,35 @@ func (m *Monitor) RunOnce(ctx context.Context) {
 			"lag", res.Lag,
 		)
 	}
+}
+
+func (m *Monitor) recordCheck(res Result, failed bool) (previous, current int) {
+	checkedAt := m.now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	previous = m.consecutiveFailures
+	m.checkedAt = checkedAt
+	m.result = res
+	if failed {
+		m.consecutiveFailures++
+	} else {
+		m.consecutiveFailures = 0
+	}
+	return previous, m.consecutiveFailures
+}
+
+// Status returns a consistent snapshot of the latest completed check.
+func (m *Monitor) Status() Status {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	status := Status{
+		CheckedAt: m.checkedAt, MaxLag: m.opts.MaxLag, ConsecutiveFailures: m.consecutiveFailures,
+	}
+	if m.result.HasPositions {
+		lag := m.result.Lag
+		status.Lag = &lag
+	}
+	return status
 }
 
 // ConsecutiveFailures returns the current in-memory failure streak.

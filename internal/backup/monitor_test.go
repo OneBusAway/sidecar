@@ -79,7 +79,7 @@ func newMonitorFixture(t *testing.T, runner backup.CommandRunner) (*backup.Monit
 		MaxLag:         backup.DefaultMaxLag,
 		Timeout:        backup.DefaultTimeout,
 		RunCommand:     runner,
-	}, logger)
+	}, time.Now, logger)
 	return m, logs, reporter
 }
 
@@ -206,7 +206,7 @@ func TestMonitorCheckTimeoutCountsAsFailure(t *testing.T) {
 			<-ctx.Done()
 			return nil, ctx.Err()
 		},
-	}, logger)
+	}, time.Now, logger)
 
 	ctx := context.Background()
 	m.RunOnce(ctx) // 1st timeout -> Warn

@@ -419,8 +419,8 @@ func TestAdminRoutes_EveryRouteRequiresAPrincipal(t *testing.T) {
 	// route registered without requirePrincipal would ship open with every
 	// test in this file still green.
 	routes := adminRoutes(f.deps)
-	if want := 51; len(routes) != want {
-		t.Errorf("admin route table has %d routes, want %d (3 session + 10 alerts + 3 regions + 5 pushes + 3 api_keys + 10 surveys + 3 responses + 4 ghost bus reports + 3 alarms + 2 push registrations + 1 live activities + 3 push deliveries + 1 gateway)",
+	if want := 52; len(routes) != want {
+		t.Errorf("admin route table has %d routes, want %d (3 session + 1 backup + 10 alerts + 3 regions + 5 pushes + 3 api_keys + 10 surveys + 3 responses + 4 ghost bus reports + 3 alarms + 2 push registrations + 1 live activities + 3 push deliveries + 1 gateway)",
 			len(routes), want)
 	}
 
@@ -2194,7 +2194,7 @@ func (failingAPIKeys) RevokePrincipal(context.Context, int64, time.Time) error {
 func (failingAPIKeys) TouchPrincipal(context.Context, int64, time.Time) error { return errStoreBroken }
 
 // TestAdminAPI_StoreFailuresAre500 pins the last rule of the API contract: a
-// broken store is a logged 500 with one fixed body on every route, never a 4xx
+// broken store is a logged 500 with one fixed body on store-backed routes, never a 4xx
 // that would send an operator hunting for a client mistake, and never the
 // driver's own message on the client's screen.
 //
@@ -2233,8 +2233,8 @@ func TestAdminAPI_StoreFailuresAre500(t *testing.T) {
 	cookie := adminLogin(t, h)
 
 	for _, rt := range adminRoutes(deps) {
-		if strings.HasSuffix(rt.pattern, "/session") {
-			continue // the session routes do not touch these two stores
+		if strings.HasSuffix(rt.pattern, "/session") || rt.pattern == "GET /api/admin/v1/backup_status" {
+			continue // these handlers do not read the failing repositories
 		}
 		if rt.pattern == "GET /api/admin/v1/regions/{regionId}" {
 			// The one scoped route with no store call of its own: it renders

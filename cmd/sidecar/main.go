@@ -462,8 +462,9 @@ func run(stdout, stderr io.Writer, args []string) (err error) {
 	// SIDECAR_BACKUP_BUCKET is set (matching deploy/entrypoint.sh). Failures
 	// escalate to Error logs (and Sentry via errreport) without affecting
 	// HTTP serving or /healthz.
-	if backupMonitor := newBackupMonitor(os.Getenv("SIDECAR_BACKUP_BUCKET"), *dbPath, logger); backupMonitor != nil {
-		loops.Go(ctx, lease.Loop{Name: "backup-check", Interval: backupInterval, Tick: backupMonitor.RunOnce})
+	deps.BackupMonitor = newBackupMonitor(os.Getenv("SIDECAR_BACKUP_BUCKET"), *dbPath, logger)
+	if deps.BackupMonitor != nil {
+		loops.Go(ctx, lease.Loop{Name: "backup-check", Interval: backupInterval, Tick: deps.BackupMonitor.RunOnce})
 	}
 
 	server := httpapi.NewServer(httpapi.ServerConfig{
@@ -652,7 +653,7 @@ func newBackupMonitor(bucket, dbPath string, logger *slog.Logger) *backup.Monito
 		ConfigPath:     backup.DefaultConfigPath,
 		MaxLag:         backup.DefaultMaxLag,
 		Timeout:        backup.DefaultTimeout,
-	}, logger)
+	}, time.Now, logger)
 }
 
 // envOrDefault returns the value of the environment variable key, or def if
