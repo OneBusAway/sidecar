@@ -1492,9 +1492,20 @@ image. Pass `--litestream` with an absolute executable path for another
 installation.
 
 Replication lag monitoring checks that Litestream is uploading recent
-transactions; it does not prove that backups are fully recoverable and does
-not replace periodic restore rehearsals on staging. Render's daily disk
-snapshots provide a separate line of defence.
+transactions.
+
+After restoring to a separate file, verify the result before using it.
+
+```sh
+sidecar-admin --db /tmp/restored.db backup verify
+```
+
+The command opens the existing file read-only, checks SQLite integrity and
+foreign keys, and prints the restored schema version. It exits nonzero on
+the first inconsistency or when it cannot identify an applied Sidecar
+schema. It uses a two-minute timeout by default. Set `--timeout` for a
+larger backup. Rehearse the restore on staging before replacing a live
+database. Render's daily disk snapshots provide a separate line of defence.
 
 #### Feed caching
 
