@@ -52,6 +52,14 @@
 		>{/if}
 </form>
 
+{#if data.region.features?.includes('surveys')}
+	<p>
+		<a href={resolve('/regions/[region]/surveys', { region: regionParam })}
+			>Surveys</a
+		>
+	</p>
+{/if}
+
 {#if data.alerts.length === 0 && hasFilters}
 	<p class="empty">No alerts match the filters.</p>
 {:else if data.alerts.length === 0}

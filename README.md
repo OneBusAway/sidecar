@@ -955,6 +955,10 @@ clients can use `POST /api/admin/v1/regions/{regionId}/alerts/{id}/copy`
 without a body. The response is `201 Created` with the new alert and its
 `Location` header.
 
+When surveys are available, open **Surveys** from a region's alerts
+page to review studies, schedules and response counts. Choose a study to
+narrow the list, or download a survey's responses as CSV.
+
 ### Admin API hardening
 
 - **Sign-in throttling.** `POST /api/admin/v1/session` charges every
