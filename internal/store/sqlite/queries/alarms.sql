@@ -78,6 +78,14 @@ LIMIT @max_rows;
 -- name: CountAlarmsByRegion :one
 SELECT COUNT(*) FROM alarms WHERE region_id = @region_id;
 
+-- name: AlarmQueueSummary :one
+SELECT COUNT(*) AS total,
+       CAST(COALESCE(SUM(CASE WHEN check_after <= sqlc.arg(observed_at) THEN 1 ELSE 0 END), 0) AS INTEGER) AS due,
+       CAST(COALESCE(SUM(CASE WHEN failure_count > 0 THEN 1 ELSE 0 END), 0) AS INTEGER) AS failing,
+       CAST(COALESCE(MIN(CASE WHEN check_after > sqlc.arg(observed_at) THEN check_after END), 0) AS INTEGER) AS next_deferred_check
+FROM alarms
+WHERE region_id = sqlc.arg(region_id);
+
 -- name: ListAlarmsByRegionOffset :many
 SELECT * FROM alarms WHERE region_id = @region_id
 ORDER BY id

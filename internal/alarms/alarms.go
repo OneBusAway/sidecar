@@ -128,15 +128,27 @@ type V1Key struct {
 	ServiceDate int64
 }
 
+// QueueSummary describes the scheduler's current work in one region.
+type QueueSummary struct {
+	Total             int64
+	Due               int64
+	Failing           int64
+	NextDeferredCheck *time.Time
+}
+
 // Repository persists alarms. Implementations must be safe for concurrent
 // use: Create races other Creates on the V1 dedupe key, and the scheduler's
 // sweep runs List/RecordFailure/DeleteByID concurrently with the HTTP
 // handlers' Create/Delete.
 type Repository interface {
-	Create(ctx context.Context, in NewAlarm, now time.Time) (Alarm, error)                             // ErrDuplicate on V1 race
-	CreateWithDeviceLimit(ctx context.Context, in NewAlarm, limit int64, now time.Time) (Alarm, error) // ErrDeviceLimit when limit reached
-	FindV1(ctx context.Context, key V1Key) (Alarm, error)                                              // ErrNotFound
-	Delete(ctx context.Context, regionID int64, token string) error                                    // ErrNotFound; 204 contract
+	// Create atomically checks V1 idempotency and, when limit > 0, enforces
+	// the per-device alarm cap before inserting. Returns ErrDuplicate when an
+	// identical V1 alarm already exists and ErrDeviceLimit when the device has
+	// reached limit; a non-positive limit disables the per-device cap while
+	// preserving V1 deduplication.
+	Create(ctx context.Context, in NewAlarm, limit int64, now time.Time) (Alarm, error)
+	FindV1(ctx context.Context, key V1Key) (Alarm, error)           // ErrNotFound
+	Delete(ctx context.Context, regionID int64, token string) error // ErrNotFound; 204 contract
 	DeleteByID(ctx context.Context, id int64) error
 	// List returns every alarm across all regions, due or not.
 	List(ctx context.Context) ([]Alarm, error)
@@ -155,6 +167,8 @@ type Repository interface {
 	// ListByRegion returns one region's alarms, oldest first, for the admin
 	// API. The scheduler sweeps ListDue instead.
 	ListByRegion(ctx context.Context, regionID int64) ([]Alarm, error)
+	// QueueSummary counts due and failing alarms at now in a single read.
+	QueueSummary(ctx context.Context, regionID int64, now time.Time) (QueueSummary, error)
 	// ListByRegionPageWithCount returns one bounded page of ListByRegion
 	// (SC-21) -- at most limit alarms with ID > afterID, in ID order -- paired
 	// with the region's total alarm count from a single consistent read

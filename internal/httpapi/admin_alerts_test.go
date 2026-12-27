@@ -419,8 +419,8 @@ func TestAdminRoutes_EveryRouteRequiresAPrincipal(t *testing.T) {
 	// route registered without requirePrincipal would ship open with every
 	// test in this file still green.
 	routes := adminRoutes(f.deps)
-	if want := 50; len(routes) != want {
-		t.Errorf("admin route table has %d routes, want %d (3 session + 10 alerts + 3 regions + 5 pushes + 3 api_keys + 10 surveys + 4 responses + 3 ghost bus reports + 2 alarms + 2 push registrations + 1 live activities + 3 push deliveries + 1 gateway)",
+	if want := 51; len(routes) != want {
+		t.Errorf("admin route table has %d routes, want %d (3 session + 10 alerts + 3 regions + 5 pushes + 3 api_keys + 10 surveys + 4 responses + 3 ghost bus reports + 3 alarms + 2 push registrations + 1 live activities + 3 push deliveries + 1 gateway)",
 			len(routes), want)
 	}
 
@@ -1018,6 +1018,43 @@ func TestAdminAlerts_List(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestAdminAlerts_ListFilters(t *testing.T) {
+	t.Parallel()
+	f := newAdminFixture(t)
+	wanted := f.createAlertIn(t, regionPuget, `{
+		"header":"Weekend closure", "description":"Detour via Pine Street",
+		"start_time":"2026-08-15T14:00:00-07:00"
+	}`)
+	test := f.createAlertIn(t, regionPuget, `{
+		"header":"Pine street test", "is_test":true, "start_time":"2026-08-15T14:00:00-07:00"
+	}`)
+	f.createAlertIn(t, regionPuget, minimalAlertBody("Pine Street draft"))
+	other := f.createAlertIn(t, regionTampa, minimalAlertBody("Pine Street in another region"))
+	unrelated := f.createAlertIn(t, regionPuget, minimalAlertBody("Station elevator closure"))
+	for _, x := range []struct{ region, id int64 }{
+		{regionPuget, wanted}, {regionPuget, test}, {regionPuget, unrelated}, {regionTampa, other},
+	} {
+		object(t, f.do(http.MethodPost, alertPath(x.region, x.id, "/publish"), ""), http.StatusOK)
+	}
+	object(t, f.do(http.MethodPut, alertPath(regionPuget, wanted, "/translations/es"),
+		`{"header":"Cierre de fin de semana"}`), http.StatusOK)
+
+	path := "/api/admin/v1/regions/1/alerts"
+	response := f.do(http.MethodGet, path+"?q=PINE+STREET&status=published&test=false&include=translations", "")
+	items := array(t, response, http.StatusOK)
+	if len(items) != 1 || jsonID(t, items[0]) != wanted {
+		t.Fatalf("filtered alerts = %v, want only %d", items, wanted)
+	}
+	if len(translationsOf(t, items[0])) != 1 {
+		t.Errorf("alert %d lost its translation", wanted)
+	}
+	for _, query := range []string{"status=unknown", "test=unknown"} {
+		if rec := f.do(http.MethodGet, path+"?"+query, ""); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s returned %d, want 400", query, rec.Code)
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -2068,10 +2105,7 @@ func (failingGhostBus) GetByPublicID(context.Context, int64, string) (ghostbus.R
 // because the one method it happened to reach still worked.
 type failingAlarms struct{}
 
-func (failingAlarms) Create(context.Context, alarms.NewAlarm, time.Time) (alarms.Alarm, error) {
-	return alarms.Alarm{}, errStoreBroken
-}
-func (failingAlarms) CreateWithDeviceLimit(context.Context, alarms.NewAlarm, int64, time.Time) (alarms.Alarm, error) {
+func (failingAlarms) Create(context.Context, alarms.NewAlarm, int64, time.Time) (alarms.Alarm, error) {
 	return alarms.Alarm{}, errStoreBroken
 }
 func (failingAlarms) FindV1(context.Context, alarms.V1Key) (alarms.Alarm, error) {
@@ -2101,6 +2135,9 @@ func (failingAlarms) ListByRegionPageWithCount(context.Context, int64, int64, in
 }
 func (failingAlarms) ListByRegionOffsetWithCount(context.Context, int64, int, int, bool) ([]alarms.Alarm, int64, error) {
 	return nil, 0, errStoreBroken
+}
+func (failingAlarms) QueueSummary(context.Context, int64, time.Time) (alarms.QueueSummary, error) {
+	return alarms.QueueSummary{}, errStoreBroken
 }
 func (failingAlarms) GetInRegion(context.Context, int64, int64) (alarms.Alarm, error) {
 	return alarms.Alarm{}, errStoreBroken

@@ -25,17 +25,19 @@ const (
 // must never overwrite them. OBAAPIKey is a status word, never the key itself
 // -- see the keyStatus* constants.
 type regionJSON struct {
-	ID              int64    `json:"id"`
-	Name            string   `json:"name"`
-	OBABaseURL      string   `json:"oba_base_url"`
-	SidecarBaseURL  string   `json:"sidecar_base_url"`
-	Language        string   `json:"language"`
-	Active          bool     `json:"active"`
-	DefaultAgencyID string   `json:"default_agency_id"`
-	Timezone        string   `json:"timezone"`
-	Latitude        *float64 `json:"latitude"`
-	Longitude       *float64 `json:"longitude"`
-	OBAAPIKey       string   `json:"oba_api_key"`
+	ID                       int64    `json:"id"`
+	Name                     string   `json:"name"`
+	OBABaseURL               string   `json:"oba_base_url"`
+	SidecarBaseURL           string   `json:"sidecar_base_url"`
+	Language                 string   `json:"language"`
+	Active                   bool     `json:"active"`
+	DefaultAgencyID          string   `json:"default_agency_id"`
+	Timezone                 string   `json:"timezone"`
+	Latitude                 *float64 `json:"latitude"`
+	Longitude                *float64 `json:"longitude"`
+	OBAAPIKey                string   `json:"oba_api_key"`
+	DirectorySyncedAt        *string  `json:"directory_synced_at,omitempty"`
+	InLatestDirectoryRefresh *bool    `json:"in_latest_directory_refresh,omitempty"`
 }
 
 // patchRegionRequest is the PATCH /regions/{regionId} body. Fields are pointers so
@@ -62,9 +64,25 @@ func (h *adminRegionsHandler) list(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(r.Context(), w, h.deps.Logger, "list regions", err)
 		return
 	}
+	includeDirectory := r.URL.Query().Get("include") == "directory"
+	var latestRefresh time.Time
+	if includeDirectory {
+		for _, reg := range list {
+			if reg.DirectorySyncedAt.After(latestRefresh) {
+				latestRefresh = reg.DirectorySyncedAt
+			}
+		}
+	}
 	out := make([]regionJSON, 0, len(list))
 	for _, reg := range list {
-		out = append(out, toRegionJSON(reg, h.deps.OBADefaultKeySet))
+		item := toRegionJSON(reg, h.deps.OBADefaultKeySet)
+		if includeDirectory && !reg.DirectorySyncedAt.IsZero() {
+			syncedAt := formatInstant(reg.DirectorySyncedAt)
+			inLatest := reg.DirectorySyncedAt.Equal(latestRefresh)
+			item.DirectorySyncedAt = &syncedAt
+			item.InLatestDirectoryRefresh = &inLatest
+		}
+		out = append(out, item)
 	}
 	writeJSON(w, h.deps.Logger, http.StatusOK, out)
 }
@@ -80,8 +98,13 @@ func (h *adminRegionsHandler) get(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	item := toRegionJSON(region, h.deps.OBADefaultKeySet)
+	if r.URL.Query().Get("include") == "directory" && !region.DirectorySyncedAt.IsZero() {
+		syncedAt := formatInstant(region.DirectorySyncedAt)
+		item.DirectorySyncedAt = &syncedAt
+	}
 	writeJSON(w, h.deps.Logger, http.StatusOK, regionDetailJSON{
-		regionJSON: toRegionJSON(region, h.deps.OBADefaultKeySet),
+		regionJSON: item,
 		Features:   adminFeatures(h.deps),
 	})
 }

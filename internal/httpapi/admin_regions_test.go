@@ -566,3 +566,52 @@ func TestAdminRegions_PatchConcurrentDisjointPreservesAllFields(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminRegions_DirectoryRefreshDetails(t *testing.T) {
+	t.Parallel()
+
+	f := newAdminFixture(t)
+	const path = "/api/admin/v1/regions"
+	ctx := context.Background()
+	repo := f.store.Regions()
+	puget, err := repo.Get(ctx, regionPuget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := time.Date(2026, 12, 26, 15, 0, 0, 0, time.UTC)
+	second := first.Add(time.Hour)
+	if err := repo.UpsertFromDirectory(ctx, []regions.Region{puget}, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpsertFromDirectory(ctx, []regions.Region{{ID: regionBare, Name: "New feed", OBABaseURL: "https://new.example/"}}, second); err != nil {
+		t.Fatal(err)
+	}
+	// A local edit is newer than both directory writes but does not make
+	// the Puget Sound source data current.
+	if err := repo.SetLocalFields(ctx, regionPuget, regions.LocalFields{Timezone: "America/Los_Angeles"}, second.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	plain := array(t, f.do(http.MethodGet, path, ""), http.StatusOK)
+	assertKeys(t, "unchanged region list", plain[0], regionJSONFields)
+	withDirectory := array(t, f.do(http.MethodGet, path+"?include=directory", ""), http.StatusOK)
+	retained := regionByID(t, withDirectory, regionPuget)
+	if got := str(t, retained, "directory_synced_at"); got != formatInstant(first) {
+		t.Errorf("last directory sync = %q, want %s", got, formatInstant(first))
+	}
+	if boolean(t, retained, "in_latest_directory_refresh") {
+		t.Error("retained region was marked present in the most recent refresh")
+	}
+	current := regionByID(t, withDirectory, regionBare)
+	if !boolean(t, current, "in_latest_directory_refresh") {
+		t.Error("latest region was marked older")
+	}
+
+	detail := object(t, f.do(http.MethodGet, path+"/1?include=directory", ""), http.StatusOK)
+	if got := str(t, detail, "directory_synced_at"); got != formatInstant(first) {
+		t.Errorf("region detail sync = %q, want %s", got, formatInstant(first))
+	}
+	if _, present := detail["in_latest_directory_refresh"]; present {
+		t.Error("single-region view should only report its own refresh time")
+	}
+}

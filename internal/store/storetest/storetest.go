@@ -77,6 +77,56 @@ func RunAlertRepository(t *testing.T, newStore newStoreFunc) {
 	t.Run("DeleteTranslationRemovesBothFields", func(t *testing.T) { testDeleteTranslationRemovesBothFields(t, newStore) })
 	t.Run("TranslationProvenanceRoundTrips", func(t *testing.T) { testTranslationProvenanceRoundTrips(t, newStore) })
 	t.Run("ListWithTranslations", func(t *testing.T) { testListWithTranslations(t, newStore) })
+	t.Run("CopyAsDraft", func(t *testing.T) { testCopyAsDraft(t, newStore) })
+}
+
+// testCopyAsDraft: a copy keeps the alert's content and its fresh
+// translations, but starts unpublished at now with no end, and an alert of
+// another region is not found and not copied.
+func testCopyAsDraft(t *testing.T, newStore newStoreFunc) {
+	repo, regionRepo := newStore(t)
+	ctx := context.Background()
+	putRegion(t, regionRepo, 1)
+	putRegion(t, regionRepo, 2)
+	in := newAlertIn(1, base)
+	in.DescriptionText, in.URL, in.IsTest = "Current description", "https://example.org/alert", true
+	in.EndTime = timePtr(base.Add(time.Hour))
+	source, err := repo.Create(ctx, in, base)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	fresh := alerts.Translation{Language: "es", Field: alerts.FieldHeader, Text: "Alerta", SourceSHA256: alerts.SourceHash(in.HeaderText)}
+	stale := alerts.Translation{Language: "es", Field: alerts.FieldDescription, Text: "Texto anterior", SourceSHA256: alerts.SourceHash("Old description")}
+	if err = repo.UpsertTranslations(ctx, source.ID, []alerts.Translation{fresh, stale}, base); err != nil {
+		t.Fatalf("UpsertTranslations: %v", err)
+	}
+	if err = repo.SetPublished(ctx, source.ID, true, base); err != nil {
+		t.Fatalf("SetPublished: %v", err)
+	}
+
+	now := base.Add(24 * time.Hour)
+	if _, err = repo.CopyAsDraft(ctx, 2, source.ID, now); !errors.Is(err, alerts.ErrNotFound) {
+		t.Errorf("CopyAsDraft from another region: err = %v, want alerts.ErrNotFound", err)
+	}
+	if all, listErr := repo.List(ctx, alerts.ListFilter{}); listErr != nil || len(all) != 1 {
+		t.Errorf("after a refused copy: %d alerts, err %v; want only the source", len(all), listErr)
+	}
+
+	draft, err := repo.CopyAsDraft(ctx, 1, source.ID, now)
+	if err != nil {
+		t.Fatalf("CopyAsDraft: %v", err)
+	}
+	got, err := repo.Get(ctx, draft.ID)
+	if err != nil {
+		t.Fatalf("Get(copy): %v", err)
+	}
+	want := source
+	want.ID, want.Published, want.StartTime, want.EndTime = draft.ID, false, now, nil
+	want.CreatedAt, want.UpdatedAt = now, now
+	want.Translations = []alerts.Translation{fresh}
+	if draft.ID == source.ID || !reflect.DeepEqual(got, want) {
+		t.Errorf("copy = %+v, want %+v", got, want)
+	}
 }
 
 // testTranslationProvenanceRoundTrips: each translation row stores the

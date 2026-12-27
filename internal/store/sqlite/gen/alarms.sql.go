@@ -10,6 +10,39 @@ import (
 	"database/sql"
 )
 
+const alarmQueueSummary = `-- name: AlarmQueueSummary :one
+SELECT COUNT(*) AS total,
+       CAST(COALESCE(SUM(CASE WHEN check_after <= ?1 THEN 1 ELSE 0 END), 0) AS INTEGER) AS due,
+       CAST(COALESCE(SUM(CASE WHEN failure_count > 0 THEN 1 ELSE 0 END), 0) AS INTEGER) AS failing,
+       CAST(COALESCE(MIN(CASE WHEN check_after > ?1 THEN check_after END), 0) AS INTEGER) AS next_deferred_check
+FROM alarms
+WHERE region_id = ?2
+`
+
+type AlarmQueueSummaryParams struct {
+	ObservedAt int64
+	RegionID   int64
+}
+
+type AlarmQueueSummaryRow struct {
+	Total             int64
+	Due               int64
+	Failing           int64
+	NextDeferredCheck int64
+}
+
+func (q *Queries) AlarmQueueSummary(ctx context.Context, arg AlarmQueueSummaryParams) (AlarmQueueSummaryRow, error) {
+	row := q.db.QueryRowContext(ctx, alarmQueueSummary, arg.ObservedAt, arg.RegionID)
+	var i AlarmQueueSummaryRow
+	err := row.Scan(
+		&i.Total,
+		&i.Due,
+		&i.Failing,
+		&i.NextDeferredCheck,
+	)
+	return i, err
+}
+
 const countAlarmsByRegion = `-- name: CountAlarmsByRegion :one
 
 SELECT COUNT(*) FROM alarms WHERE region_id = ?1
