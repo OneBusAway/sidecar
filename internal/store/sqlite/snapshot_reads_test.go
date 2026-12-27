@@ -234,11 +234,11 @@ func TestSnapshotPairedMethods(t *testing.T) {
 	}, 0, base); err != nil {
 		t.Fatal(err)
 	}
-	alPage, alTotal, err := al.ListByRegionPageWithCount(ctx, 1, 0, 10)
+	alPage, alTotal, err := al.ListByRegionPageWithCount(ctx, 1, 0, 10, alarms.QueueFilter{})
 	if err != nil || alTotal != 1 || len(alPage) != 1 {
 		t.Fatalf("ListByRegionPageWithCount = (%d, %d, %v)", len(alPage), alTotal, err)
 	}
-	alOff, alOffTotal, err := al.ListByRegionOffsetWithCount(ctx, 1, 10, 0, true)
+	alOff, alOffTotal, err := al.ListByRegionOffsetWithCount(ctx, 1, 10, 0, true, alarms.QueueFilter{})
 	if err != nil || alOffTotal != 1 || len(alOff) != 1 {
 		t.Fatalf("ListByRegionOffsetWithCount = (%d, %d, %v)", len(alOff), alOffTotal, err)
 	}

@@ -46,13 +46,25 @@ func (q *Queries) AlarmQueueSummary(ctx context.Context, arg AlarmQueueSummaryPa
 const countAlarmsByRegion = `-- name: CountAlarmsByRegion :one
 
 SELECT COUNT(*) FROM alarms WHERE region_id = ?1
+  AND CASE CAST(?2 AS TEXT)
+      WHEN 'due' THEN check_after <= ?3
+      WHEN 'deferred' THEN check_after > ?3
+      WHEN 'failing' THEN failure_count > 0
+      ELSE TRUE
+  END
 `
+
+type CountAlarmsByRegionParams struct {
+	RegionID   int64
+	QueueState string
+	ObservedAt int64
+}
 
 // The admin list's total and offset pages. Oldest first by id is the
 // default (the cursor order); the newest-first variant serves the console's
 // "latest scheduled alarms" view.
-func (q *Queries) CountAlarmsByRegion(ctx context.Context, regionID int64) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countAlarmsByRegion, regionID)
+func (q *Queries) CountAlarmsByRegion(ctx context.Context, arg CountAlarmsByRegionParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countAlarmsByRegion, arg.RegionID, arg.QueueState, arg.ObservedAt)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -358,18 +370,32 @@ func (q *Queries) ListAlarmsByRegion(ctx context.Context, regionID int64) ([]Ala
 
 const listAlarmsByRegionOffset = `-- name: ListAlarmsByRegionOffset :many
 SELECT id, region_id, token, api_version, user_push_id, operating_system, apns_sandbox, stop_id, trip_id, service_date, vehicle_id, stop_sequence, seconds_before, message, failure_count, created_at, updated_at, check_after FROM alarms WHERE region_id = ?1
+  AND CASE CAST(?2 AS TEXT)
+      WHEN 'due' THEN check_after <= ?3
+      WHEN 'deferred' THEN check_after > ?3
+      WHEN 'failing' THEN failure_count > 0
+      ELSE TRUE
+  END
 ORDER BY id
-LIMIT ?3 OFFSET ?2
+LIMIT ?5 OFFSET ?4
 `
 
 type ListAlarmsByRegionOffsetParams struct {
-	RegionID int64
-	SkipRows int64
-	MaxRows  int64
+	RegionID   int64
+	QueueState string
+	ObservedAt int64
+	SkipRows   int64
+	MaxRows    int64
 }
 
 func (q *Queries) ListAlarmsByRegionOffset(ctx context.Context, arg ListAlarmsByRegionOffsetParams) ([]Alarm, error) {
-	rows, err := q.db.QueryContext(ctx, listAlarmsByRegionOffset, arg.RegionID, arg.SkipRows, arg.MaxRows)
+	rows, err := q.db.QueryContext(ctx, listAlarmsByRegionOffset,
+		arg.RegionID,
+		arg.QueueState,
+		arg.ObservedAt,
+		arg.SkipRows,
+		arg.MaxRows,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -412,18 +438,32 @@ func (q *Queries) ListAlarmsByRegionOffset(ctx context.Context, arg ListAlarmsBy
 
 const listAlarmsByRegionOffsetNewest = `-- name: ListAlarmsByRegionOffsetNewest :many
 SELECT id, region_id, token, api_version, user_push_id, operating_system, apns_sandbox, stop_id, trip_id, service_date, vehicle_id, stop_sequence, seconds_before, message, failure_count, created_at, updated_at, check_after FROM alarms WHERE region_id = ?1
+  AND CASE CAST(?2 AS TEXT)
+      WHEN 'due' THEN check_after <= ?3
+      WHEN 'deferred' THEN check_after > ?3
+      WHEN 'failing' THEN failure_count > 0
+      ELSE TRUE
+  END
 ORDER BY created_at DESC, id DESC
-LIMIT ?3 OFFSET ?2
+LIMIT ?5 OFFSET ?4
 `
 
 type ListAlarmsByRegionOffsetNewestParams struct {
-	RegionID int64
-	SkipRows int64
-	MaxRows  int64
+	RegionID   int64
+	QueueState string
+	ObservedAt int64
+	SkipRows   int64
+	MaxRows    int64
 }
 
 func (q *Queries) ListAlarmsByRegionOffsetNewest(ctx context.Context, arg ListAlarmsByRegionOffsetNewestParams) ([]Alarm, error) {
-	rows, err := q.db.QueryContext(ctx, listAlarmsByRegionOffsetNewest, arg.RegionID, arg.SkipRows, arg.MaxRows)
+	rows, err := q.db.QueryContext(ctx, listAlarmsByRegionOffsetNewest,
+		arg.RegionID,
+		arg.QueueState,
+		arg.ObservedAt,
+		arg.SkipRows,
+		arg.MaxRows,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -466,21 +506,36 @@ func (q *Queries) ListAlarmsByRegionOffsetNewest(ctx context.Context, arg ListAl
 
 const listAlarmsByRegionPage = `-- name: ListAlarmsByRegionPage :many
 
-SELECT id, region_id, token, api_version, user_push_id, operating_system, apns_sandbox, stop_id, trip_id, service_date, vehicle_id, stop_sequence, seconds_before, message, failure_count, created_at, updated_at, check_after FROM alarms WHERE region_id = ?1 AND id > ?2
+SELECT id, region_id, token, api_version, user_push_id, operating_system, apns_sandbox, stop_id, trip_id, service_date, vehicle_id, stop_sequence, seconds_before, message, failure_count, created_at, updated_at, check_after FROM alarms WHERE region_id = ?1
+  AND CASE CAST(?2 AS TEXT)
+      WHEN 'due' THEN check_after <= ?3
+      WHEN 'deferred' THEN check_after > ?3
+      WHEN 'failing' THEN failure_count > 0
+      ELSE TRUE
+  END
+  AND id > ?4
 ORDER BY id
-LIMIT ?3
+LIMIT ?5
 `
 
 type ListAlarmsByRegionPageParams struct {
-	RegionID int64
-	AfterID  int64
-	MaxRows  int64
+	RegionID   int64
+	QueueState string
+	ObservedAt int64
+	AfterID    int64
+	MaxRows    int64
 }
 
 // ListAlarmsByRegionPage is the admin list's bounded page (SC-21): ids
 // strictly after after_id, oldest first.
 func (q *Queries) ListAlarmsByRegionPage(ctx context.Context, arg ListAlarmsByRegionPageParams) ([]Alarm, error) {
-	rows, err := q.db.QueryContext(ctx, listAlarmsByRegionPage, arg.RegionID, arg.AfterID, arg.MaxRows)
+	rows, err := q.db.QueryContext(ctx, listAlarmsByRegionPage,
+		arg.RegionID,
+		arg.QueueState,
+		arg.ObservedAt,
+		arg.AfterID,
+		arg.MaxRows,
+	)
 	if err != nil {
 		return nil, err
 	}

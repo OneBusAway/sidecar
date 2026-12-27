@@ -291,9 +291,10 @@ func (r *alarmRepo) QueueSummary(ctx context.Context, regionID int64, now time.T
 	return summary, nil
 }
 
-func listAlarmsPageWith(ctx context.Context, q *gen.Queries, regionID, afterID int64, limit int) ([]alarms.Alarm, error) {
+func listAlarmsPageWith(ctx context.Context, q *gen.Queries, regionID, afterID int64, limit int, filter alarms.QueueFilter) ([]alarms.Alarm, error) {
 	rows, err := q.ListAlarmsByRegionPage(ctx, gen.ListAlarmsByRegionPageParams{
 		RegionID: regionID, AfterID: afterID, MaxRows: int64(limit),
+		QueueState: string(filter.State), ObservedAt: filter.ObservedAt.Unix(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: list alarms page (region %d): %w", regionID, err)
@@ -302,11 +303,11 @@ func listAlarmsPageWith(ctx context.Context, q *gen.Queries, regionID, afterID i
 }
 
 // ListByRegionPageWithCount returns one bounded page of a region's alarms
-// after afterID together with the region's total alarm count from one read
+// after afterID together with the number matching filter from one read
 // transaction.
-func (r *alarmRepo) ListByRegionPageWithCount(ctx context.Context, regionID, afterID int64, limit int) ([]alarms.Alarm, int64, error) {
-	return r.listRegionWithCount(ctx, regionID, func(q *gen.Queries) ([]alarms.Alarm, error) {
-		return listAlarmsPageWith(ctx, q, regionID, afterID, limit)
+func (r *alarmRepo) ListByRegionPageWithCount(ctx context.Context, regionID, afterID int64, limit int, filter alarms.QueueFilter) ([]alarms.Alarm, int64, error) {
+	return r.listRegionWithCount(ctx, regionID, filter, func(q *gen.Queries) ([]alarms.Alarm, error) {
+		return listAlarmsPageWith(ctx, q, regionID, afterID, limit, filter)
 	})
 }
 
@@ -335,24 +336,28 @@ func (r *alarmRepo) GetInRegion(ctx context.Context, regionID, id int64) (alarms
 	return alarmFromRow(row), nil
 }
 
-func countAlarmsByRegionWith(ctx context.Context, q *gen.Queries, regionID int64) (int64, error) {
-	n, err := q.CountAlarmsByRegion(ctx, regionID)
+func countAlarmsByRegionWith(ctx context.Context, q *gen.Queries, regionID int64, filter alarms.QueueFilter) (int64, error) {
+	n, err := q.CountAlarmsByRegion(ctx, gen.CountAlarmsByRegionParams{
+		RegionID: regionID, QueueState: string(filter.State), ObservedAt: filter.ObservedAt.Unix(),
+	})
 	if err != nil {
 		return 0, fmt.Errorf("sqlite: count alarms (region %d): %w", regionID, err)
 	}
 	return n, nil
 }
 
-func listAlarmsOffsetWith(ctx context.Context, q *gen.Queries, regionID int64, limit, offset int, newestFirst bool) ([]alarms.Alarm, error) {
+func listAlarmsOffsetWith(ctx context.Context, q *gen.Queries, regionID int64, limit, offset int, newestFirst bool, filter alarms.QueueFilter) ([]alarms.Alarm, error) {
 	var rows []gen.Alarm
 	var err error
 	if newestFirst {
 		rows, err = q.ListAlarmsByRegionOffsetNewest(ctx, gen.ListAlarmsByRegionOffsetNewestParams{
 			RegionID: regionID, MaxRows: int64(limit), SkipRows: int64(offset),
+			QueueState: string(filter.State), ObservedAt: filter.ObservedAt.Unix(),
 		})
 	} else {
 		rows, err = q.ListAlarmsByRegionOffset(ctx, gen.ListAlarmsByRegionOffsetParams{
 			RegionID: regionID, MaxRows: int64(limit), SkipRows: int64(offset),
+			QueueState: string(filter.State), ObservedAt: filter.ObservedAt.Unix(),
 		})
 	}
 	if err != nil {
@@ -363,20 +368,20 @@ func listAlarmsOffsetWith(ctx context.Context, q *gen.Queries, regionID int64, l
 
 // ListByRegionOffsetWithCount returns one offset page of a region's alarms,
 // oldest first by id or, with newestFirst, newest created first, paired with
-// the region's total alarm count from one read transaction.
-func (r *alarmRepo) ListByRegionOffsetWithCount(ctx context.Context, regionID int64, limit, offset int, newestFirst bool) ([]alarms.Alarm, int64, error) {
-	return r.listRegionWithCount(ctx, regionID, func(q *gen.Queries) ([]alarms.Alarm, error) {
-		return listAlarmsOffsetWith(ctx, q, regionID, limit, offset, newestFirst)
+// the number matching filter from one read transaction.
+func (r *alarmRepo) ListByRegionOffsetWithCount(ctx context.Context, regionID int64, limit, offset int, newestFirst bool, filter alarms.QueueFilter) ([]alarms.Alarm, int64, error) {
+	return r.listRegionWithCount(ctx, regionID, filter, func(q *gen.Queries) ([]alarms.Alarm, error) {
+		return listAlarmsOffsetWith(ctx, q, regionID, limit, offset, newestFirst, filter)
 	})
 }
 
-func (r *alarmRepo) listRegionWithCount(ctx context.Context, regionID int64, fetch func(*gen.Queries) ([]alarms.Alarm, error)) ([]alarms.Alarm, int64, error) {
+func (r *alarmRepo) listRegionWithCount(ctx context.Context, regionID int64, filter alarms.QueueFilter, fetch func(*gen.Queries) ([]alarms.Alarm, error)) ([]alarms.Alarm, int64, error) {
 	type res struct {
 		list  []alarms.Alarm
 		total int64
 	}
 	got, err := readTx(ctx, r.db, r.q, fmt.Sprintf("list alarms with count (region %d)", regionID), func(q *gen.Queries) (res, error) {
-		total, err := countAlarmsByRegionWith(ctx, q, regionID)
+		total, err := countAlarmsByRegionWith(ctx, q, regionID, filter)
 		if err != nil {
 			return res{}, err
 		}

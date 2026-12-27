@@ -140,7 +140,7 @@ func alarmOrder(r *http.Request) (newestFirst bool, err error) {
 
 // list handles GET /api/admin/v1/regions/{regionId}/alarms. It pages by
 // cursor (the SC-21 contract) or, with ?offset= or ?order=desc, by offset;
-// either way X-Total-Count carries the region's alarm count.
+// either way X-Total-Count counts the alarms matching the queue filter.
 func (h *adminAlarmsHandler) list(w http.ResponseWriter, r *http.Request) {
 	region, ok := mustRegion(w, r, h.deps)
 	if !ok {
@@ -166,12 +166,21 @@ func (h *adminAlarmsHandler) list(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
 		return
 	}
+	state := alarms.QueueState(r.URL.Query().Get("queue"))
+	switch state {
+	case alarms.QueueAll, alarms.QueueDue, alarms.QueueDeferred, alarms.QueueFailing:
+	default:
+		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, "queue must be due, deferred, or failing")
+		return
+	}
+	now := h.deps.Now()
+	filter := alarms.QueueFilter{State: state, ObservedAt: now}
 	var list []alarms.Alarm
 	var total int64
 	if offsetSet || newestFirst {
-		list, total, err = h.deps.Alarms.ListByRegionOffsetWithCount(r.Context(), region.ID, limit, offset, newestFirst)
+		list, total, err = h.deps.Alarms.ListByRegionOffsetWithCount(r.Context(), region.ID, limit, offset, newestFirst, filter)
 	} else {
-		list, total, err = h.deps.Alarms.ListByRegionPageWithCount(r.Context(), region.ID, after, limit+1)
+		list, total, err = h.deps.Alarms.ListByRegionPageWithCount(r.Context(), region.ID, after, limit+1, filter)
 	}
 	if err != nil {
 		serverErrorJSON(r.Context(), w, h.deps.Logger, "list alarms", err)
@@ -183,7 +192,10 @@ func (h *adminAlarmsHandler) list(w http.ResponseWriter, r *http.Request) {
 	setTotalCount(w, total)
 	// make, not nil: the response is always an array.
 	out := make([]adminAlarmJSON, 0, len(list))
-	observedAt := h.alarmScheduleTime(r)
+	var observedAt *time.Time
+	if r.URL.Query().Get("include") == "schedule" {
+		observedAt = &now
+	}
 	for _, a := range list {
 		out = append(out, toAdminAlarmJSON(a, observedAt))
 	}

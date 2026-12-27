@@ -76,7 +76,7 @@ func testAlarmOffsetPage(t *testing.T, newStore newAlarmStoreFunc) {
 		{2, 0, true, []int64{ids[2], ids[1]}},
 		{2, 1, true, []int64{ids[1], ids[0]}},
 	} {
-		page, total, err := repo.ListByRegionOffsetWithCount(ctx, 1, tc.limit, tc.offset, tc.newest)
+		page, total, err := repo.ListByRegionOffsetWithCount(ctx, 1, tc.limit, tc.offset, tc.newest, alarms.QueueFilter{})
 		if err != nil {
 			t.Fatalf("ListByRegionOffsetWithCount(%+v): %v", tc, err)
 		}
@@ -91,7 +91,7 @@ func testAlarmOffsetPage(t *testing.T, newStore newAlarmStoreFunc) {
 			t.Errorf("ListByRegionOffsetWithCount(limit %d, offset %d, newest %v) = %v, want %v", tc.limit, tc.offset, tc.newest, got, tc.want)
 		}
 	}
-	empty, total, err := repo.ListByRegionOffsetWithCount(ctx, 3, 10, 0, false)
+	empty, total, err := repo.ListByRegionOffsetWithCount(ctx, 3, 10, 0, false, alarms.QueueFilter{})
 	if err != nil || total != 0 || len(empty) != 0 {
 		t.Fatalf("ListByRegionOffsetWithCount(3) = (%+v, %d, %v); want empty, 0", empty, total, err)
 	}
@@ -116,15 +116,15 @@ func testAlarmListByRegionPage(t *testing.T, newStore newAlarmStoreFunc) {
 	if _, err := repo.Create(ctx, other, 0, base); err != nil {
 		t.Fatal(err)
 	}
-	page, total, err := repo.ListByRegionPageWithCount(ctx, 1, 0, 2)
+	page, total, err := repo.ListByRegionPageWithCount(ctx, 1, 0, 2, alarms.QueueFilter{})
 	if err != nil || total != 3 || len(page) != 2 || page[0].ID != ids[0] || page[1].ID != ids[1] {
 		t.Fatalf("first page = (%+v, %d, %v)", page, total, err)
 	}
-	page, total, err = repo.ListByRegionPageWithCount(ctx, 1, ids[1], 2)
+	page, total, err = repo.ListByRegionPageWithCount(ctx, 1, ids[1], 2, alarms.QueueFilter{})
 	if err != nil || total != 3 || len(page) != 1 || page[0].ID != ids[2] {
 		t.Fatalf("second page = (%+v, %d, %v)", page, total, err)
 	}
-	empty, emptyTotal, err := repo.ListByRegionPageWithCount(ctx, 3, 0, 10)
+	empty, emptyTotal, err := repo.ListByRegionPageWithCount(ctx, 3, 0, 10, alarms.QueueFilter{})
 	if err != nil || emptyTotal != 0 || len(empty) != 0 {
 		t.Fatalf("ListByRegionPageWithCount(3) = (%+v, %d, %v); want empty, 0", empty, emptyTotal, err)
 	}

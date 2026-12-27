@@ -281,6 +281,12 @@ in RFC 3339 UTC, or `null` when no alarms are deferred. Add
 a `null` check time and is due. These fields describe scheduler eligibility.
 Push delivery outcomes are available from the push delivery endpoints.
 
+To find the alarms behind a queue total, add `?queue=due`, `?queue=deferred`,
+or `?queue=failing` to the regional alarm list. The API filters before
+paging and returns the matching total in `X-Total-Count`. Use
+`include=schedule` alongside a filter to include the next check on each
+result. An alarm with lookup failures can also be due or deferred.
+
 **Bounded lists.** The three JSON lists over rider rows -- alarms, a
 survey's responses, ghost bus reports -- return at most 10,000 rows per
 request (`Deps.AdminListCap`). A caller that sends no paging parameters

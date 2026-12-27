@@ -67,7 +67,14 @@ SELECT * FROM alarms WHERE id = @id AND region_id = @region_id;
 -- strictly after after_id, oldest first.
 
 -- name: ListAlarmsByRegionPage :many
-SELECT * FROM alarms WHERE region_id = @region_id AND id > @after_id
+SELECT * FROM alarms WHERE region_id = sqlc.arg(region_id)
+  AND CASE CAST(sqlc.arg(queue_state) AS TEXT)
+      WHEN 'due' THEN check_after <= sqlc.arg(observed_at)
+      WHEN 'deferred' THEN check_after > sqlc.arg(observed_at)
+      WHEN 'failing' THEN failure_count > 0
+      ELSE TRUE
+  END
+  AND id > sqlc.arg(after_id)
 ORDER BY id
 LIMIT @max_rows;
 
@@ -76,7 +83,13 @@ LIMIT @max_rows;
 -- "latest scheduled alarms" view.
 
 -- name: CountAlarmsByRegion :one
-SELECT COUNT(*) FROM alarms WHERE region_id = @region_id;
+SELECT COUNT(*) FROM alarms WHERE region_id = sqlc.arg(region_id)
+  AND CASE CAST(sqlc.arg(queue_state) AS TEXT)
+      WHEN 'due' THEN check_after <= sqlc.arg(observed_at)
+      WHEN 'deferred' THEN check_after > sqlc.arg(observed_at)
+      WHEN 'failing' THEN failure_count > 0
+      ELSE TRUE
+  END;
 
 -- name: AlarmQueueSummary :one
 SELECT COUNT(*) AS total,
@@ -87,11 +100,23 @@ FROM alarms
 WHERE region_id = sqlc.arg(region_id);
 
 -- name: ListAlarmsByRegionOffset :many
-SELECT * FROM alarms WHERE region_id = @region_id
+SELECT * FROM alarms WHERE region_id = sqlc.arg(region_id)
+  AND CASE CAST(sqlc.arg(queue_state) AS TEXT)
+      WHEN 'due' THEN check_after <= sqlc.arg(observed_at)
+      WHEN 'deferred' THEN check_after > sqlc.arg(observed_at)
+      WHEN 'failing' THEN failure_count > 0
+      ELSE TRUE
+  END
 ORDER BY id
 LIMIT @max_rows OFFSET @skip_rows;
 
 -- name: ListAlarmsByRegionOffsetNewest :many
-SELECT * FROM alarms WHERE region_id = @region_id
+SELECT * FROM alarms WHERE region_id = sqlc.arg(region_id)
+  AND CASE CAST(sqlc.arg(queue_state) AS TEXT)
+      WHEN 'due' THEN check_after <= sqlc.arg(observed_at)
+      WHEN 'deferred' THEN check_after > sqlc.arg(observed_at)
+      WHEN 'failing' THEN failure_count > 0
+      ELSE TRUE
+  END
 ORDER BY created_at DESC, id DESC
 LIMIT @max_rows OFFSET @skip_rows;

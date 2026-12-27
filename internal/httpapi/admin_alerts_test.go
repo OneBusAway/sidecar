@@ -2127,10 +2127,10 @@ func (failingAlarms) ResetFailures(context.Context, int64) error { return errSto
 func (failingAlarms) ListByRegion(context.Context, int64) ([]alarms.Alarm, error) {
 	return nil, errStoreBroken
 }
-func (failingAlarms) ListByRegionPageWithCount(context.Context, int64, int64, int) ([]alarms.Alarm, int64, error) {
+func (failingAlarms) ListByRegionPageWithCount(context.Context, int64, int64, int, alarms.QueueFilter) ([]alarms.Alarm, int64, error) {
 	return nil, 0, errStoreBroken
 }
-func (failingAlarms) ListByRegionOffsetWithCount(context.Context, int64, int, int, bool) ([]alarms.Alarm, int64, error) {
+func (failingAlarms) ListByRegionOffsetWithCount(context.Context, int64, int, int, bool, alarms.QueueFilter) ([]alarms.Alarm, int64, error) {
 	return nil, 0, errStoreBroken
 }
 func (failingAlarms) QueueSummary(context.Context, int64, time.Time) (alarms.QueueSummary, error) {

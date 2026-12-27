@@ -688,10 +688,10 @@ func (erroringAlarmsRepo) ResetFailures(context.Context, int64) error {
 func (erroringAlarmsRepo) ListByRegion(context.Context, int64) ([]alarms.Alarm, error) {
 	panic("erroringAlarmsRepo.ListByRegion: unused by these tests")
 }
-func (erroringAlarmsRepo) ListByRegionPageWithCount(context.Context, int64, int64, int) ([]alarms.Alarm, int64, error) {
+func (erroringAlarmsRepo) ListByRegionPageWithCount(context.Context, int64, int64, int, alarms.QueueFilter) ([]alarms.Alarm, int64, error) {
 	panic("erroringAlarmsRepo.ListByRegionPageWithCount: unused by these tests")
 }
-func (erroringAlarmsRepo) ListByRegionOffsetWithCount(context.Context, int64, int, int, bool) ([]alarms.Alarm, int64, error) {
+func (erroringAlarmsRepo) ListByRegionOffsetWithCount(context.Context, int64, int, int, bool, alarms.QueueFilter) ([]alarms.Alarm, int64, error) {
 	panic("erroringAlarmsRepo.ListByRegionOffsetWithCount: unused by these tests")
 }
 func (erroringAlarmsRepo) QueueSummary(context.Context, int64, time.Time) (alarms.QueueSummary, error) {

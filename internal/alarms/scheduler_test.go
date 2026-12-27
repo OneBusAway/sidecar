@@ -130,11 +130,11 @@ func (r *fakeAlarmRepo) CountByUserPushID(context.Context, string) (int64, error
 	panic("not used by the scheduler")
 }
 
-func (r *fakeAlarmRepo) ListByRegionPageWithCount(context.Context, int64, int64, int) ([]alarms.Alarm, int64, error) {
+func (r *fakeAlarmRepo) ListByRegionPageWithCount(context.Context, int64, int64, int, alarms.QueueFilter) ([]alarms.Alarm, int64, error) {
 	panic("not used by the scheduler")
 }
 
-func (r *fakeAlarmRepo) ListByRegionOffsetWithCount(context.Context, int64, int, int, bool) ([]alarms.Alarm, int64, error) {
+func (r *fakeAlarmRepo) ListByRegionOffsetWithCount(context.Context, int64, int, int, bool, alarms.QueueFilter) ([]alarms.Alarm, int64, error) {
 	panic("not used by the scheduler")
 }
 
