@@ -242,6 +242,7 @@ GET    /api/admin/v1/regions/{regionId}/surveys                     surveys: als
 GET    /api/admin/v1/regions/{regionId}/surveys/{id}/responses      survey responses, JSON (also .../responses.csv); one by public id at regions/{regionId}/survey_responses/{publicId}
 GET    /api/admin/v1/regions/{regionId}/surveys/{id}/response_counts  daily totals for a survey
 GET    /api/admin/v1/regions/{regionId}/ghost_bus_reports           ghost bus reports, JSON (also .../ghost_bus_reports.csv, .../{publicId})
+GET    /api/admin/v1/regions/{regionId}/ghost_bus_trip_counts       rank trip instances by number of ghost bus reports
 GET    /api/admin/v1/regions/{regionId}/alarms                      alarms, read-only, also GET .../{id}
 GET    /api/admin/v1/regions/{regionId}/alarms/summary              departure alarm queue state
 GET    /api/admin/v1/regions/{regionId}/push_registrations/count    push registration audience counts, aggregate only
@@ -697,6 +698,15 @@ one of `pending`, `captured`, or `unavailable`. Enrichment never blocks or
 fails the rider's `201` -- a region with no resolvable OBA key, or a trip
 details lookup that never succeeds, just leaves the report's snapshot
 `unavailable`.
+
+For a regional operator or integration, `GET .../ghost_bus_trip_counts`
+returns `trip_identifier`, `service_date` (epoch milliseconds), and
+`report_count` for each reported trip instance. Counts rank highest first,
+then by newest service date and trip identifier. Use `since` (inclusive)
+and `before` (exclusive) with explicit RFC 3339 offsets to select the same
+window as the JSON list and CSV export.
+`limit` and `offset` page the results. `X-Total-Count` counts trip
+instances across the window.
 
 ### Exporting reports with `sidecar-admin`
 
@@ -1491,9 +1501,20 @@ image. Pass `--litestream` with an absolute executable path for another
 installation.
 
 Replication lag monitoring checks that Litestream is uploading recent
-transactions; it does not prove that backups are fully recoverable and does
-not replace periodic restore rehearsals on staging. Render's daily disk
-snapshots provide a separate line of defence.
+transactions.
+
+After restoring to a separate file, verify the result before using it.
+
+```sh
+sidecar-admin --db /tmp/restored.db backup verify
+```
+
+The command opens the existing file read-only, checks SQLite integrity and
+foreign keys, and prints the restored schema version. It exits nonzero on
+the first inconsistency or when it cannot identify an applied Sidecar
+schema. It uses a two-minute timeout by default. Set `--timeout` for a
+larger backup. Rehearse the restore on staging before replacing a live
+database. Render's daily disk snapshots provide a separate line of defence.
 
 #### Feed caching
 
