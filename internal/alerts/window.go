@@ -37,6 +37,9 @@ func ValidateWindow(start time.Time, end *time.Time, now time.Time) error {
 		// Publishing this would succeed and the alert would appear in the
 		// feed, but apps hide out-of-window alerts, so riders would never
 		// see it and nothing would report an error.
+		if end.After(start) {
+			return Invalid(fmt.Errorf("end %s must be after start %s at whole-second precision", end, start))
+		}
 		return Invalid(fmt.Errorf("end %s must be after start %s", end, start))
 	}
 	return nil

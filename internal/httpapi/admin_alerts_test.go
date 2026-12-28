@@ -827,6 +827,10 @@ func TestAdminAlerts_CreateRejections(t *testing.T) {
 			wantStatus: http.StatusBadRequest, wantInError: []string{"must be after start"},
 		},
 		{
+			name: "same-second subsecond interval", body: `{"header":"x","start_time":"2026-08-15T14:00:00.100-07:00","end_time":"2026-08-15T14:00:00.900-07:00"}`,
+			wantStatus: http.StatusBadRequest, wantInError: []string{"must be after start", "whole-second precision"},
+		},
+		{
 			name: "start before the epoch guard", body: `{"header":"x","start_time":"1999-08-15T14:00:00-07:00"}`,
 			wantStatus: http.StatusBadRequest, wantInError: []string{"check the year"},
 		},
