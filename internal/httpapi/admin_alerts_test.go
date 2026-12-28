@@ -419,8 +419,8 @@ func TestAdminRoutes_EveryRouteRequiresAPrincipal(t *testing.T) {
 	// route registered without requirePrincipal would ship open with every
 	// test in this file still green.
 	routes := adminRoutes(f.deps)
-	if want := 50; len(routes) != want {
-		t.Errorf("admin route table has %d routes, want %d (3 session + 10 alerts + 3 regions + 5 pushes + 3 api_keys + 10 surveys + 3 responses + 3 ghost bus reports + 3 alarms + 2 push registrations + 1 live activities + 3 push deliveries + 1 gateway)",
+	if want := 51; len(routes) != want {
+		t.Errorf("admin route table has %d routes, want %d (3 session + 10 alerts + 3 regions + 5 pushes + 3 api_keys + 10 surveys + 3 responses + 4 ghost bus reports + 3 alarms + 2 push registrations + 1 live activities + 3 push deliveries + 1 gateway)",
 			len(routes), want)
 	}
 
@@ -2091,6 +2091,9 @@ func (failingGhostBus) ListForExport(context.Context, int64, ghostbus.ExportWind
 	return nil, errStoreBroken
 }
 func (failingGhostBus) ListForExportPage(context.Context, int64, ghostbus.ExportWindow, int64, int) ([]ghostbus.Report, error) {
+	return nil, errStoreBroken
+}
+func (failingGhostBus) TripReportCounts(context.Context, int64, ghostbus.ExportWindow) (map[ghostbus.TripKey]int, error) {
 	return nil, errStoreBroken
 }
 func (failingGhostBus) GetByPublicID(context.Context, int64, string) (ghostbus.Report, error) {

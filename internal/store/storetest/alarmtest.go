@@ -847,11 +847,11 @@ func testAlarmQueueSummary(t *testing.T, newStore newAlarmStoreFunc) {
 	ctx := t.Context()
 	seedAlarmRegions(t, regionRepo)
 	input := fullAlarmIn("summary-ready", 2)
-	if _, err := repo.Create(ctx, input, base); err != nil {
+	if _, err := repo.Create(ctx, input, 0, base); err != nil {
 		t.Fatal(err)
 	}
 	input.Token = "summary-deferred"
-	deferred, err := repo.Create(ctx, input, base)
+	deferred, err := repo.Create(ctx, input, 0, base)
 	if err != nil {
 		t.Fatal(err)
 	}
