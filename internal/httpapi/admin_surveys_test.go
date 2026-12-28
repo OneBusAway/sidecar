@@ -553,8 +553,8 @@ func TestAdminSurveys_WindowSubsecondPrecision(t *testing.T) {
 		`{"study_id":%d,"name":"subsecond","start_date":"2026-08-15T08:00:00.100Z","end_date":"2026-08-15T08:00:00.900Z",%s}`,
 		studyID, minimalQuestionsJSON,
 	)
-	if rec := f.do(http.MethodPost, "/api/admin/v1/regions/1/surveys", subsecondBody); rec.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("POST same-second subsecond window: status = %d, want 422; body = %s", rec.Code, rec.Body.String())
+	if rec := f.do(http.MethodPost, "/api/admin/v1/regions/1/surveys", subsecondBody); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "end_date must be after start_date at whole-second precision") {
+		t.Fatalf("POST same-second subsecond window: status = %d, want 422 with whole-second precision message; body = %s", rec.Code, rec.Body.String())
 	}
 
 	crossingBody := fmt.Sprintf(
@@ -573,8 +573,8 @@ func TestAdminSurveys_WindowSubsecondPrecision(t *testing.T) {
 		`{"name":"crossing","start_date":"2026-08-15T08:00:00.900Z","end_date":"2026-08-15T08:00:01.100Z",%s}`,
 		minimalQuestionsJSON,
 	)
-	if rec := f.do(http.MethodPut, path, subsecondPutBody); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "end_date must be after start_date") {
-		t.Fatalf("PUT same-second subsecond window: status = %d, want 422 with end_date message; body = %s", rec.Code, rec.Body.String())
+	if rec := f.do(http.MethodPut, path, subsecondPutBody); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "end_date must be after start_date at whole-second precision") {
+		t.Fatalf("PUT same-second subsecond window: status = %d, want 422 with whole-second precision message; body = %s", rec.Code, rec.Body.String())
 	}
 	if rec := f.do(http.MethodPut, path, crossingPutBody); rec.Code != http.StatusOK {
 		t.Fatalf("PUT crossing whole-second boundary: status = %d, want 200; body = %s", rec.Code, rec.Body.String())

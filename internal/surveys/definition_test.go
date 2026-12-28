@@ -60,7 +60,7 @@ func TestDefinitionValidate(t *testing.T) {
 		{"same-second subsecond window", func(d *surveys.Definition) {
 			s, e := t0.Add(100*time.Millisecond), t0.Add(900*time.Millisecond)
 			d.StartTime, d.EndTime = &s, &e
-		}, "end_date must be after"},
+		}, "end_date must be after start_date at whole-second precision"},
 		{"bad question", func(d *surveys.Definition) { d.Questions[0].Content.Options = nil }, "question 1: radio question needs"},
 		// OBACloud's SurveyData#require_stop_id_sensibility, verbatim in
 		// meaning: the requirement only makes sense on a stop-attached,
@@ -122,6 +122,9 @@ func TestDefinitionValidate(t *testing.T) {
 		err := surveys.ValidateWindow(&s, &e)
 		if !errors.Is(err, surveys.ErrInvalid) {
 			t.Fatalf("ValidateWindow err = %v, want errors.Is(_, surveys.ErrInvalid)", err)
+		}
+		if !strings.Contains(err.Error(), "whole-second precision") {
+			t.Errorf("ValidateWindow err = %q, want whole-second precision explanation", err)
 		}
 	})
 }

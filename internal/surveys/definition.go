@@ -29,6 +29,9 @@ func ValidateWindow(start, end *time.Time) error {
 	// that same granularity to avoid accepting a sub-second window that
 	// collapses to zero duration on save and fails post-load validation.
 	if start != nil && end.Unix() <= start.Unix() {
+		if end.After(*start) {
+			return Invalid(errors.New("end_date must be after start_date at whole-second precision"))
+		}
 		return Invalid(errors.New("end_date must be after start_date"))
 	}
 	return nil

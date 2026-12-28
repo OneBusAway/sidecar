@@ -2,6 +2,7 @@ package alerts_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,14 +24,21 @@ func TestValidateWindowPrecision(t *testing.T) {
 		if !errors.Is(err, alerts.ErrInvalid) {
 			t.Fatalf("err = %v, want alerts.ErrInvalid", err)
 		}
+		if !strings.Contains(err.Error(), "whole-second precision") || !strings.Contains(err.Error(), "must be after start") {
+			t.Errorf("err = %q, want whole-second precision explanation", err)
+		}
 	})
 
 	t.Run("rejects same-second non-UTC interval", func(t *testing.T) {
 		t.Parallel()
 		start := base.In(tzPlus).Add(200 * time.Millisecond)
 		end := base.In(tzPlus).Add(800 * time.Millisecond)
-		if err := alerts.ValidateWindow(start, &end, now); !errors.Is(err, alerts.ErrInvalid) {
+		err := alerts.ValidateWindow(start, &end, now)
+		if !errors.Is(err, alerts.ErrInvalid) {
 			t.Fatalf("err = %v, want alerts.ErrInvalid", err)
+		}
+		if !strings.Contains(err.Error(), "whole-second precision") {
+			t.Errorf("err = %q, want whole-second precision explanation", err)
 		}
 	})
 
@@ -39,10 +47,14 @@ func TestValidateWindowPrecision(t *testing.T) {
 		endEq := base
 		if err := alerts.ValidateWindow(base, &endEq, now); !errors.Is(err, alerts.ErrInvalid) {
 			t.Errorf("equal endpoints: err = %v, want ErrInvalid", err)
+		} else if strings.Contains(err.Error(), "whole-second precision") {
+			t.Errorf("equal endpoints err = %q should not mention subsecond precision", err)
 		}
 		endBefore := base.Add(-time.Second)
 		if err := alerts.ValidateWindow(base, &endBefore, now); !errors.Is(err, alerts.ErrInvalid) {
 			t.Errorf("end before start: err = %v, want ErrInvalid", err)
+		} else if strings.Contains(err.Error(), "whole-second precision") {
+			t.Errorf("end before start err = %q should not mention subsecond precision", err)
 		}
 	})
 
