@@ -192,7 +192,9 @@ func TestScheduleStatusThresholds(t *testing.T) {
 		want string
 	}{
 		{-91 * time.Second, "early"}, {-90 * time.Second, "on_time"},
-		{89 * time.Second, "on_time"}, {90 * time.Second, "delayed"},
+		{-90001 * time.Millisecond, "early"}, {-90000 * time.Millisecond, "on_time"},
+		{89 * time.Second, "on_time"}, {89999 * time.Millisecond, "on_time"},
+		{90 * time.Second, "delayed"}, {90000 * time.Millisecond, "delayed"},
 	}
 	for _, c := range cases {
 		got := build(entry(5*time.Minute, c.dev)).Arrivals[0]

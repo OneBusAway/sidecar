@@ -125,7 +125,7 @@ func resolveTiming(e obaapi.StopArrival) (ArrivalInfo, bool) {
 	}
 	predicted := e.Predicted && predictedMs > 0
 	timeMs := scheduledMs
-	var deviation int64
+	var deviationMs int64
 	if predicted {
 		timeMs = predictedMs
 		// Computed even when scheduledMs == 0 (a feed gap), deliberately:
@@ -133,25 +133,27 @@ func resolveTiming(e obaapi.StopArrival) (ArrivalInfo, bool) {
 		// and §6.2 requires the pushed card and a local client refresh to
 		// agree on the same number. Do not add a scheduledMs > 0 guard here
 		// unilaterally -- that would desync from the client.
-		deviation = (predictedMs - scheduledMs) / 1000
+		deviationMs = predictedMs - scheduledMs
 	}
 	if timeMs <= 0 {
 		return ArrivalInfo{}, false
 	}
 	return ArrivalInfo{
 		DepartureTime:     timeMs / 1000,
-		ScheduleStatus:    scheduleStatus(predicted, deviation),
-		ScheduleDeviation: deviation,
+		ScheduleStatus:    scheduleStatus(predicted, deviationMs),
+		ScheduleDeviation: deviationMs / 1000,
 		IsArrival:         isArrival,
 	}, true
 }
 
 // scheduleStatus classifies a deviation into the widget's four-value enum.
-func scheduleStatus(predicted bool, deviationSec int64) string {
+func scheduleStatus(predicted bool, deviationMs int64) string {
 	if !predicted {
 		return "unknown"
 	}
-	minutes := float64(deviationSec) / 60.0
+	// Classify from millisecond precision before truncating ScheduleDeviation
+	// to wire seconds so OBAKitCore parity holds on sub-second deviations.
+	minutes := float64(deviationMs) / 60_000.0
 	switch {
 	case minutes < earlyThresholdMinutes:
 		return "early"
