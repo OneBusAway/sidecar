@@ -116,6 +116,42 @@ func TestAdminGhostBus_ListAndSince(t *testing.T) {
 	}
 }
 
+func TestAdminGhostBus_TripCounts(t *testing.T) {
+	t.Parallel()
+
+	f := newFullAdminFixture(t)
+	today := testNow.UnixMilli()
+	tomorrow := testNow.Add(24 * time.Hour).UnixMilli()
+	seed := func(region int64, label, trip string, serviceDate int64, createdAt time.Time) {
+		f.seedReportWith(t, region, label, createdAt, func(r *ghostbus.NewReport) {
+			r.TripIdentifier, r.ServiceDate = trip, serviceDate
+		})
+	}
+	seed(regionPuget, "first", "repeat", today, testNow)
+	seed(regionPuget, "second", "repeat", today, testNow)
+	seed(regionPuget, "other-date", "repeat", tomorrow, testNow)
+	seed(regionPuget, "single", "single", today, testNow)
+	seed(regionPuget, "old", "repeat", today, testNow.Add(-2*time.Hour))
+	seed(regionTampa, "foreign", "repeat", today, testNow)
+
+	path := "/api/admin/v1/regions/1/ghost_bus_trip_counts?since=" +
+		url.QueryEscape(testNow.Add(-time.Hour).Format(time.RFC3339))
+	response := f.do(http.MethodGet, path+"&limit=1", "")
+	rows := array(t, response, http.StatusOK)
+	if len(rows) != 1 || rows[0]["trip_identifier"] != "repeat" ||
+		num(t, rows[0], "service_date") != float64(today) || num(t, rows[0], "report_count") != 2 {
+		t.Fatalf("top trip = %v, want repeat for today with 2 reports", rows)
+	}
+	if total := totalCount(t, response.Header()); total != 3 {
+		t.Errorf("total trip instances = %d, want 3", total)
+	}
+	next := array(t, f.do(http.MethodGet, path+"&limit=2&offset=1", ""), http.StatusOK)
+	if len(next) != 2 || next[0]["trip_identifier"] != "repeat" ||
+		num(t, next[0], "service_date") != float64(tomorrow) || next[1]["trip_identifier"] != "single" {
+		t.Errorf("remaining trips = %v, want tomorrow's repeat and today's single", next)
+	}
+}
+
 // TestAdminGhostBus_JSONShape pins the exact field set of both the list
 // item and the detail response (see the field-list vars above for why they
 // are asserted separately). It also pins that public_identifier round-trips
@@ -308,6 +344,15 @@ func TestAdminGhostBus_ClosedExportWindow(t *testing.T) {
 	col := slices.Index(lines[0], "trip_report_count")
 	if col < 0 || lines[1][col] != "1" {
 		t.Fatalf("CSV trip count must use the same window: %v", lines[1])
+	}
+	const ranking = "/api/admin/v1/regions/1/ghost_bus_trip_counts"
+	ranked := f.do(http.MethodGet, ranking+parameters, "")
+	counts := array(t, ranked, http.StatusOK)
+	if len(counts) != 1 || counts[0]["trip_identifier"] != "same-trip" || num(t, counts[0], "report_count") != 1 {
+		t.Fatalf("rankings must use the same window as the CSV: %v", counts)
+	}
+	if bad := f.do(http.MethodGet, ranking+"?before=2026-12-26T12%3A00", ""); bad.Code != http.StatusBadRequest {
+		t.Errorf("ranking with a naive before timestamp = %d, want 400", bad.Code)
 	}
 	fractional := "?before=" + bound(testNow.Add(time.Second+time.Nanosecond))
 	got = array(t, f.do(http.MethodGet, path+fractional, ""), http.StatusOK)
