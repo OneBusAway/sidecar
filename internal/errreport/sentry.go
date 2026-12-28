@@ -29,8 +29,17 @@ func NewSentry(dsn, environment, release string, diag *slog.Logger) (*Sentry, er
 		Environment: environment,
 		Release:     release,
 		// Handlers never log request headers, so nothing here needs
-		// scrubbing; keep the default of not sending PII anyway.
-		SendDefaultPII: false,
+		// scrubbing; explicitly disable automatic PII/HTTP collection.
+		DataCollection: &sentry.DataCollection{
+			UserInfo: sentry.Set(false),
+			Cookies:  &sentry.KeyValueCollectionBehavior{Mode: sentry.CollectionOff},
+			HTTPHeaders: &sentry.HeaderCollectionConfig{
+				Request:  &sentry.KeyValueCollectionBehavior{Mode: sentry.CollectionOff},
+				Response: &sentry.KeyValueCollectionBehavior{Mode: sentry.CollectionOff},
+			},
+			HTTPBodies:  []sentry.BodyType{},
+			QueryParams: &sentry.KeyValueCollectionBehavior{Mode: sentry.CollectionOff},
+		},
 		// The transport's own failures (4xx from Sentry, rate limits) are
 		// only ever written to its debug log; route that to diag.
 		Debug:       true,
