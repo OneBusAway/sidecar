@@ -1,9 +1,11 @@
 package httpapi
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/OneBusAway/sidecar/internal/ghostbus"
@@ -143,6 +145,55 @@ func (h *adminGhostBusHandler) list(w http.ResponseWriter, r *http.Request) {
 		out = append(out, toGhostBusReportJSON(rep))
 	}
 	writeJSON(w, h.deps.Logger, http.StatusOK, out)
+}
+
+type ghostBusTripCountJSON struct {
+	TripIdentifier string `json:"trip_identifier"`
+	ServiceDate    int64  `json:"service_date"`
+	ReportCount    int    `json:"report_count"`
+}
+
+// tripCounts ranks trip instances by reports for the region's selected window.
+func (h *adminGhostBusHandler) tripCounts(w http.ResponseWriter, r *http.Request) {
+	region, ok := mustRegion(w, r, h.deps)
+	if !ok {
+		return
+	}
+	window, err := parseGhostBusExportWindow(r)
+	if err != nil {
+		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
+		return
+	}
+	maxRows := h.deps.adminListCap()
+	limit, offset, err := offsetPage(r, maxRows, maxRows)
+	if err != nil {
+		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
+		return
+	}
+	counts, err := h.deps.GhostBus.TripReportCounts(r.Context(), region.ID, window)
+	if err != nil {
+		serverErrorJSON(r.Context(), w, h.deps.Logger, "count ghost bus reports by trip", err)
+		return
+	}
+	out := make([]ghostBusTripCountJSON, 0, len(counts))
+	for trip, count := range counts {
+		out = append(out, ghostBusTripCountJSON{
+			TripIdentifier: trip.TripIdentifier, ServiceDate: trip.ServiceDate, ReportCount: count,
+		})
+	}
+	slices.SortFunc(out, func(a, b ghostBusTripCountJSON) int {
+		if result := cmp.Compare(b.ReportCount, a.ReportCount); result != 0 {
+			return result
+		}
+		if result := cmp.Compare(b.ServiceDate, a.ServiceDate); result != 0 {
+			return result
+		}
+		return cmp.Compare(a.TripIdentifier, b.TripIdentifier)
+	})
+	setTotalCount(w, int64(len(out)))
+	start := min(offset, len(out))
+	end := start + min(limit, len(out)-start)
+	writeJSON(w, h.deps.Logger, http.StatusOK, out[start:end])
 }
 
 // csv handles GET /api/admin/v1/regions/{regionId}/ghost_bus_reports.csv.
