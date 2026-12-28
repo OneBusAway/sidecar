@@ -38,10 +38,10 @@ const (
 // create/edit --file -` and `import --file -`; every other command ignores it.
 //
 // Database commands usually run against a freshly migrated schema. Survey
-// previews open an existing database read-only, and `migrate status`
-// reports the existing schema. `backup check` and `region inspect` can run
-// without opening the database. `migrate up` remains useful for explicit
-// migration steps in deployment scripts.
+// previews and `backup verify` open an existing database read-only.
+// `migrate status` reports the existing schema. `backup check` and
+// `region inspect` can run without opening the database. `migrate up`
+// remains useful for explicit migration steps in deployment scripts.
 func run(stdin io.Reader, stdout, stderr io.Writer, args []string) error {
 	fs := flag.NewFlagSet("sidecar-admin", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
