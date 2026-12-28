@@ -31,6 +31,25 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 	return err
 }
 
+const deleteExpiredSession = `-- name: DeleteExpiredSession :execrows
+DELETE FROM sessions
+WHERE token_hash = ?1
+  AND expires_at <= ?2
+`
+
+type DeleteExpiredSessionParams struct {
+	TokenHash string
+	Now       int64
+}
+
+func (q *Queries) DeleteExpiredSession(ctx context.Context, arg DeleteExpiredSessionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteExpiredSession, arg.TokenHash, arg.Now)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteExpiredSessions = `-- name: DeleteExpiredSessions :execrows
 DELETE FROM sessions WHERE expires_at <= ?
 `
