@@ -261,7 +261,10 @@ func (r *authRepo) GetSession(ctx context.Context, tokenHash string, now time.Ti
 		return auth.Session{}, fmt.Errorf("sqlite: get session: %w", err)
 	}
 	if row.ExpiresAt <= now.Unix() {
-		if _, err := r.q.DeleteSession(ctx, tokenHash); err != nil {
+		if _, err := r.q.DeleteExpiredSession(ctx, gen.DeleteExpiredSessionParams{
+			TokenHash: tokenHash,
+			Now:       now.Unix(),
+		}); err != nil {
 			return auth.Session{}, fmt.Errorf("sqlite: delete expired session: %w", err)
 		}
 		return auth.Session{}, fmt.Errorf("sqlite: get session: %w", auth.ErrNotFound)
