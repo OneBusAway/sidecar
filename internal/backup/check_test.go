@@ -15,10 +15,11 @@ import (
 
 func baseCheckOptions(t *testing.T, runner backup.CommandRunner) backup.CheckOptions {
 	t.Helper()
+	dir := t.TempDir()
 	return backup.CheckOptions{
-		DBPath:         filepath.Join(t.TempDir(), "sidecar.db"),
-		LitestreamPath: "/usr/local/bin/litestream",
-		ConfigPath:     "/etc/litestream.yml",
+		DBPath:         filepath.Join(dir, "sidecar.db"),
+		LitestreamPath: filepath.Join(dir, "litestream"),
+		ConfigPath:     filepath.Join(dir, "litestream.yml"),
 		MaxLag:         backup.DefaultMaxLag,
 		Timeout:        backup.DefaultTimeout,
 		RunCommand:     runner,

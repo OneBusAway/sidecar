@@ -74,8 +74,8 @@ func newMonitorFixture(t *testing.T, runner backup.CommandRunner) (*backup.Monit
 	logger := slog.New(errreport.New(logs, reporter))
 	m := backup.NewMonitor(backup.CheckOptions{
 		DBPath:         filepath.Join(t.TempDir(), "sidecar.db"),
-		LitestreamPath: backup.DefaultLitestreamPath,
-		ConfigPath:     backup.DefaultConfigPath,
+		LitestreamPath: filepath.Join(t.TempDir(), "litestream"),
+		ConfigPath:     filepath.Join(t.TempDir(), "litestream.yml"),
 		MaxLag:         backup.DefaultMaxLag,
 		Timeout:        backup.DefaultTimeout,
 		RunCommand:     runner,
@@ -198,8 +198,8 @@ func TestMonitorCheckTimeoutCountsAsFailure(t *testing.T) {
 	logger := slog.New(errreport.New(logs, reporter))
 	m := backup.NewMonitor(backup.CheckOptions{
 		DBPath:         filepath.Join(t.TempDir(), "sidecar.db"),
-		LitestreamPath: backup.DefaultLitestreamPath,
-		ConfigPath:     backup.DefaultConfigPath,
+		LitestreamPath: filepath.Join(t.TempDir(), "litestream"),
+		ConfigPath:     filepath.Join(t.TempDir(), "litestream.yml"),
 		MaxLag:         backup.DefaultMaxLag,
 		Timeout:        15 * time.Millisecond,
 		RunCommand: func(ctx context.Context, _, _ string, _ ...string) ([]byte, error) {
