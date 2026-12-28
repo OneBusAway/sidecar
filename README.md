@@ -241,6 +241,7 @@ GET    /api/admin/v1/regions/{regionId}/studies                     studies: als
 GET    /api/admin/v1/regions/{regionId}/surveys                     surveys: also POST, GET/PUT/DELETE .../{id}
 GET    /api/admin/v1/regions/{regionId}/surveys/{id}/responses      survey responses, JSON (also .../responses.csv); one by public id at regions/{regionId}/survey_responses/{publicId}
 GET    /api/admin/v1/regions/{regionId}/ghost_bus_reports           ghost bus reports, JSON (also .../ghost_bus_reports.csv, .../{publicId})
+GET    /api/admin/v1/regions/{regionId}/ghost_bus_trip_counts       rank trip instances by number of ghost bus reports
 GET    /api/admin/v1/regions/{regionId}/alarms                      alarms, read-only, also GET .../{id}
 GET    /api/admin/v1/regions/{regionId}/alarms/summary              departure alarm queue state
 GET    /api/admin/v1/regions/{regionId}/push_registrations/count    push registration audience counts, aggregate only
@@ -689,6 +690,15 @@ fails the rider's `201` -- a region with no resolvable OBA key, or a trip
 details lookup that never succeeds, just leaves the report's snapshot
 `unavailable`.
 
+For a regional operator or integration, `GET .../ghost_bus_trip_counts`
+returns `trip_identifier`, `service_date` (epoch milliseconds), and
+`report_count` for each reported trip instance. Counts rank highest first,
+then by newest service date and trip identifier. Use `since` (inclusive)
+and `before` (exclusive) with explicit RFC 3339 offsets to select the same
+window as the JSON list and CSV export.
+`limit` and `offset` page the results. `X-Total-Count` counts trip
+instances across the window.
+
 ### Exporting reports with `sidecar-admin`
 
 ```sh
@@ -729,10 +739,10 @@ DELETE /api/v2/regions/{regionId}/live_activities/{token}  → 204 | 404
   push tokens and the app re-POSTs the same activity with each one. The URL is
   the same every time; every field, including `apns_sandbox`, is re-read.
 - Required: `activity_id`, `push_token` (≤ 4096 chars — a sidecar addition), `stop_id`,
-  `route_short_name`, `trip_headsign`. Optional trip metadata: `trip_id`,
-  `service_date` (epoch ms), `vehicle_id`, `stop_sequence`. `activity_id`, `stop_id`,
-  `route_short_name`, `trip_headsign`, `trip_id` and `vehicle_id` are capped at
-  255 bytes each (`422`).
+  `route_short_name`, `trip_headsign`. Optional trip metadata: `route_id`,
+  `trip_id`, `service_date` (epoch ms), `vehicle_id`, `stop_sequence`.
+  `activity_id`, `stop_id`, `route_short_name`, `trip_headsign`, `route_id`,
+  `trip_id` and `vehicle_id` are capped at 255 bytes each (`422`).
 - New subscriptions are capped (a re-registration of an existing activity —
   token rotation — never is): 5 per ActivityKit push token (`429`; a push token
   belongs to one activity), and 5000 per region, 20000 in all, and 1000
@@ -1482,9 +1492,20 @@ image. Pass `--litestream` with an absolute executable path for another
 installation.
 
 Replication lag monitoring checks that Litestream is uploading recent
-transactions; it does not prove that backups are fully recoverable and does
-not replace periodic restore rehearsals on staging. Render's daily disk
-snapshots provide a separate line of defence.
+transactions.
+
+After restoring to a separate file, verify the result before using it.
+
+```sh
+sidecar-admin --db /tmp/restored.db backup verify
+```
+
+The command opens the existing file read-only, checks SQLite integrity and
+foreign keys, and prints the restored schema version. It exits nonzero on
+the first inconsistency or when it cannot identify an applied Sidecar
+schema. It uses a two-minute timeout by default. Set `--timeout` for a
+larger backup. Rehearse the restore on staging before replacing a live
+database. Render's daily disk snapshots provide a separate line of defence.
 
 #### Feed caching
 
