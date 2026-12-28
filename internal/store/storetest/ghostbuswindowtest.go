@@ -88,6 +88,11 @@ func testGhostBusExportWindowBounds(t *testing.T, newStore newGhostBusStoreFunc)
 		t.Errorf("ExportWindowSnapshot(window) page ids = %v, want %v", paged, wantIDs)
 	}
 
+	ranked, rankErr := repo.TripReportCounts(ctx, regionID, window)
+	if rankErr != nil || !reflect.DeepEqual(ranked, wantCounts) {
+		t.Errorf("TripReportCounts(window) = %v, %v; want %v", ranked, rankErr, wantCounts)
+	}
+
 	// Without Before, at-before and after are back in both counts and pages.
 	open := ghostbus.ExportWindow{Since: since.Unix()}
 	wantOpenIDs := []int64{ids["at-since"], ids["last-in"], ids["at-before"], ids["after"]}
