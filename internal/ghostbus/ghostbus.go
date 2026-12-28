@@ -128,6 +128,9 @@ type Repository interface {
 	// window, id > afterID in id order) observe the same committed state and
 	// the same window.
 	ExportWindowSnapshot(ctx context.Context, regionID int64, window ExportWindow, fn func(counts map[TripKey]int, nextPage func(afterID int64, limit int) ([]Report, error)) error) error
+	// TripReportCounts counts reports per trip instance in the region from
+	// window.Since inclusive to window.Before exclusive.
+	TripReportCounts(ctx context.Context, regionID int64, window ExportWindow) (map[TripKey]int, error)
 	// GetByPublicID resolves one report within a region. The region is a
 	// query condition: a report in another region is ErrNotFound, never a
 	// row the caller has to remember to check.
