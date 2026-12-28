@@ -292,3 +292,64 @@ func TestUpdatePassword_RollsBackWhenRevocationFails(t *testing.T) {
 		t.Errorf("GetSession after a failed UpdatePassword = %v, want the session still alive", err)
 	}
 }
+
+func TestGetSession_ExpiredReadDoesNotDeleteConcurrentExtension(t *testing.T) {
+	t.Parallel()
+
+	d := newGateDriver("DELETE FROM sessions")
+	store := openWithDriver(t, "gate", d)
+	repo := store.Auth()
+	ctx := context.Background()
+
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	tokenHash := auth.HashToken("session-token")
+
+	user, err := repo.CreateUser(
+		ctx,
+		"admin",
+		"$argon2id$v=19$m=65536,t=3,p=4$c2FsdA$aGFzaA",
+		now,
+	)
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+
+	expiresAt := now.Add(time.Minute)
+	if err = repo.CreateSession(
+		ctx,
+		tokenHash,
+		user.ID,
+		user.PasswordHash,
+		now,
+		expiresAt,
+	); err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+
+	extendedExpiry := now.Add(time.Hour)
+
+	errExpiredRead, errExtension := raceAtGate(t, d,
+		func() error {
+			_, getErr := repo.GetSession(ctx, tokenHash, expiresAt)
+			return getErr
+		},
+		func() error {
+			return repo.ExtendSession(ctx, tokenHash, extendedExpiry)
+		},
+	)
+
+	if !errors.Is(errExpiredRead, auth.ErrNotFound) {
+		t.Errorf("GetSession(expired) = %v, want auth.ErrNotFound", errExpiredRead)
+	}
+	if errExtension != nil {
+		t.Fatalf("ExtendSession = %v, want nil", errExtension)
+	}
+
+	got, err := repo.GetSession(ctx, tokenHash, extendedExpiry.Add(-time.Second))
+	if err != nil {
+		t.Fatalf("GetSession after concurrent extension = %v, want live session", err)
+	}
+	if !got.ExpiresAt.Equal(extendedExpiry) {
+		t.Errorf("ExpiresAt = %v, want %v", got.ExpiresAt, extendedExpiry)
+	}
+}
