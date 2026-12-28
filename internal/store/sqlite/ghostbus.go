@@ -238,6 +238,10 @@ func tripReportCountsWith(ctx context.Context, q *gen.Queries, regionID, sinceUn
 	return out, nil
 }
 
+func (r *ghostBusRepo) TripReportCounts(ctx context.Context, regionID int64, window ghostbus.ExportWindow) (map[ghostbus.TripKey]int, error) {
+	return tripReportCountsWith(ctx, r.q, regionID, window.Since, window.Before)
+}
+
 func (r *ghostBusRepo) ExportWindowSnapshot(ctx context.Context, regionID int64, window ghostbus.ExportWindow, fn func(counts map[ghostbus.TripKey]int, nextPage func(afterID int64, limit int) ([]ghostbus.Report, error)) error) error {
 	return readTxErr(ctx, r.db, r.q, fmt.Sprintf("export ghost bus reports (region %d)", regionID), func(q *gen.Queries) error {
 		counts, err := tripReportCountsWith(ctx, q, regionID, window.Since, window.Before)
