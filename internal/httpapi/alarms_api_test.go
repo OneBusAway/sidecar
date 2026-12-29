@@ -371,6 +371,7 @@ func TestCreateV2_SideEffectSandboxCarriedOrPreserved(t *testing.T) {
 	}{
 		{"sandbox row, alarm restates sandbox", true, "user_push_id=push1&operating_system=ios&apns_sandbox=1", true},
 		{"sandbox row, alarm omits apns_sandbox", true, "user_push_id=push1&operating_system=ios", true},
+		{"sandbox row, alarm sends unrecognized apns_sandbox", true, "user_push_id=push1&operating_system=ios&apns_sandbox=yes", true},
 		{"sandbox row, alarm says production", true, "user_push_id=push1&operating_system=ios&apns_sandbox=0", false},
 		{"production row, alarm says sandbox", false, "user_push_id=push1&operating_system=ios&apns_sandbox=1", true},
 		{"production row, alarm omits apns_sandbox", false, "user_push_id=push1&operating_system=ios", false},
