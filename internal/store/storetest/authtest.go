@@ -41,6 +41,9 @@ func RunAuthRepository(t *testing.T, newRepo newAuthRepoFunc) {
 	t.Run("SessionRoundTrip", func(t *testing.T) { testSessionRoundTrip(t, newRepo) })
 	t.Run("SessionExpiryBoundary", func(t *testing.T) { testSessionExpiryBoundary(t, newRepo) })
 	t.Run("ExpiredSessionDeletedOnRead", func(t *testing.T) { testExpiredSessionDeletedOnRead(t, newRepo) })
+	t.Run("ExpiredSessionCleanupPreservesRenewedSession", func(t *testing.T) {
+		testExpiredSessionCleanupPreservesRenewedSession(t, newRepo)
+	})
 	t.Run("DeleteUserSessionsRevokesAllAndOnlyTheirs", func(t *testing.T) {
 		testDeleteUserSessionsRevokesAllAndOnlyTheirs(t, newRepo)
 	})
@@ -548,6 +551,38 @@ func testExpiredSessionDeletedOnRead(t *testing.T, newRepo newAuthRepoFunc) {
 		t.Errorf("GetSession(now = base, before expiry) after an expired read = %v, want auth.ErrNotFound: the expired row must have been DELETED, not merely filtered", err)
 	}
 	assertSessionGone(t, repo, "expired session", hash)
+}
+
+// testExpiredSessionCleanupPreservesRenewedSession verifies that expiry
+// cleanup re-checks the current expiry in the delete operation. A session
+// that was expired at an earlier observation time must survive cleanup
+// after ExtendSession renews it.
+func testExpiredSessionCleanupPreservesRenewedSession(t *testing.T, newRepo newAuthRepoFunc) {
+	repo := newRepo(t)
+	ctx := context.Background()
+
+	user := mustCreateUser(t, repo, "admin")
+	oldExpiry := base.Add(time.Minute)
+	_, hash := mustCreateSession(t, repo, user, base, oldExpiry)
+
+	newExpiry := base.Add(time.Hour)
+	if err := repo.ExtendSession(ctx, hash, newExpiry); err != nil {
+		t.Fatalf("ExtendSession: %v", err)
+	}
+
+	deleted, err := repo.DeleteSessionIfExpired(ctx, hash, oldExpiry)
+	if err != nil {
+		t.Fatalf("DeleteSessionIfExpired: %v", err)
+	}
+	if deleted {
+		t.Fatal("DeleteSessionIfExpired deleted a session that had been renewed")
+	}
+
+	got, err := repo.GetSession(ctx, hash, oldExpiry)
+	if err != nil {
+		t.Fatalf("GetSession after stale expiry cleanup: %v, want live session", err)
+	}
+	assertInstant(t, "ExpiresAt after stale expiry cleanup", got.ExpiresAt, newExpiry)
 }
 
 // testDeleteUserSessionsRevokesAllAndOnlyTheirs asserts bulk revocation is

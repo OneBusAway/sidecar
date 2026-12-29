@@ -206,6 +206,21 @@ func (s *stubAuth) GetSession(_ context.Context, tokenHash string, now time.Time
 	return sess, nil
 }
 
+// DeleteSessionIfExpired mirrors the Repository contract: it deletes a session
+// only if it is still expired at the supplied time and reports whether it was deleted.
+func (s *stubAuth) DeleteSessionIfExpired(_ context.Context, tokenHash string, now time.Time) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	sess, ok := s.sessions[tokenHash]
+	if !ok || sess.ExpiresAt.After(now) {
+		return false, nil
+	}
+
+	delete(s.sessions, tokenHash)
+	return true, nil
+}
+
 func (s *stubAuth) DeleteSession(_ context.Context, tokenHash string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -248,10 +248,10 @@ func (r *authRepo) CreateSession(ctx context.Context, tokenHash string, userID i
 	return nil
 }
 
-// GetSession implements the delete-on-read contract: an observed expired row
-// is removed before ErrNotFound is returned (auth.Repository doc comment).
-// Expiry is evaluated against the passed now, never the database clock, and a
-// session is dead AT expires_at, not one second later.
+// GetSession returns ErrNotFound for unknown or expired tokens.
+// When a session is expired, re-check its expiry as part of the delete
+// operation. Do not delete a session that has been renewed concurrently.
+// Evaluate expiry using the supplied now timestamp.
 func (r *authRepo) GetSession(ctx context.Context, tokenHash string, now time.Time) (auth.Session, error) {
 	row, err := r.q.GetSessionRow(ctx, tokenHash)
 	if err != nil {
@@ -261,10 +261,7 @@ func (r *authRepo) GetSession(ctx context.Context, tokenHash string, now time.Ti
 		return auth.Session{}, fmt.Errorf("sqlite: get session: %w", err)
 	}
 	if row.ExpiresAt <= now.Unix() {
-		if _, err := r.q.DeleteExpiredSession(ctx, gen.DeleteExpiredSessionParams{
-			TokenHash: tokenHash,
-			Now:       now.Unix(),
-		}); err != nil {
+		if _, err := r.DeleteSessionIfExpired(ctx, tokenHash, now); err != nil {
 			return auth.Session{}, fmt.Errorf("sqlite: delete expired session: %w", err)
 		}
 		return auth.Session{}, fmt.Errorf("sqlite: get session: %w", auth.ErrNotFound)
@@ -306,6 +303,18 @@ func (r *authRepo) DeleteExpiredSessions(ctx context.Context, now time.Time) (in
 		return 0, fmt.Errorf("sqlite: delete expired sessions: %w", err)
 	}
 	return n, nil
+}
+
+// DeleteSessionIfExpired atomically deletes a session only if it is expired at supplied time.
+func (r *authRepo) DeleteSessionIfExpired(ctx context.Context, tokenHash string, now time.Time) (bool, error) {
+	n, err := r.q.DeleteExpiredSession(ctx, gen.DeleteExpiredSessionParams{
+		TokenHash: tokenHash,
+		Now:       now.Unix(),
+	})
+	if err != nil {
+		return false, fmt.Errorf("sqlite: delete expired session: %w", err)
+	}
+	return n > 0, nil
 }
 
 // ExtendSession sets expires_at; zero affected rows is auth.ErrNotFound.

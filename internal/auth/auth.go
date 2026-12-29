@@ -100,6 +100,9 @@ type Repository interface {
 	// storetest suite asserts it), so every implementation including a
 	// future Postgres one must do the same.
 	GetSession(ctx context.Context, tokenHash string, now time.Time) (Session, error)
+	// DeleteSessionIfExpired atomically deletes a session only if it is expired
+	// at the supplied time. Returns true if the session was deleted.
+	DeleteSessionIfExpired(ctx context.Context, tokenHash string, now time.Time) (bool, error)
 	DeleteSession(ctx context.Context, tokenHash string) error
 	// DeleteUserSessions revokes every session for a user. A password change
 	// does not need it: UpdatePassword revokes the sessions itself.
