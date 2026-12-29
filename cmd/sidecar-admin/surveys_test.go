@@ -262,7 +262,7 @@ func TestSurveyReadDocument_TrailingAndSizeCap(t *testing.T) {
 
 // TestSurveyCreateNaiveDateNamesRegionTimezone pins the one thing
 // definitionFromDocument still does that the shared codec cannot:
-// wire the CLI's own parseInstant(s, region) into DefinitionFromDocument, so
+// wire regions.ParseInstant(s, region) into DefinitionFromDocument, so
 // a naive datetime's rejection names the study's region and its configured
 // zone -- the hint an author needs to fix the value. Region 1 is set to
 // America/Los_Angeles below (seedRegion alone leaves the region with no

@@ -280,14 +280,14 @@ func (h *adminAlertsHandler) create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	startTime, err := parseInstantJSON(req.StartTime, region)
+	startTime, err := regions.ParseInstant(req.StartTime, region)
 	if err != nil {
 		writeJSONError(w, h.deps.Logger, http.StatusBadRequest, err.Error())
 		return
 	}
 	var endTime *time.Time
 	if req.EndTime != nil {
-		end, endErr := parseInstantJSON(*req.EndTime, region)
+		end, endErr := regions.ParseInstant(*req.EndTime, region)
 		if endErr != nil {
 			writeJSONError(w, h.deps.Logger, http.StatusBadRequest, endErr.Error())
 			return
@@ -443,7 +443,7 @@ func (h *adminAlertsHandler) patch(w http.ResponseWriter, r *http.Request) {
 		// established that the alert is in it, and the region is only needed
 		// so a naive-datetime rejection can name the zone.
 		if req.StartTime != nil {
-			start, startErr := parseInstantJSON(*req.StartTime, region)
+			start, startErr := regions.ParseInstant(*req.StartTime, region)
 			if startErr != nil {
 				writeJSONError(w, h.deps.Logger, http.StatusBadRequest, startErr.Error())
 				return
@@ -451,7 +451,7 @@ func (h *adminAlertsHandler) patch(w http.ResponseWriter, r *http.Request) {
 			patch.StartTime = &start
 		}
 		if req.EndTime != nil {
-			end, endErr := parseInstantJSON(*req.EndTime, region)
+			end, endErr := regions.ParseInstant(*req.EndTime, region)
 			if endErr != nil {
 				writeJSONError(w, h.deps.Logger, http.StatusBadRequest, endErr.Error())
 				return
@@ -808,33 +808,6 @@ func provenanceJSON(t alerts.Translation) (status, translatedAt *string) {
 
 // formatInstant renders a stored instant as RFC 3339 UTC (design spec §5).
 func formatInstant(t time.Time) string { return t.UTC().Format(time.RFC3339) }
-
-// parseInstantJSON requires an explicit UTC offset, exactly as the CLI's
-// parseInstant does. A naive datetime is rejected rather than guessed at:
-// interpreting it in the server's local zone would place an alert hours from
-// where the author meant, and the regions directory carries no timezone to
-// fall back on. The error names the region's configured zone so the author
-// knows which offset to write.
-//
-// This duplicates two lines of the CLI's logic because that copy lives in
-// cmd/sidecar-admin and cannot be imported; each side's error copy is written
-// for its own audience anyway.
-func parseInstantJSON(s string, region regions.Region) (time.Time, error) {
-	t, err := time.Parse(time.RFC3339, s)
-	if err != nil {
-		// An empty Timezone is a region nobody has configured yet (the
-		// directory sync stores ""), and "region 16 is configured as :"
-		// would read like a truncated sentence rather than the fact it is.
-		zone := fmt.Sprintf("region %d is configured as %s", region.ID, region.Timezone)
-		if region.Timezone == "" {
-			zone = fmt.Sprintf("region %d has no configured timezone", region.ID)
-		}
-		return time.Time{}, fmt.Errorf(
-			"%q must be RFC 3339 with an explicit offset (e.g. 2026-08-15T14:00:00-07:00); "+
-				"%s: %w", s, zone, err)
-	}
-	return t.UTC(), nil
-}
 
 // pathLanguage parses and normalizes the {lang} path wildcard.
 //
