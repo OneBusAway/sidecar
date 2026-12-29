@@ -592,16 +592,17 @@ func (c *client) ArrivalsAndDeparturesForStop(ctx context.Context, region region
 	entries := resp.Data.Entry.ArrivalsAndDepartures
 	present := func(f jsonField) bool { return !f.IsNull() && !f.IsInvalid() }
 	out := make([]StopArrival, 0, len(entries))
-	for _, e := range entries {
-		j := e.JSON
+	for i := range entries {
+		e := &entries[i]
+		j := &e.JSON
 		shortName := routeName(e.RouteID, e.RouteShortName)
 		headsign := tripHeadsign(e.TripID, e.TripHeadsign)
 		out = append(out, StopArrival{
 			StopID: e.StopID, TripID: e.TripID, RouteID: e.RouteID,
 			ServiceDate: e.ServiceDate, StopSequence: e.StopSequence,
 			HasIdentity: e.StopID != "" && e.TripID != "" && e.RouteID != "" &&
-				present(j.StopID) && present(j.TripID) && present(j.RouteID) &&
-				present(j.ServiceDate) && present(j.StopSequence),
+				present(&j.StopID) && present(&j.TripID) && present(&j.RouteID) &&
+				present(&j.ServiceDate) && present(&j.StopSequence),
 			LastUpdateTime: e.LastUpdateTime,
 			RouteShortName: shortName, TripHeadsign: headsign,
 			Predicted:              e.Predicted,
