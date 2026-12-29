@@ -216,29 +216,6 @@ func rejectExtraArgs(op string, extra []string) error {
 	return nil
 }
 
-// parseInstant requires an explicit UTC offset. A naive datetime is rejected
-// rather than guessed: interpreting it in the server's local zone would
-// place an alert hours from where the author meant, and the regions
-// directory carries no timezone to fall back on. The error names the
-// region's zone, or says it has none, using the same wording as the admin
-// API's parseInstantJSON.
-func parseInstant(s string, region regions.Region) (time.Time, error) {
-	t, err := time.Parse(time.RFC3339, s)
-	if err != nil {
-		// An empty Timezone is a region nobody has configured yet (the
-		// directory sync stores ""), and "configured as :" would read like a
-		// truncated sentence.
-		zone := fmt.Sprintf("region %d is configured as %s", region.ID, region.Timezone)
-		if region.Timezone == "" {
-			zone = fmt.Sprintf("region %d has no configured timezone", region.ID)
-		}
-		return time.Time{}, fmt.Errorf(
-			"%q must be RFC 3339 with an explicit offset (e.g. 2026-08-15T14:00:00-07:00); "+
-				"%s: %w", s, zone, err)
-	}
-	return t.UTC(), nil
-}
-
 // parseIDArg extracts and parses the positional id argument shared by every
 // subcommand that operates on a single existing record (alert show, survey
 // edit, ...). op names the subcommand for the error message, e.g. "alert
@@ -623,14 +600,14 @@ func alertCreate(ctx context.Context, stdout io.Writer, store *sqlite.Store, now
 		return fmt.Errorf("alert create: %w", err)
 	}
 
-	startTime, err := parseInstant(*start, reg)
+	startTime, err := regions.ParseInstant(*start, reg)
 	if err != nil {
 		return fmt.Errorf("alert create: %w", err)
 	}
 
 	var endTime *time.Time
 	if seen["end"] {
-		endInstant, endErr := parseInstant(*end, reg)
+		endInstant, endErr := regions.ParseInstant(*end, reg)
 		if endErr != nil {
 			return fmt.Errorf("alert create: %w", endErr)
 		}
@@ -849,7 +826,7 @@ func alertEdit(ctx context.Context, store *sqlite.Store, now time.Time, args []s
 
 	effectiveStart := current.StartTime
 	if seen["start"] {
-		startInstant, startErr := parseInstant(*start, reg)
+		startInstant, startErr := regions.ParseInstant(*start, reg)
 		if startErr != nil {
 			return fmt.Errorf("alert edit: %w", startErr)
 		}
@@ -863,7 +840,7 @@ func alertEdit(ctx context.Context, store *sqlite.Store, now time.Time, args []s
 		patch.ClearEndTime = true
 		effectiveEnd = nil
 	case seen["end"]:
-		endInstant, endErr := parseInstant(*end, reg)
+		endInstant, endErr := regions.ParseInstant(*end, reg)
 		if endErr != nil {
 			return fmt.Errorf("alert edit: %w", endErr)
 		}

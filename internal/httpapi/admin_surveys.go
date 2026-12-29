@@ -305,12 +305,12 @@ func (h *adminSurveysHandler) listSurveys(w http.ResponseWriter, r *http.Request
 // Definition, reading its dates against the request's region.
 //
 // The region only ever supplies the timezone named in a parse error --
-// parseInstantJSON still requires an explicit UTC offset, so nothing is
+// regions.ParseInstant still requires an explicit UTC offset, so nothing is
 // interpreted in the region's zone. It exists so POST and PUT cannot drift
 // on how a document's dates are read.
 func definitionFromRequest(doc surveys.Document, region regions.Region) (surveys.Definition, error) {
 	return surveys.DefinitionFromDocument(doc, func(s string) (time.Time, error) {
-		return parseInstantJSON(s, region)
+		return regions.ParseInstant(s, region)
 	})
 }
 

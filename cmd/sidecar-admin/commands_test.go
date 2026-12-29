@@ -899,50 +899,6 @@ func TestAlertShowToleratesUnknownRegion(t *testing.T) {
 	}
 }
 
-// TestParseInstantWrapsUnderlyingError reproduces the finding that
-// parseInstant checked time.Parse's error but never wrapped it, so a
-// truncated offset and an out-of-range month produced the identical generic
-// message -- indistinguishable to whoever is debugging a rejected --start.
-func TestParseInstantWrapsUnderlyingError(t *testing.T) {
-	t.Parallel()
-	reg := regions.Region{ID: 1, Timezone: "America/Los_Angeles"}
-
-	_, truncatedErr := parseInstant("2026-08-15T14:00:00-07:0", reg)
-	_, monthErr := parseInstant("2026-13-15T14:00:00-07:00", reg)
-
-	if truncatedErr == nil || monthErr == nil {
-		t.Fatalf("want both malformed inputs to fail; got %v / %v", truncatedErr, monthErr)
-	}
-	if truncatedErr.Error() == monthErr.Error() {
-		t.Errorf("truncated-offset and out-of-range-month errors are identical (%q); want the underlying time.Parse detail wrapped in with %%w so they're distinguishable", truncatedErr.Error())
-	}
-	for _, err := range []error{truncatedErr, monthErr} {
-		if !strings.Contains(err.Error(), "RFC 3339") {
-			t.Errorf("error = %q, want it to still mention the RFC 3339 guidance", err.Error())
-		}
-		if !strings.Contains(err.Error(), "America/Los_Angeles") {
-			t.Errorf("error = %q, want it to still mention the region's configured timezone", err.Error())
-		}
-	}
-}
-
-// A region with no timezone used to render as "region 16 is configured as
-// :" -- a sentence that stops mid-clause. It now says the region has no
-// configured timezone, matching the admin API's wording.
-func TestParseInstantNamesUnconfiguredZone(t *testing.T) {
-	t.Parallel()
-	_, err := parseInstant("2026-08-15T14:00:00", regions.Region{ID: 16})
-	if err == nil {
-		t.Fatal("naive instant: want error, got nil")
-	}
-	if !strings.Contains(err.Error(), "region 16 has no configured timezone") {
-		t.Errorf("error = %q, want it to say region 16 has no configured timezone", err.Error())
-	}
-	if strings.Contains(err.Error(), "configured as") {
-		t.Errorf("error = %q, want no \"configured as\" clause for an empty zone", err.Error())
-	}
-}
-
 // region list spells an unconfigured timezone out rather than printing a bare
 // "tz=", and still prints a configured one as-is.
 func TestRegionList_ShowsUnconfiguredTimezone(t *testing.T) {

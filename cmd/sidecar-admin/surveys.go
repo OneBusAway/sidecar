@@ -134,12 +134,12 @@ func readDocument(stdin io.Reader, path string) (surveys.Document, error) {
 
 // definitionFromDocument converts a document to a validated Definition via
 // the shared codec (internal/surveys/codec.go), so the CLI and POST/PUT
-// /surveys cannot drift on defaults. Dates go through parseInstant with the
-// region, so the explicit-offset rule and its timezone hint carry over from
-// alert create.
+// /surveys cannot drift on defaults. Dates go through regions.ParseInstant with
+// the region, so the explicit-offset rule and its timezone hint carry over
+// from alert create.
 func definitionFromDocument(doc surveys.Document, region regions.Region) (surveys.Definition, error) {
 	return surveys.DefinitionFromDocument(doc, func(s string) (time.Time, error) {
-		return parseInstant(s, region)
+		return regions.ParseInstant(s, region)
 	})
 }
 
@@ -149,8 +149,8 @@ func wrapSurveyErr(op string, id int64, err error) error {
 	return wrapNotFound(op, id, err, surveys.ErrNotFound, "survey ")
 }
 
-// regionForStudy resolves the region a study belongs to, for parseInstant's
-// explicit-offset check and timezone hint.
+// regionForStudy resolves the region a study belongs to, for
+// regions.ParseInstant's explicit-offset check and timezone hint.
 func regionForStudy(ctx context.Context, store *sqlite.Store, studyID int64) (regions.Region, error) {
 	st, err := store.Surveys().GetStudy(ctx, studyID)
 	if err != nil {
