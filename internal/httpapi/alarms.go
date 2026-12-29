@@ -152,10 +152,9 @@ func (h *alarmsHandler) create(version int) http.HandlerFunc {
 			// while alarmBoundsMessages enforces the same token cap
 			// (maxTokenLen, spec §2.6) on user_push_id upfront for 422
 			// responses and the alarm throttle bounds how often this runs.
-			sandboxGiven := false
-			if raw, ok := p.str("apns_sandbox"); ok && raw != "" {
-				sandboxGiven = true
-			}
+			// Treat unrecognized apns_sandbox values like omitted ones here so a
+			// malformed query parameter cannot demote an existing sandbox row.
+			_, sandboxGiven := p.boolish("apns_sandbox")
 			if err := h.deps.PushRegs.Upsert(r.Context(), pushreg.Upsert{
 				RegionID: region.ID, Token: userPushID, OperatingSystem: os,
 				APNSSandbox:           sandbox,
