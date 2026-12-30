@@ -95,10 +95,11 @@ type Repository interface {
 	CreateSession(ctx context.Context, tokenHash string, userID int64, passwordHash string, now, expiresAt time.Time) error
 	// GetSession returns ErrNotFound for unknown OR expired tokens; expiry
 	// is evaluated against the passed now, never the database clock. When it
-	// observes an expired row it DELETES it before returning ErrNotFound --
-	// a deliberate write inside a read path, part of this contract (the
-	// storetest suite asserts it), so every implementation including a
-	// future Postgres one must do the same.
+	// observes an expired row, it must delete it before returning ErrNotFound.
+	// The delete must re-check expiry atomically (in the DELETE statement or
+	// transaction): a session renewed between the initial read and cleanup
+	// must survive. This is part of the repository contract for every
+	// implementation, including future adapters.
 	GetSession(ctx context.Context, tokenHash string, now time.Time) (Session, error)
 	// DeleteSessionIfExpired atomically deletes a session only if it is expired
 	// at the supplied time. Returns true if the session was deleted.

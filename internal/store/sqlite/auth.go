@@ -249,9 +249,9 @@ func (r *authRepo) CreateSession(ctx context.Context, tokenHash string, userID i
 }
 
 // GetSession returns ErrNotFound for unknown or expired tokens.
-// When a session is expired, re-check its expiry as part of the delete
-// operation. Do not delete a session that has been renewed concurrently.
-// Evaluate expiry using the supplied now timestamp.
+// Expiry is inclusive: expires_at <= now is expired. When deleting an
+// expired row, re-check expiry atomically so a concurrent renewal survives.
+// This implements the auth.Repository delete-on-read contract.
 func (r *authRepo) GetSession(ctx context.Context, tokenHash string, now time.Time) (auth.Session, error) {
 	row, err := r.q.GetSessionRow(ctx, tokenHash)
 	if err != nil {
@@ -262,7 +262,7 @@ func (r *authRepo) GetSession(ctx context.Context, tokenHash string, now time.Ti
 	}
 	if row.ExpiresAt <= now.Unix() {
 		if _, err := r.DeleteSessionIfExpired(ctx, tokenHash, now); err != nil {
-			return auth.Session{}, fmt.Errorf("sqlite: delete expired session: %w", err)
+			return auth.Session{}, err
 		}
 		return auth.Session{}, fmt.Errorf("sqlite: get session: %w", auth.ErrNotFound)
 	}
