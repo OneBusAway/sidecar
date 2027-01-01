@@ -78,6 +78,36 @@ SELECT reason, COUNT(*) AS n FROM alert_push_failures
 WHERE push_id = sqlc.arg(push_id)
 GROUP BY reason ORDER BY n DESC, reason LIMIT 10;
 
+-- name: ListAlertPushFailureReasonsByRegionPage :many
+WITH page AS (
+  SELECT id
+  FROM alert_pushes
+  WHERE region_id = sqlc.arg(region_id)
+  ORDER BY id DESC
+  LIMIT sqlc.arg(max_rows) OFFSET sqlc.arg(skip_rows)
+),
+grouped AS (
+  SELECT f.push_id, f.reason, COUNT(*) AS n
+  FROM alert_push_failures f
+  JOIN page p ON p.id = f.push_id
+  GROUP BY f.push_id, f.reason
+),
+ranked AS (
+  SELECT
+    push_id,
+    reason,
+    n,
+    ROW_NUMBER() OVER (
+      PARTITION BY push_id
+      ORDER BY n DESC, reason ASC
+    ) AS reason_rank
+  FROM grouped
+)
+SELECT push_id, reason, n
+FROM ranked
+WHERE reason_rank <= 10
+ORDER BY push_id ASC, reason_rank ASC;
+
 -- name: RecordAlertPushAttempt :one
 UPDATE alert_pushes SET attempts = attempts + 1, last_error = sqlc.arg(last_error), updated_at = sqlc.arg(now)
 WHERE id = sqlc.arg(id)

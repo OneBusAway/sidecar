@@ -24,7 +24,7 @@ type alertPushRepo struct {
 }
 
 // alertPushFromRow maps one generated row onto the domain type.
-// FailureReasons is left nil: only Get and ListByAlert pay for the rollup.
+// FailureReasons is left nil: callers that need the rollup load it separately.
 func alertPushFromRow(row gen.AlertPush) (alertpush.Push, error) {
 	var msgs alertpush.Messages
 	if err := json.Unmarshal([]byte(row.Messages), &msgs); err != nil {
@@ -354,22 +354,51 @@ func (r *alertPushRepo) CountReachingAllSince(ctx context.Context, regionID int6
 
 func listAlertPushesByRegionWith(ctx context.Context, q *gen.Queries, regionID int64, limit, offset int) ([]alertpush.Push, error) {
 	rows, err := q.ListAlertPushesByRegion(ctx, gen.ListAlertPushesByRegionParams{
-		RegionID: regionID, MaxRows: int64(limit), SkipRows: int64(offset),
+		RegionID: regionID,
+		MaxRows:  int64(limit),
+		SkipRows: int64(offset),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: list alert pushes for region %d: %w", regionID, err)
 	}
+
 	out := make([]alertpush.Push, 0, len(rows))
 	for _, row := range rows {
 		push, convErr := alertPushFromRow(row)
 		if convErr != nil {
 			return nil, convErr
 		}
-		if push.FailureReasons, err = loadAlertPushFailureReasons(ctx, q, push.ID); err != nil {
-			return nil, err
-		}
 		out = append(out, push)
 	}
+
+	if len(out) == 0 {
+		return out, nil
+	}
+
+	failureRows, err := q.ListAlertPushFailureReasonsByRegionPage(ctx, gen.ListAlertPushFailureReasonsByRegionPageParams{
+		RegionID: regionID,
+		MaxRows:  int64(limit),
+		SkipRows: int64(offset),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: list failure reasons for region %d: %w", regionID, err)
+	}
+
+	failuresByPush := make(map[int64][]alertpush.FailureReason)
+	for _, row := range failureRows {
+		failuresByPush[row.PushID] = append(
+			failuresByPush[row.PushID],
+			alertpush.FailureReason{
+				Reason: row.Reason,
+				Count:  row.N,
+			},
+		)
+	}
+
+	for i := range out {
+		out[i].FailureReasons = failuresByPush[out[i].ID]
+	}
+
 	return out, nil
 }
 
