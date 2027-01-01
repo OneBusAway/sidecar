@@ -43,8 +43,8 @@ export function localInputToRFC3339(input: string, timeZone: string): string {
 	// Split date/time on 'T'. A missing 'T' or time part is tolerated
 	// (midnight) rather than throwing; seconds are optional in the time
 	// part and are preserved, not clobbered by an unconditional ":00".
-	// The date may be followed by seconds/fraction and/or an explicit
-	// offset in the input; the API offset below is what matters.
+	// datetime-local supplies wall time. Resolve its offset in the selected
+	// time zone for the entered date.
 	const [d, t = ''] = s.split('T');
 	const [y, mo, da] = d.split('-').map(Number);
 	const timeMatch = /^(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?/.exec(t);
