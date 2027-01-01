@@ -378,6 +378,72 @@ func (q *Queries) ListAlertPushFailureReasons(ctx context.Context, pushID int64)
 	return items, nil
 }
 
+const listAlertPushFailureReasonsByRegionPage = `-- name: ListAlertPushFailureReasonsByRegionPage :many
+WITH page AS (
+  SELECT id
+  FROM alert_pushes
+  WHERE region_id = ?1
+  ORDER BY id DESC
+  LIMIT ?3 OFFSET ?2
+),
+grouped AS (
+  SELECT f.push_id, f.reason, COUNT(*) AS n
+  FROM alert_push_failures f
+  JOIN page p ON p.id = f.push_id
+  GROUP BY f.push_id, f.reason
+),
+ranked AS (
+  SELECT
+    push_id,
+    reason,
+    n,
+    ROW_NUMBER() OVER (
+      PARTITION BY push_id
+      ORDER BY n DESC, reason ASC
+    ) AS reason_rank
+  FROM grouped
+)
+SELECT push_id, reason, n
+FROM ranked
+WHERE reason_rank <= 10
+ORDER BY push_id ASC, reason_rank ASC
+`
+
+type ListAlertPushFailureReasonsByRegionPageParams struct {
+	RegionID int64
+	SkipRows int64
+	MaxRows  int64
+}
+
+type ListAlertPushFailureReasonsByRegionPageRow struct {
+	PushID int64
+	Reason string
+	N      int64
+}
+
+func (q *Queries) ListAlertPushFailureReasonsByRegionPage(ctx context.Context, arg ListAlertPushFailureReasonsByRegionPageParams) ([]ListAlertPushFailureReasonsByRegionPageRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAlertPushFailureReasonsByRegionPage, arg.RegionID, arg.SkipRows, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAlertPushFailureReasonsByRegionPageRow{}
+	for rows.Next() {
+		var i ListAlertPushFailureReasonsByRegionPageRow
+		if err := rows.Scan(&i.PushID, &i.Reason, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAlertPushesByAlert = `-- name: ListAlertPushesByAlert :many
 SELECT id, alert_id, region_id, audience, status, messages, batch_cursor, device_count, submitted_count, failed_count, attempts, last_error, started_at, completed_at, created_at, updated_at FROM alert_pushes WHERE alert_id = ?1 ORDER BY id DESC
 `
