@@ -299,7 +299,9 @@ func TestClosedWakeChannelDoesNotSpin(t *testing.T) {
 	r.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	stop := start(t, r, lease.Loop{Name: "pushes", Interval: time.Hour, Wake: wake, Tick: c.tick})
 	waitFor(t, "the first tick", func() bool { return c.n.Load() >= 1 })
-	time.Sleep(30 * time.Millisecond)
+	waitFor(t, "the closed wake channel warning", func() bool {
+		return strings.Contains(logs.String(), "wake channel closed")
+	})
 	stop()
 	if n := c.n.Load(); n != 1 {
 		t.Fatalf("ticked %d times with a closed Wake channel, want 1 (the acquire tick)", n)
